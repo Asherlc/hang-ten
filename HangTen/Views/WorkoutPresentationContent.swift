@@ -30,6 +30,11 @@ enum InstructionAccessoryCardContent {
     }
 }
 
+struct WorkoutCueCardContent: Equatable {
+    let rows: [InstructionAccessoryCardRow]
+    let title: String
+}
+
 enum WorkoutPresentationContent {
     static let portraitTimerLineLimit = 1
 
@@ -37,16 +42,28 @@ enum WorkoutPresentationContent {
         isComplete ? "Session complete" : step.title
     }
 
-    static func cueCardRows(
+    /// During a rest `WorkoutBoardCue.step` is the upcoming work step, not the
+    /// current step. Preview it in the card; with no upcoming work, keep the
+    /// authored recovery text and its Recovery label.
+    static func cueCardContent(
         step: WorkoutStep,
+        upcomingStep: WorkoutStep?,
         countdown: Int,
+        isResting: Bool,
         isComplete: Bool
-    ) -> [InstructionAccessoryCardRow]? {
+    ) -> WorkoutCueCardContent? {
         guard !isComplete else { return nil }
-        let rows = countdown > 0
-            ? InstructionAccessoryCardContent.rows(instruction: step.instruction, accessory: "")
-            : InstructionAccessoryCardContent.rows(instruction: step.instruction, accessory: step.accessory)
-        return rows.isEmpty ? nil : rows
+        let upcoming = isResting ? upcomingStep : nil
+        let presentedStep = upcoming ?? step
+        let rows = InstructionAccessoryCardContent.rows(
+            instruction: presentedStep.instruction,
+            accessory: countdown > 0 ? "" : presentedStep.accessory
+        )
+        guard !rows.isEmpty else { return nil }
+        let title = countdown > 0 || upcoming != nil
+            ? "Next"
+            : isResting ? "Recovery" : "Instructions"
+        return WorkoutCueCardContent(rows: rows, title: title)
     }
 }
 
@@ -73,20 +90,23 @@ enum WorkoutLandscapeControlLayoutPolicy {
 }
 
 struct WorkoutLandscapePreStartPresentation: Equatable {
-    let cueCardRows: [InstructionAccessoryCardRow]?
+    let cueCardContent: WorkoutCueCardContent?
     let stopwatchKey: WorkoutActivitySegmentKey?
 
     static func content(
         for step: WorkoutStep,
+        upcomingStep: WorkoutStep? = nil,
         countdown: Int,
         isResting: Bool,
         isComplete: Bool,
         currentStopwatchKey: WorkoutActivitySegmentKey?
     ) -> Self {
         Self(
-            cueCardRows: WorkoutPresentationContent.cueCardRows(
+            cueCardContent: WorkoutPresentationContent.cueCardContent(
                 step: step,
+                upcomingStep: upcomingStep,
                 countdown: countdown,
+                isResting: isResting,
                 isComplete: isComplete
             ),
             stopwatchKey: countdown == 0 && !isResting && !isComplete
