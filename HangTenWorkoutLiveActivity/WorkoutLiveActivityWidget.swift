@@ -58,7 +58,7 @@ struct WorkoutLiveActivityWidget: Widget {
     }
 
     private func countdown(_ interval: ClosedRange<Date>) -> some View {
-        Text(timerInterval: interval, pauseTime: interval.upperBound, countsDown: true)
+        Text(timerInterval: interval, countsDown: true)
             .multilineTextAlignment(.trailing)
             .monospacedDigit()
     }
