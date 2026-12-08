@@ -15,7 +15,7 @@ matrix expansion and the two call sites for the reusable runtime workflow.
 | CI / build-required | Ubuntu | Required-check aggregation |
 | CI / build-release-device | macOS | `xcodebuild` with the iPhoneOS SDK |
 | CI / test-unit | macOS | XCTest on iOS Simulator |
-| CI / test-ui-paywall | macOS | Two UI shards: custom planner; purchase, settings and workouts |
+| CI / test-ui-paywall | macOS | Three UI shards: custom planner; purchase and settings; workout sessions |
 | CI / test-ui-map | Apple runner (`xcode-27`) | Three UI shards with Xcode 27, Metal compiler and iOS Simulator |
 | CI / test-ui | Ubuntu | Required UI-check aggregation |
 | Dependabot / discover-pr | Ubuntu | GitHub API and jq |
@@ -26,12 +26,17 @@ matrix expansion and the two call sites for the reusable runtime workflow.
 | Release / board-assets | Ubuntu | Selects and validates the exact runtime catalog tested by CI |
 | Release / release | macOS | Xcode archive/export, Apple keychain signing, codesign and Mach-O verification |
 
-The UI matrices separate custom planner scenarios, purchase/settings/workout
-flows, model/picker interaction, board layouts, and grip/weight flows. Each
-shard keeps one simulator and runs each selected test once. Keep these groups
-separate: the one-hour test phase runs inside a 70-minute Actions job that also
-includes asset restoration, simulator startup and compilation. Combining the
-planner and workout suites can exhaust that job limit before every test runs.
+The UI matrices separate custom planner scenarios, purchase/settings flows,
+workout-session flows, model/picker interaction, board layouts, and
+grip/weight flows. The paywall job's three shards (`custom-planner`,
+`purchase-settings-workouts`, `workout-sessions`) each run one simulator and
+their selected tests exactly once; per-test runtimes total roughly 32m and
+42m for the purchase/settings and workout-session groups split by the
+timeout run. The board UI job runs `board-models-picker`, `board-layout`,
+and `grips-weight` on one simulator per shard for the same reason. The paywall
+job's XCTest phase budgets 75 minutes inside a 90-minute Actions job, and
+the board UI job budgets 60 minutes inside a 70-minute job; both limits also
+cover setup and compilation.
 The `xcode-27` runner pool can be scarce, so keep grip diagnostics in the
 existing grip/weight shard. Configure each workout fixture before opening its
 URL, terminate any app process left by an earlier test, and call
@@ -43,9 +48,10 @@ deep links. Disable spoken cues for visual, weight, and timer tests that do not
 assert speech: the workout can begin its countdown without waiting for audio
 preparation. Keep one speaker-toggle check in the published visual journey and
 combine assertions that share the same Manual weight setup journey.
-The purchase/workout shard also checks the third-workout paywall and its
-dismissal in one launch. Its free-workout entry and empty-log assertions share
-one launch, and the duplicate minimal-log case is gone. The discard/resume
+The purchase/settings shard also checks the third-workout paywall and its
+dismissal in one launch. The workout-sessions shard's free-workout entry
+and empty-log assertions share one launch, and the duplicate minimal-log
+case is gone. The discard/resume
 case ends once it verifies that an unfinished session cannot unlock Last;
 the separate completed-set case verifies that a real finish does unlock Last.
 Free-workout cases disable spoken cues because they assert controls, set
