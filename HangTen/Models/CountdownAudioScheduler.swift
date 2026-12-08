@@ -6,6 +6,18 @@ struct CountdownAudioSchedule: Hashable {
     struct Cue: Hashable {
         let phrase: String
         let offset: TimeInterval
+        let endsWork: Bool
+
+        init(phrase: String, offset: TimeInterval, endsWork: Bool = false) {
+            self.phrase = phrase
+            self.offset = offset
+            self.endsWork = endsWork
+        }
+    }
+
+    struct ShortInterval: Hashable {
+        let duration: TimeInterval
+        let endsWork: Bool
     }
 
     let cues: [Cue]
@@ -16,23 +28,23 @@ struct CountdownAudioSchedule: Hashable {
         self.endOffset = endOffset
     }
 
-    init(remainingFrom phrase: String) {
+    init(remainingFrom phrase: String, endsWork: Bool = false) {
         switch phrase {
         case "3":
             cues = [
                 Cue(phrase: "3", offset: 0),
                 Cue(phrase: "2", offset: 1),
-                Cue(phrase: "1", offset: 2)
+                Cue(phrase: "1", offset: 2, endsWork: endsWork)
             ]
             endOffset = 3
         case "2":
             cues = [
                 Cue(phrase: "2", offset: 0),
-                Cue(phrase: "1", offset: 1)
+                Cue(phrase: "1", offset: 1, endsWork: endsWork)
             ]
             endOffset = 2
         case "1":
-            cues = [Cue(phrase: "1", offset: 0)]
+            cues = [Cue(phrase: "1", offset: 0, endsWork: endsWork)]
             endOffset = 1
         default:
             cues = []
@@ -41,20 +53,25 @@ struct CountdownAudioSchedule: Hashable {
     }
 
     func appendingShortIntervals(
-        _ durations: [TimeInterval],
+        _ intervals: [ShortInterval],
         startingAt initialOffset: TimeInterval
     ) -> CountdownAudioSchedule {
         var result = cues
         var intervalStart = initialOffset
 
-        for duration in durations {
+        for interval in intervals {
+            let duration = interval.duration
             guard duration > 0 && duration <= 3 else { break }
             let firstNumber = min(3, max(1, Int(ceil(duration))))
             for number in stride(from: firstNumber, through: 1, by: -1) {
                 let offset = number == firstNumber
                     ? intervalStart
                     : intervalStart + duration - TimeInterval(number)
-                result.append(Cue(phrase: String(number), offset: offset))
+                result.append(Cue(
+                    phrase: String(number),
+                    offset: offset,
+                    endsWork: number == 1 && interval.endsWork
+                ))
             }
             intervalStart += duration
         }
@@ -280,7 +297,8 @@ final class CountdownAudioScheduler: CountdownAudioScheduling {
                 playback: SystemCountdownAudioBufferPlayback(),
                 currentHostTime: {
                     AVAudioTime.hostTime(forSeconds: ProcessInfo.processInfo.systemUptime)
-                }
+                },
+                bufferKey: CountdownBeepAudio.bufferKey(for:)
             )
         )
     }
@@ -334,17 +352,20 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
     private let buffersForSchedule: (CountdownAudioSchedule) -> [String: [AVAudioPCMBuffer]]?
     private let playback: any CountdownAudioBufferPlayback
     private let currentHostTime: () -> UInt64
+    private let bufferKey: (CountdownAudioSchedule.Cue) -> String
     private var retainedPlaybackBuffers: [AVAudioPCMBuffer] = []
     private var isPrewarmed = false
 
     init(
         buffersForSchedule: @escaping (CountdownAudioSchedule) -> [String: [AVAudioPCMBuffer]]?,
         playback: any CountdownAudioBufferPlayback,
-        currentHostTime: @escaping () -> UInt64
+        currentHostTime: @escaping () -> UInt64,
+        bufferKey: @escaping (CountdownAudioSchedule.Cue) -> String = { $0.phrase }
     ) {
         self.buffersForSchedule = buffersForSchedule
         self.playback = playback
         self.currentHostTime = currentHostTime
+        self.bufferKey = bufferKey
     }
 
     func prewarm(completion: @escaping (Bool) -> Void) {
@@ -424,7 +445,7 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
         var result: [ScheduledBuffer] = []
 
         for (cueIndex, cue) in schedule.cues.enumerated() {
-            guard let buffers = buffersByPhrase[cue.phrase] else { return nil }
+            guard let buffers = buffersByPhrase[bufferKey(cue)] else { return nil }
             var cueBufferOffset: TimeInterval = 0
 
             for buffer in buffers {
@@ -492,19 +513,25 @@ private final class SystemCountdownAudioBufferPlayback: CountdownAudioBufferPlay
 }
 
 enum CountdownBeepAudio {
-    static func buffers() -> [String: [AVAudioPCMBuffer]]? {
-        guard let three = tone(frequency: 587.33),
-              let two = tone(frequency: 659.25),
-              let one = tone(frequency: 698.46) else {
-            return nil
-        }
-        return ["3": [three], "2": [two], "1": [one]]
+    private static let endWorkKey = "end-work"
+
+    static func bufferKey(for cue: CountdownAudioSchedule.Cue) -> String {
+        cue.endsWork ? endWorkKey : cue.phrase
     }
 
-    private static func tone(frequency: Double) -> AVAudioPCMBuffer? {
+    static func buffers() -> [String: [AVAudioPCMBuffer]]? {
+        guard let tick = tone(frequency: 880, duration: 0.070),
+              let start = tone(frequency: 1175, duration: 0.150),
+              let finish = tone(frequency: 660, duration: 0.150) else {
+            return nil
+        }
+        return ["3": [tick], "2": [tick], "1": [start], endWorkKey: [finish]]
+    }
+
+    private static func tone(frequency: Double, duration: TimeInterval) -> AVAudioPCMBuffer? {
         let sampleRate: Double = 44_100
-        let duration: TimeInterval = 0.16
         let peakAmplitude = 0.18
+        let rampSeconds = 0.008
 
         guard let format = AVAudioFormat(
                 standardFormatWithSampleRate: sampleRate,
@@ -519,7 +546,8 @@ enum CountdownBeepAudio {
         let frameCount = Int(buffer.frameCapacity)
         for index in 0..<frameCount {
             let time = Double(index) / sampleRate
-            let envelope = 0.5 - 0.5 * cos(2 * Double.pi * time / duration)
+            let ramp = min(1, min(time, duration - time) / rampSeconds)
+            let envelope = 0.5 - 0.5 * cos(Double.pi * ramp)
             samples[index] = Float(
                 peakAmplitude * envelope * sin(2 * Double.pi * frequency * time)
             )

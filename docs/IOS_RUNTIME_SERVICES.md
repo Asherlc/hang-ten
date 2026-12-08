@@ -307,7 +307,8 @@ sound selects Voice (the default) or Beeps for routine and guided-hang
 countdowns. Both prepare numeric 3-2-1 buffers ahead of the monotonic boundary
 and schedule them together using host time. Voice prefers reviewed bundled
 audio and falls back to Apple's PCM speech renderer with bounded retries for
-empty renders. Beeps use short tones with a higher note on one. Failed
+empty renders. Beeps use two matching ticks. The last beep is lower when work
+is ending and higher before a start or at the end of rest. Failed
 preparation leaves numeric cues silent. Nonnumeric cues use normal speech
 synthesis in both modes, and the workout speaker control mutes all cues.
 

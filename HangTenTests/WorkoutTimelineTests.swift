@@ -2680,7 +2680,7 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
             currentHostTime: { 0 }
         )
         let schedule = CountdownAudioSchedule(remainingFrom: "3")
-            .appendingShortIntervals([1.2], startingAt: 3)
+            .appendingShortIntervals([.init(duration: 1.2, endsWork: false)], startingAt: 3)
 
         XCTAssertFalse(
             backend.schedule(
@@ -2709,7 +2709,7 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
             currentHostTime: { 0 }
         )
         let schedule = CountdownAudioSchedule(remainingFrom: "3")
-            .appendingShortIntervals([0.2], startingAt: 3)
+            .appendingShortIntervals([.init(duration: 0.2, endsWork: false)], startingAt: 3)
 
         XCTAssertFalse(
             backend.schedule(
@@ -2747,18 +2747,23 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
 }
 
 final class CountdownBeepAudioTests: XCTestCase {
-    func testBeepsAreShortTaperedTonesWithRisingPitch() throws {
+    func testMatchingTicksAndDistinctFinalBeeps() throws {
         let buffers = try XCTUnwrap(CountdownBeepAudio.buffers())
-        XCTAssertEqual(Set(buffers.keys), ["3", "2", "1"])
+        let ready = CountdownAudioSchedule(remainingFrom: "3")
+        let finish = CountdownAudioSchedule(remainingFrom: "3", endsWork: true)
 
-        let frequencies = try ["3", "2", "1"].map { phrase in
-            let buffer = try XCTUnwrap(buffers[phrase]?.first)
+        XCTAssertEqual(ready.cues.prefix(2), finish.cues.prefix(2))
+        XCTAssertNotEqual(ready.cues.last, finish.cues.last)
+        let earlyTick = try XCTUnwrap(buffers["3"]?.first)
+        XCTAssertTrue(earlyTick === buffers["2"]?.first)
+
+        let cues = ready.cues + finish.cues.suffix(1)
+        let durationsAndPitches = try cues.map { cue in
+            let key = CountdownBeepAudio.bufferKey(for: cue)
+            let buffer = try XCTUnwrap(buffers[key]?.first)
             let channel = try XCTUnwrap(buffer.floatChannelData)
             let samples = UnsafeBufferPointer(start: channel.pointee, count: Int(buffer.frameLength))
             let duration = Double(samples.count) / buffer.format.sampleRate
-
-            XCTAssertGreaterThan(duration, 0)
-            XCTAssertLessThan(duration, 0.25)
             let peak = samples.map(abs).max() ?? 0
             XCTAssertGreaterThan(peak, 0.1)
             XCTAssertLessThan(peak, 0.25)
@@ -2766,10 +2771,14 @@ final class CountdownBeepAudioTests: XCTestCase {
             XCTAssertLessThan(samples.suffix(32).map(abs).max() ?? 1, 0.02)
 
             let cycles = zip(samples, samples.dropFirst()).filter { $0.0 <= 0 && $0.1 > 0 }.count
-            return Double(cycles) / duration
+            return (duration, Double(cycles) / duration)
         }
-        XCTAssertLessThan(frequencies[0], frequencies[1])
-        XCTAssertLessThan(frequencies[1], frequencies[2])
+        for ((duration, pitch), (expectedDuration, expectedPitch)) in zip(
+            durationsAndPitches, [(0.070, 880.0), (0.070, 880.0), (0.150, 1175.0), (0.150, 660.0)]
+        ) {
+            XCTAssertEqual(duration, expectedDuration, accuracy: 0.001)
+            XCTAssertEqual(pitch, expectedPitch, accuracy: 15)
+        }
     }
 }
 
@@ -4405,7 +4414,7 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
                 instruction: "",
                 accessory: "",
                 duration: 10,
-                phase: .hang),
+                phase: .rest),
             WorkoutStep(
                 id: "short",
                 number: 2,
@@ -4423,19 +4432,23 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
                 duration: 10,
                 phase: .rest)
         ]
-        let followingShortDurations = WorkoutCountdownIntervalPolicy.shortDurations(
+        let followingShortIntervals = WorkoutCountdownIntervalPolicy.shortIntervals(
             in: routeSteps,
             startingAt: 10
         )
-        XCTAssertEqual(followingShortDurations, [3])
+        XCTAssertEqual(followingShortIntervals, [.init(duration: 3, endsWork: true)])
         let precedingMoment = WorkoutAudioCuePolicy.scheduledMoment(
             stepID: "preceding",
-            segmentName: "active",
+            segmentName: "rest",
             initialCountdown: 0,
             intervalSecondsRemaining: 4,
             intervalDuration: 10,
-            followingShortSegmentDurations: followingShortDurations,
+            followingShortIntervals: followingShortIntervals,
             isComplete: false
+        )
+        XCTAssertEqual(
+            precedingMoment?.countdownSchedule?.cues.map(\.endsWork),
+            [false, false, false, false, false, true]
         )
         let action = WorkoutAudioCuePolicy.action(
             previous: nil,
@@ -4455,7 +4468,6 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
             initialCountdown: 0,
             intervalSecondsRemaining: 3,
             intervalDuration: 3,
-            followingShortSegmentDurations: [],
             isComplete: false
         )
         XCTAssertNil(shortSegmentMoment)

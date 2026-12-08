@@ -1451,7 +1451,7 @@ struct WorkoutView: View {
 		}
 		let schedule = CountdownAudioSchedule(remainingFrom: "3")
 			.appendingShortIntervals(
-				WorkoutCountdownIntervalPolicy.shortDurations(
+				WorkoutCountdownIntervalPolicy.shortIntervals(
 					in: activeSteps,
 					startingAt: targetElapsed
 				),
@@ -2036,7 +2036,8 @@ struct WorkoutView: View {
 			initialCountdown: countdown,
 			intervalSecondsRemaining: secondsRemaining,
 			intervalDuration: intervalDuration,
-			followingShortSegmentDurations: WorkoutCountdownIntervalPolicy.shortDurations(
+			endsWork: !isTimedResting,
+			followingShortIntervals: WorkoutCountdownIntervalPolicy.shortIntervals(
 				in: activeSteps,
 				startingAt: intervalEndElapsed
 			),
