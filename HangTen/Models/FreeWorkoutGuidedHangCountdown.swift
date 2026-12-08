@@ -102,10 +102,10 @@ struct FreeWorkoutGuidedHangCountdown: Equatable {
         guard plannedDuration > 3, remaining > 0 else { return nil }
 
         if remaining > 3 {
-            return (CountdownAudioSchedule(remainingFrom: "3"), remaining - 3)
+            return (CountdownAudioSchedule(remainingFrom: "3", endsWork: true), remaining - 3)
         }
 
         let firstNumber = min(3, max(1, Int(ceil(remaining))))
-        return (CountdownAudioSchedule(remainingFrom: String(firstNumber)), 0)
+        return (CountdownAudioSchedule(remainingFrom: String(firstNumber), endsWork: true), 0)
     }
 }

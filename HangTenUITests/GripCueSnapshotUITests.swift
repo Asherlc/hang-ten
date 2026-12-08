@@ -244,9 +244,9 @@ final class GripCueDiagnosticScreenshotUITests: XCTestCase {
                 let speaker = app.buttons["workout.spokenCues"]
                 XCTAssertTrue(speaker.waitForExistence(timeout: 5))
                 let initialLabel = speaker.label
-                guard initialLabel == "Turn off spoken cues"
-                        || initialLabel == "Turn on spoken cues" else {
-                    XCTFail("The spoken-cues control must expose its current action.")
+                guard initialLabel == "Turn off audio cues"
+                        || initialLabel == "Turn on audio cues" else {
+                    XCTFail("The audio cues control must expose its current action.")
                     return
                 }
                 speaker.tap()

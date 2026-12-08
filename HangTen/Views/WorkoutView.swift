@@ -356,7 +356,7 @@ struct WorkoutView: View {
 				} label: {
 					Image(systemName: audioCuesEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
 				}
-				.accessibilityLabel(audioCuesEnabled ? "Turn off spoken cues" : "Turn on spoken cues")
+				.accessibilityLabel(audioCuesEnabled ? "Turn off audio cues" : "Turn on audio cues")
                 .accessibilityValue(audioCuesEnabled ? "On" : "Off")
                 .accessibilityIdentifier("workout.spokenCues")
 
@@ -1451,7 +1451,7 @@ struct WorkoutView: View {
 		}
 		let schedule = CountdownAudioSchedule(remainingFrom: "3")
 			.appendingShortIntervals(
-				WorkoutCountdownIntervalPolicy.shortDurations(
+				WorkoutCountdownIntervalPolicy.shortIntervals(
 					in: activeSteps,
 					startingAt: targetElapsed
 				),
@@ -2036,7 +2036,8 @@ struct WorkoutView: View {
 			initialCountdown: countdown,
 			intervalSecondsRemaining: secondsRemaining,
 			intervalDuration: intervalDuration,
-			followingShortSegmentDurations: WorkoutCountdownIntervalPolicy.shortDurations(
+			endsWork: !isTimedResting,
+			followingShortIntervals: WorkoutCountdownIntervalPolicy.shortIntervals(
 				in: activeSteps,
 				startingAt: intervalEndElapsed
 			),
