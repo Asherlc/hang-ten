@@ -691,12 +691,13 @@ final class PlanStorageTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            presentation.cueCardRows,
+            presentation.cueCardContent?.rows,
             [
                 .init(kind: .instruction, text: "Hang with both hands."),
                 .init(kind: .accessory, text: "Record the observed duration.")
             ]
         )
+        XCTAssertEqual(presentation.cueCardContent?.title, "Instructions")
         XCTAssertEqual(presentation.stopwatchKey, stopwatchKey)
     }
 
@@ -1034,10 +1035,98 @@ final class PlanStorageTests: XCTestCase {
 
         XCTAssertEqual(WorkoutPresentationContent.title(step: step, isComplete: false), "Source title")
         XCTAssertEqual(
-            WorkoutPresentationContent.cueCardRows(step: step, countdown: 3, isComplete: false),
+            WorkoutPresentationContent.cueCardContent(
+                step: step,
+                upcomingStep: nil,
+                countdown: 3,
+                isResting: false,
+                isComplete: false
+            )?.rows,
             [
                 InstructionAccessoryCardRow(kind: .instruction, text: "Source instruction")
             ]
+        )
+    }
+
+    func testWorkoutCueCardPreviewsUpcomingStepDuringRest() {
+        let restingStep = WorkoutStep(
+            id: "rest",
+            number: 2,
+            title: "Rest title",
+            instruction: "Rest instruction",
+            accessory: "Rest accessory",
+            duration: 60,
+            phase: .rest
+        )
+        let upcomingStep = WorkoutStep(
+            id: "next-work",
+            number: 3,
+            title: "Upcoming title",
+            instruction: "Upcoming instruction",
+            accessory: "Upcoming accessory",
+            duration: 7,
+            phase: .hang
+        )
+
+        XCTAssertEqual(
+            WorkoutPresentationContent.cueCardContent(
+                step: restingStep,
+                upcomingStep: upcomingStep,
+                countdown: 0,
+                isResting: true,
+                isComplete: false
+            ),
+            WorkoutCueCardContent(
+                rows: [
+                    InstructionAccessoryCardRow(kind: .instruction, text: "Upcoming instruction"),
+                    InstructionAccessoryCardRow(kind: .accessory, text: "Upcoming accessory")
+                ],
+                title: "Next"
+            )
+        )
+
+        XCTAssertEqual(
+            WorkoutPresentationContent.cueCardContent(
+                step: restingStep,
+                upcomingStep: nil,
+                countdown: 0,
+                isResting: true,
+                isComplete: false
+            ),
+            WorkoutCueCardContent(
+                rows: [
+                    InstructionAccessoryCardRow(kind: .instruction, text: "Rest instruction"),
+                    InstructionAccessoryCardRow(kind: .accessory, text: "Rest accessory")
+                ],
+                title: "Recovery"
+            )
+        )
+
+        let upcomingStepWithoutCue = WorkoutStep(
+            id: "next-work-empty",
+            number: 3,
+            title: "Upcoming title",
+            instruction: " ",
+            accessory: "",
+            duration: 7,
+            phase: .hang
+        )
+
+        XCTAssertEqual(
+            WorkoutPresentationContent.cueCardContent(
+                step: restingStep,
+                upcomingStep: upcomingStepWithoutCue,
+                countdown: 0,
+                isResting: true,
+                isComplete: false
+            ),
+            WorkoutCueCardContent(
+                rows: [
+                    InstructionAccessoryCardRow(kind: .instruction, text: "Rest instruction"),
+                    InstructionAccessoryCardRow(kind: .accessory, text: "Rest accessory")
+                ],
+                title: "Recovery"
+            )
         )
     }
 
@@ -1045,7 +1134,15 @@ final class PlanStorageTests: XCTestCase {
         let step = WorkoutStep(id: "step", number: 1, title: "Source title", instruction: "Source instruction", accessory: "Source accessory", duration: 10, phase: .hang)
 
         XCTAssertEqual(WorkoutPresentationContent.title(step: step, isComplete: true), "Session complete")
-        XCTAssertNil(WorkoutPresentationContent.cueCardRows(step: step, countdown: 0, isComplete: true))
+        XCTAssertNil(
+            WorkoutPresentationContent.cueCardContent(
+                step: step,
+                upcomingStep: nil,
+                countdown: 0,
+                isResting: false,
+                isComplete: true
+            )
+        )
     }
 
     func testForceFeedbackPlansAreUnavailableUntilInstrumentedEdgeSetupCanBeVerified() {
