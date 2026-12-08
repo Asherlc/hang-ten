@@ -245,6 +245,10 @@ if [[ "${CI:-}" == "true" && "$XCTEST_LABEL" == HangTenUITests-map-* ]]; then
     clavellium-training-block \
     lattice-mini-bar \
     metolius-contact \
+    beastmaker-1000 \
+    metolius-wood-grips-compact-ii \
+    trango-rock-prodigy-pivot \
+    trango-rock-prodigy-training-center \
     frictitious-doormount-pro-7 \
     frictitious-megalith \
     tension-whetstone \
