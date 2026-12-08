@@ -272,6 +272,19 @@ final class CountdownAudioScheduler: CountdownAudioScheduling {
         )
     }
 
+    static func makeCountdownBeepScheduler() -> CountdownAudioScheduler {
+        let buffers = CountdownBeepAudio.buffers()
+        return CountdownAudioScheduler(
+            backend: CountdownAudioBufferSchedulingBackend(
+                buffersForSchedule: { _ in buffers },
+                playback: SystemCountdownAudioBufferPlayback(),
+                currentHostTime: {
+                    AVAudioTime.hostTime(forSeconds: ProcessInfo.processInfo.systemUptime)
+                }
+            )
+        )
+    }
+
     @discardableResult
     func schedule(_ schedule: CountdownAudioSchedule, startHostTime: UInt64) -> Bool {
         // Atomically reserve admission so concurrent callers cannot both pass
@@ -475,6 +488,44 @@ private final class SystemCountdownAudioBufferPlayback: CountdownAudioBufferPlay
     func stop() {
         playerNode.stop()
         engine.stop()
+    }
+}
+
+enum CountdownBeepAudio {
+    static func buffers() -> [String: [AVAudioPCMBuffer]]? {
+        guard let three = tone(frequency: 587.33),
+              let two = tone(frequency: 659.25),
+              let one = tone(frequency: 698.46) else {
+            return nil
+        }
+        return ["3": [three], "2": [two], "1": [one]]
+    }
+
+    private static func tone(frequency: Double) -> AVAudioPCMBuffer? {
+        let sampleRate: Double = 44_100
+        let duration: TimeInterval = 0.16
+        let peakAmplitude = 0.18
+
+        guard let format = AVAudioFormat(
+                standardFormatWithSampleRate: sampleRate,
+                channels: 1
+            ),
+            let buffer = AVAudioPCMBuffer(
+                pcmFormat: format,
+                frameCapacity: AVAudioFrameCount(duration * sampleRate)
+            ),
+            let samples = buffer.floatChannelData?.pointee else { return nil }
+
+        let frameCount = Int(buffer.frameCapacity)
+        for index in 0..<frameCount {
+            let time = Double(index) / sampleRate
+            let envelope = 0.5 - 0.5 * cos(2 * Double.pi * time / duration)
+            samples[index] = Float(
+                peakAmplitude * envelope * sin(2 * Double.pi * frequency * time)
+            )
+        }
+        buffer.frameLength = AVAudioFrameCount(frameCount)
+        return buffer
     }
 }
 

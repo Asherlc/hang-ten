@@ -2,6 +2,26 @@ import AVFoundation
 import Combine
 import OSLog
 
+enum WorkoutCountdownSound: String, CaseIterable, Identifiable {
+    case voice
+    case beeps
+
+    static let storageKey = "workoutCountdownSound"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .voice: "Voice"
+        case .beeps: "Beeps"
+        }
+    }
+
+    static var stored: Self {
+        UserDefaults.standard.string(forKey: storageKey).flatMap(Self.init(rawValue:)) ?? .voice
+    }
+}
+
 @MainActor
 protocol WorkoutSpeechSynthesizing: AnyObject {
     var delegate: AVSpeechSynthesizerDelegate? { get set }
@@ -218,12 +238,13 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
 
     private let synthesizer: any WorkoutSpeechSynthesizing
     private let audioSession: any WorkoutAudioSessionManaging
-    private let countdownSchedulerFactory: () -> any CountdownAudioScheduling
+    private let countdownSchedulerFactory: (WorkoutCountdownSound) -> any CountdownAudioScheduling
     private var countdownScheduler: (any CountdownAudioScheduling)?
     private let countdownCompletionScheduler: any WorkoutCountdownCompletionScheduling
     private let sleep: (Duration) async throws -> Void
     private let logger = Logger(subsystem: "com.hangten.training", category: "WorkoutAudio")
     private var configuredAudioSession = false
+    private var countdownSound: WorkoutCountdownSound
     private var ownsCountdownSchedule = false
     private var countdownPreparationGeneration = 0
     private var pendingCountdownRequest: PendingCountdownRequest?
@@ -239,25 +260,33 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     override convenience init() {
         self.init(
             synthesizer: AVSpeechSynthesizer(),
-            audioSession: SystemWorkoutAudioSession()
+            audioSession: SystemWorkoutAudioSession(),
+            countdownSound: WorkoutCountdownSound.stored
         )
     }
 
     convenience init(
         synthesizer: any WorkoutSpeechSynthesizing,
         audioSession: any WorkoutAudioSessionManaging,
+        countdownSound: WorkoutCountdownSound = .voice,
         sleep: @escaping (Duration) async throws -> Void = WorkoutAudioCoach.systemSleep
     ) {
         self.init(
             synthesizer: synthesizer,
             audioSession: audioSession,
-            countdownSchedulerFactory: {
-                CountdownAudioScheduler(
-                    preferredLanguageCode: Self.preferredLanguageCode,
-                    rate: 0.50,
-                    pitchMultiplier: 1.0,
-                    volume: 1.0
-                )
+            countdownSound: countdownSound,
+            countdownSchedulerFactory: { sound in
+                switch sound {
+                case .voice:
+                    CountdownAudioScheduler(
+                        preferredLanguageCode: WorkoutAudioCoach.preferredLanguageCode,
+                        rate: 0.50,
+                        pitchMultiplier: 1.0,
+                        volume: 1.0
+                    )
+                case .beeps:
+                    CountdownAudioScheduler.makeCountdownBeepScheduler()
+                }
             },
             countdownCompletionScheduler: SystemWorkoutCountdownCompletionScheduler(),
             sleep: sleep
@@ -273,7 +302,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         self.init(
             synthesizer: synthesizer,
             audioSession: audioSession,
-            countdownSchedulerFactory: { countdownScheduler },
+            countdownSchedulerFactory: { _ in countdownScheduler },
             countdownCompletionScheduler: SystemWorkoutCountdownCompletionScheduler(),
             sleep: sleep
         )
@@ -289,7 +318,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         self.init(
             synthesizer: synthesizer,
             audioSession: audioSession,
-            countdownSchedulerFactory: { countdownScheduler },
+            countdownSchedulerFactory: { _ in countdownScheduler },
             countdownCompletionScheduler: countdownCompletionScheduler,
             sleep: sleep
         )
@@ -298,12 +327,14 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     init(
         synthesizer: any WorkoutSpeechSynthesizing,
         audioSession: any WorkoutAudioSessionManaging,
-        countdownSchedulerFactory: @escaping () -> any CountdownAudioScheduling,
+        countdownSound: WorkoutCountdownSound = .voice,
+        countdownSchedulerFactory: @escaping (WorkoutCountdownSound) -> any CountdownAudioScheduling,
         countdownCompletionScheduler: any WorkoutCountdownCompletionScheduling,
         sleep: @escaping (Duration) async throws -> Void = WorkoutAudioCoach.systemSleep
     ) {
         self.synthesizer = synthesizer
         self.audioSession = audioSession
+        self.countdownSound = countdownSound
         self.countdownSchedulerFactory = countdownSchedulerFactory
         self.countdownCompletionScheduler = countdownCompletionScheduler
         self.sleep = sleep
@@ -316,6 +347,14 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
             return
         }
         beginCountdownPrewarm()
+    }
+
+    func setCountdownSound(_ sound: WorkoutCountdownSound) {
+        guard sound != countdownSound else { return }
+        countdownSound = sound
+        stopCountdownAudio()
+        countdownScheduler = nil
+        deactivateAudioSessionIfSpeechStopped()
     }
 
     func speak(_ phrase: String) {
@@ -402,6 +441,14 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     }
 
     func stop() {
+        stopCountdownAudio()
+        speechOwnership.requestStop()
+        isSpeaking = false
+        synthesizer.stopSpeaking(at: .immediate)
+        deactivateAudioSessionIfSpeechStopped()
+    }
+
+    private func stopCountdownAudio() {
         cancelPendingCountdownRequest()
         pendingCountdownRequestResult = nil
         countdownCompletionScheduler.cancel()
@@ -409,10 +456,6 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         deactivationRetryTask = nil
         countdownScheduler?.stop()
         ownsCountdownSchedule = false
-        speechOwnership.requestStop()
-        isSpeaking = false
-        synthesizer.stopSpeaking(at: .immediate)
-        deactivateAudioSessionIfSpeechStopped()
         if countdownPreparationState == .preparing {
             countdownPreparationGeneration += 1
         }
@@ -518,7 +561,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
             return countdownScheduler
         }
 
-        let countdownScheduler = countdownSchedulerFactory()
+        let countdownScheduler = countdownSchedulerFactory(countdownSound)
         self.countdownScheduler = countdownScheduler
         return countdownScheduler
     }

@@ -2746,6 +2746,33 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
     }
 }
 
+final class CountdownBeepAudioTests: XCTestCase {
+    func testBeepsAreShortTaperedTonesWithRisingPitch() throws {
+        let buffers = try XCTUnwrap(CountdownBeepAudio.buffers())
+        XCTAssertEqual(Set(buffers.keys), ["3", "2", "1"])
+
+        let frequencies = try ["3", "2", "1"].map { phrase in
+            let buffer = try XCTUnwrap(buffers[phrase]?.first)
+            let channel = try XCTUnwrap(buffer.floatChannelData)
+            let samples = UnsafeBufferPointer(start: channel.pointee, count: Int(buffer.frameLength))
+            let duration = Double(samples.count) / buffer.format.sampleRate
+
+            XCTAssertGreaterThan(duration, 0)
+            XCTAssertLessThan(duration, 0.25)
+            let peak = samples.map(abs).max() ?? 0
+            XCTAssertGreaterThan(peak, 0.1)
+            XCTAssertLessThan(peak, 0.25)
+            XCTAssertLessThan(samples.prefix(32).map(abs).max() ?? 1, 0.02)
+            XCTAssertLessThan(samples.suffix(32).map(abs).max() ?? 1, 0.02)
+
+            let cycles = zip(samples, samples.dropFirst()).filter { $0.0 <= 0 && $0.1 > 0 }.count
+            return Double(cycles) / duration
+        }
+        XCTAssertLessThan(frequencies[0], frequencies[1])
+        XCTAssertLessThan(frequencies[1], frequencies[2])
+    }
+}
+
 private final class RecordingCountdownAudioBufferPlayback: CountdownAudioBufferPlayback {
     enum Event: Equatable {
         case prepare
@@ -2977,7 +3004,7 @@ final class WorkoutAudioCoachTests: XCTestCase {
         let coach = WorkoutAudioCoach(
             synthesizer: RecordingWorkoutSpeechSynthesizer(),
             audioSession: audioSession,
-            countdownSchedulerFactory: {
+            countdownSchedulerFactory: { _ in
                 XCTAssertEqual(audioSession.preparationConfigurationCount, 1)
                 XCTAssertEqual(audioSession.configurationCount, 0)
                 XCTAssertEqual(audioSession.activationCount, 0)
@@ -3007,7 +3034,7 @@ final class WorkoutAudioCoachTests: XCTestCase {
         let coach = WorkoutAudioCoach(
             synthesizer: RecordingWorkoutSpeechSynthesizer(),
             audioSession: audioSession,
-            countdownSchedulerFactory: {
+            countdownSchedulerFactory: { _ in
                 factoryCallCount += 1
                 return scheduler
             },
@@ -3626,6 +3653,32 @@ final class WorkoutAudioCoachTests: XCTestCase {
         XCTAssertEqual(audioSession.deactivationAttemptCount, 2)
         XCTAssertEqual(audioSession.deactivationCount, 1)
         XCTAssertTrue(audioSession.didDeactivateWithNotification)
+    }
+
+    func testChangingCountdownSoundDropsOldPreparationAndSchedulesBeeps() {
+        let voiceScheduler = RecordingCountdownAudioScheduler(automaticallyCompletesPrewarm: false)
+        let beepScheduler = RecordingCountdownAudioScheduler(automaticallyCompletesPrewarm: false)
+        let coach = WorkoutAudioCoach(
+            synthesizer: RecordingWorkoutSpeechSynthesizer(),
+            audioSession: RecordingWorkoutAudioSession(),
+            countdownSchedulerFactory: { $0 == .beeps ? beepScheduler : voiceScheduler },
+            countdownCompletionScheduler: RecordingWorkoutCountdownCompletionScheduler()
+        )
+
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 100))
+        XCTAssertEqual(voiceScheduler.prewarmCallCount, 1)
+        coach.setCountdownSound(.beeps)
+        XCTAssertEqual(voiceScheduler.stopCallCount, 1)
+
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 200))
+        XCTAssertEqual(beepScheduler.prewarmCallCount, 1)
+        voiceScheduler.completePrewarm(succeeded: true)
+        XCTAssertEqual(coach.countdownPreparationState, .preparing)
+        XCTAssertTrue(voiceScheduler.startedSequences.isEmpty)
+        XCTAssertTrue(beepScheduler.startedSequences.isEmpty)
+
+        beepScheduler.completePrewarm(succeeded: true)
+        XCTAssertEqual(beepScheduler.startedSequences, [["3", "2", "1"]])
     }
 }
 

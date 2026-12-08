@@ -356,7 +356,7 @@ struct WorkoutView: View {
 				} label: {
 					Image(systemName: audioCuesEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
 				}
-				.accessibilityLabel(audioCuesEnabled ? "Turn off spoken cues" : "Turn on spoken cues")
+				.accessibilityLabel(audioCuesEnabled ? "Turn off audio cues" : "Turn on audio cues")
                 .accessibilityValue(audioCuesEnabled ? "On" : "Off")
                 .accessibilityIdentifier("workout.spokenCues")
 
