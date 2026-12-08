@@ -68,7 +68,7 @@ final class WorkoutEndUITests: XCTestCase {
         app.buttons["workout.skipStep"].tap()
         XCTAssertTrue(app.staticTexts["Rest"].waitForExistence(timeout: 10))
         if app.buttons["Pause"].exists { app.buttons["Pause"].tap() }
-        XCTAssertTrue(app.staticTexts["Rest 1–2 minutes between hangs."].exists)
+        XCTAssertTrue(app.staticTexts["On the edge and grip you will train, hang at about 70% of your maximum for 5–10 seconds."].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["workout.timer"].label, "01:00")
         attachScreenshot(named: "Entralpi sixty-second recovery")
     }
