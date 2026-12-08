@@ -769,6 +769,7 @@ final class FreeWorkoutGuidedHangCountdownTests: XCTestCase {
         )
         XCTAssertEqual(mid?.delay, 4)
         XCTAssertEqual(mid?.schedule.cues.map(\.phrase), ["3", "2", "1"])
+        XCTAssertEqual(mid?.schedule.cues.map(\.endsWork), [false, false, true])
 
         let late = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
             plannedDuration: 10,
@@ -776,6 +777,7 @@ final class FreeWorkoutGuidedHangCountdownTests: XCTestCase {
         )
         XCTAssertEqual(late?.delay, 0)
         XCTAssertEqual(late?.schedule.cues.map(\.phrase), ["3", "2", "1"])
+        XCTAssertEqual(late?.schedule.cues.map(\.endsWork), [false, false, true])
     }
 
     func testCancelDoesNotCompleteSetOnLog() {

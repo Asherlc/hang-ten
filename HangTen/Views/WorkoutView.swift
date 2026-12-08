@@ -359,7 +359,7 @@ struct WorkoutView: View {
 				} label: {
 					Image(systemName: audioCuesEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
 				}
-				.accessibilityLabel(audioCuesEnabled ? "Turn off spoken cues" : "Turn on spoken cues")
+				.accessibilityLabel(audioCuesEnabled ? "Turn off audio cues" : "Turn on audio cues")
                 .accessibilityValue(audioCuesEnabled ? "On" : "Off")
                 .accessibilityIdentifier("workout.spokenCues")
 
@@ -609,15 +609,16 @@ struct WorkoutView: View {
                     .allowsHitTesting(!(isInitialCountdown && countdown > 0))
                     .accessibilityHidden(isInitialCountdown && countdown > 0)
 				}
-				if let cueCardRows = WorkoutPresentationContent.cueCardRows(
+				if let cueCardContent = WorkoutPresentationContent.cueCardContent(
 					step: step,
+					upcomingStep: cueStep,
 					countdown: countdown,
+					isResting: isResting,
 					isComplete: isComplete
 				) {
 					cueCard(
-						rows: cueCardRows,
+						content: cueCardContent,
 						step: step,
-						countdown: countdown,
 						isResting: isResting
 					)
 				}
@@ -808,6 +809,7 @@ struct WorkoutView: View {
                 ) {
                     landscapePreStartControls(
                         step: step,
+                        cueStep: cueStep,
                         isResting: isResting,
                         isComplete: isComplete,
                         countdown: countdown,
@@ -817,15 +819,16 @@ struct WorkoutView: View {
                     )
                 } else {
                     HStack(alignment: .center, spacing: 12) {
-                        if let cueCardRows = WorkoutPresentationContent.cueCardRows(
+                        if let cueCardContent = WorkoutPresentationContent.cueCardContent(
                             step: step,
+                            upcomingStep: cueStep,
                             countdown: countdown,
+                            isResting: isResting,
                             isComplete: isComplete
                         ) {
                             cueCard(
-                                rows: cueCardRows,
+                                content: cueCardContent,
                                 step: step,
-                                countdown: countdown,
                                 isResting: isResting,
                                 compact: true
                             )
@@ -920,6 +923,7 @@ struct WorkoutView: View {
 
 	private func landscapePreStartControls(
 		step: WorkoutStep,
+		cueStep: WorkoutStep?,
 		isResting: Bool,
 		isComplete: Bool,
 		countdown: Int,
@@ -929,17 +933,17 @@ struct WorkoutView: View {
 	) -> some View {
 		let presentation = WorkoutLandscapePreStartPresentation.content(
 			for: step,
+			upcomingStep: cueStep,
 			countdown: countdown,
 			isResting: isResting,
 			isComplete: isComplete,
 			currentStopwatchKey: currentStopwatchKey
 		)
 		return HStack(alignment: .center, spacing: 12) {
-			if let cueCardRows = presentation.cueCardRows {
+			if let cueCardContent = presentation.cueCardContent {
 				cueCard(
-					rows: cueCardRows,
+					content: cueCardContent,
 					step: step,
-					countdown: countdown,
 					isResting: isResting,
 					compact: true
 				)
@@ -1082,15 +1086,14 @@ struct WorkoutView: View {
     }
 
     private func cueCard(
-        rows: [InstructionAccessoryCardRow],
+        content: WorkoutCueCardContent,
         step: WorkoutStep,
-        countdown: Int,
         isResting: Bool,
         compact: Bool = false
     ) -> some View {
         WorkoutCueCard(
-            rows: rows,
-            title: countdown > 0 ? "Next" : isResting ? "Recovery" : "Instructions",
+            rows: content.rows,
+            title: content.title,
             tint: isResting && !compact ? WorkoutPhase.rest.textTint : step.phase.textTint,
             compact: compact
         )
@@ -1475,7 +1478,7 @@ struct WorkoutView: View {
 		}
 		let schedule = CountdownAudioSchedule(remainingFrom: "3")
 			.appendingShortIntervals(
-				WorkoutCountdownIntervalPolicy.shortDurations(
+				WorkoutCountdownIntervalPolicy.shortIntervals(
 					in: activeSteps,
 					startingAt: targetElapsed
 				),
@@ -2065,7 +2068,8 @@ struct WorkoutView: View {
 			initialCountdown: countdown,
 			intervalSecondsRemaining: secondsRemaining,
 			intervalDuration: intervalDuration,
-			followingShortSegmentDurations: WorkoutCountdownIntervalPolicy.shortDurations(
+			endsWork: !isTimedResting,
+			followingShortIntervals: WorkoutCountdownIntervalPolicy.shortIntervals(
 				in: activeSteps,
 				startingAt: intervalEndElapsed
 			),

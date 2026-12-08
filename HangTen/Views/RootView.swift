@@ -73,6 +73,7 @@ struct RootView: View {
     @EnvironmentObject private var store: AppStore
     @StateObject private var workoutAudioCoach = WorkoutAudioCoach()
     @StateObject private var deepLinkManager = DeepLinkManager()
+    @AppStorage(WorkoutCountdownSound.storageKey) private var countdownSound = WorkoutCountdownSound.voice
     @State private var selectedTab = RootTab.initial(
         environment: ProcessInfo.processInfo.environment
     )
@@ -97,6 +98,9 @@ struct RootView: View {
 		.environmentObject(workoutAudioCoach)
 		.environmentObject(deepLinkManager)
         .task { await WorkoutLiveActivityController.endPreviousLaunchActivities() }
+		.onChange(of: countdownSound) { _, sound in
+			workoutAudioCoach.setCountdownSound(sound)
+		}
 		.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
 			RootViewSessionPersistenceCoordinator(application: UIApplication.shared).flush(store: store)
 		}

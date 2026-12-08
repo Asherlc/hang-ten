@@ -87,7 +87,8 @@ enum WorkoutAudioCuePolicy {
 		initialCountdown: Int,
 		intervalSecondsRemaining: Int,
 		intervalDuration: TimeInterval? = nil,
-		followingShortSegmentDurations: [TimeInterval] = [],
+		endsWork: Bool = false,
+		followingShortIntervals: [CountdownAudioSchedule.ShortInterval] = [],
 		isComplete: Bool,
 		countdownKind: WorkoutCountdownKind? = nil
 	) -> WorkoutAudioMoment? {
@@ -97,9 +98,9 @@ enum WorkoutAudioCuePolicy {
 			return nil
 		}
 		if initialCountdown == 0, intervalSecondsRemaining == 4, !isComplete {
-			let schedule = CountdownAudioSchedule(remainingFrom: "3")
+			let schedule = CountdownAudioSchedule(remainingFrom: "3", endsWork: endsWork)
 				.appendingShortIntervals(
-					followingShortSegmentDurations,
+					followingShortIntervals,
 					startingAt: 3
 				)
 			return WorkoutAudioMoment(
@@ -113,6 +114,7 @@ enum WorkoutAudioCuePolicy {
 			segmentName: segmentName,
 			initialCountdown: initialCountdown,
 			intervalSecondsRemaining: intervalSecondsRemaining,
+			endsWork: endsWork,
 			isComplete: isComplete,
 			countdownKind: countdownKind
 		)
@@ -123,6 +125,7 @@ enum WorkoutAudioCuePolicy {
 		segmentName: String,
 		initialCountdown: Int,
 		intervalSecondsRemaining: Int,
+		endsWork: Bool = false,
 		isComplete: Bool,
 		countdownKind: WorkoutCountdownKind? = nil
 	) -> WorkoutAudioMoment? {
@@ -139,9 +142,13 @@ enum WorkoutAudioCuePolicy {
 			return nil
 		}
 
+		let phrase = String(intervalSecondsRemaining)
 		return WorkoutAudioMoment(
 			key: "\(stepID)-\(segmentName)-\(intervalSecondsRemaining)",
-			phrase: "\(intervalSecondsRemaining)"
+			phrase: phrase,
+			countdownSchedule: endsWork
+				? CountdownAudioSchedule(remainingFrom: phrase, endsWork: true)
+				: nil
 		)
 	}
 
@@ -187,12 +194,12 @@ enum WorkoutCountdownIntervalPolicy {
 			: step.activeDuration
 	}
 
-	static func shortDurations(
+	static func shortIntervals(
 		in steps: [WorkoutStep],
 		startingAt startElapsed: TimeInterval
-	) -> [TimeInterval] {
+	) -> [CountdownAudioSchedule.ShortInterval] {
 		var cursor: TimeInterval = 0
-		var result: [TimeInterval] = []
+		var result: [CountdownAudioSchedule.ShortInterval] = []
 		var reachedStart = false
 
 		for step in steps {
@@ -201,22 +208,27 @@ enum WorkoutCountdownIntervalPolicy {
 				cursor += step.timelineDuration
 				continue
 			}
-			let durations: [TimeInterval]
-			if step.phase == .rest || !step.hasRestInterval {
-				durations = [step.duration]
+			let intervals: [CountdownAudioSchedule.ShortInterval]
+			if step.phase == .rest {
+				intervals = [.init(duration: step.duration, endsWork: false)]
+			} else if step.hasRestInterval {
+				intervals = [
+					.init(duration: step.activeDuration, endsWork: true),
+					.init(duration: step.duration - step.activeDuration, endsWork: false)
+				]
 			} else {
-				durations = [step.activeDuration, step.duration - step.activeDuration]
+				intervals = [.init(duration: step.duration, endsWork: true)]
 			}
 
-			for duration in durations where duration > 0 {
+			for interval in intervals where interval.duration > 0 {
 				if !reachedStart {
 					reachedStart = abs(cursor - startElapsed) < 0.001
 				}
 				if reachedStart {
-					guard duration <= 3 else { return result }
-					result.append(duration)
+					guard interval.duration <= 3 else { return result }
+					result.append(interval)
 				}
-				cursor += duration
+				cursor += interval.duration
 			}
 		}
 

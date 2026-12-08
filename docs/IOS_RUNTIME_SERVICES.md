@@ -309,15 +309,20 @@ exclusive audio session or duck other apps. Actual cues add `.duckOthers` while
 preserving mixing, including other apps' spoken audio. Preparation during an
 active cue preserves that cue's session configuration. A preparation
 configuration failure leaves numeric cues silent and can be retried. The coach
-persists the speaker preference. Numeric 3-2-1 buffers are prepared ahead of the
-monotonic boundary and scheduled together using host time. Reviewed bundled
-countdown audio is preferred; unavailable bundled buffers select Apple's PCM
-speech renderer during preparation. Empty voice renders have bounded prewarm
-retries. Failed preparation leaves numeric cues silent rather than speaking them
-late. Nonnumeric cues use normal speech synthesis.
+uses the persisted speaker preference. Settings → Workout audio → Countdown
+sound selects Voice (the default) or Beeps for routine and guided-hang
+countdowns. Both prepare numeric 3-2-1 buffers ahead of the monotonic boundary
+and schedule them together using host time. Voice prefers reviewed bundled
+audio and falls back to Apple's PCM speech renderer with bounded retries for
+empty renders. Beeps use two matching ticks. The last beep is lower when work
+is ending and higher before a start or at the end of rest. Failed
+preparation leaves numeric cues silent. Nonnumeric cues use normal speech
+synthesis in both modes, and the workout speaker control mutes all cues.
 
-Initial and skip countdowns wait for preparation. Fixed segments arm final-three
-audio at the preceding 4 tick; a following fixed segment of three seconds or less
+Initial and skip countdowns wait for audio preparation while the scene is active.
+If the scene becomes inactive with a start pending, the visible countdown starts
+silently. Fixed segments arm final-three audio at the preceding 4 tick.
+A following fixed segment of three seconds or less
 joins the same schedule. Stable audio-moment keys prevent repeat playback on
 timeline ticks. Pause, cue disabling and dismissal cancel scheduled audio;
 speech teardown waits for its delegate before deactivating the audio session.
