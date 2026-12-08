@@ -130,31 +130,25 @@ struct WorkoutSummaryView: View {
             WorkoutSummaryContent(
                 session: session,
                 unit: unit,
-                loadAdjustmentUnit: loadAdjustmentUnit
+                loadAdjustmentUnit: loadAdjustmentUnit,
+                showsSaveGuidance: true
             )
             .navigationTitle("Summary")
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom) {
-                Text("Saving adds this session to history and Apple Health, if connected.")
-                    .font(.system(.caption, design: .rounded))
-                    .foregroundStyle(Color.hangMuted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.hangBackground)
-            }
             .toolbar {
                 if !mode.isReadOnly {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Discard", role: .destructive) {
+                        Button("Discard") {
                             showsDiscardConfirmation = true
                         }
+                        .tint(Color.holdActiveDeep)
                         .accessibilityIdentifier("workout.summary.discard")
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save session", action: onSave)
                             .buttonStyle(.borderedProminent)
                             .tint(.hangGreenDark)
+                            .foregroundStyle(.white)
                             .accessibilityIdentifier("workout.summary.save")
                     }
                 }
@@ -168,6 +162,7 @@ struct WorkoutSummaryView: View {
             }
         }
         .interactiveDismissDisabled(!mode.isReadOnly)
+        .preferredColorScheme(.light)
     }
 }
 
@@ -227,6 +222,9 @@ struct WorkoutSessionHistoryView: View {
                         )
                         .navigationTitle("Session summary")
                         .navigationBarTitleDisplayMode(.inline)
+                        .toolbarBackground(Color.hangBackground, for: .navigationBar)
+                        .toolbarBackground(.visible, for: .navigationBar)
+                        .toolbarColorScheme(.light, for: .navigationBar)
                     } label: {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(session.planTitle)
@@ -258,30 +256,21 @@ private struct WorkoutSummaryContent: View {
     let session: WorkoutSessionRecord
     let unit: MotherboardForceUnit
     let loadAdjustmentUnit: WorkoutLoadAdjustmentDisplayUnit
-
-    init(
-        session: WorkoutSessionRecord,
-        unit: MotherboardForceUnit,
-        loadAdjustmentUnit: WorkoutLoadAdjustmentDisplayUnit
-    ) {
-        self.session = session
-        self.unit = unit
-        self.loadAdjustmentUnit = loadAdjustmentUnit
-    }
+    var showsSaveGuidance = false
 
     var body: some View {
         List {
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(session.planTitle)
-                        .font(.system(.title2, design: .rounded, weight: .bold))
-                        .foregroundStyle(Color.hangInk)
-                    Text(session.recordedAt.formatted(date: .long, time: .shortened))
-                        .font(.system(.footnote, design: .rounded, weight: .medium))
-                        .foregroundStyle(Color.hangMuted)
-                }
-                .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(session.planTitle)
+                    .font(.system(.title, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangInk)
+                    .accessibilityAddTraits(.isHeader)
+                Text(session.recordedAt.formatted(date: .long, time: .shortened))
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.hangMuted)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
 
             if let edgeDepthMM = session.edgeDepthMM, edgeDepthMM.isFinite, edgeDepthMM > 0 {
                 Section("Edge depth") {
@@ -289,6 +278,7 @@ private struct WorkoutSummaryContent: View {
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.hangInk)
                         .accessibilityIdentifier("summary.edgeDepth")
+                        .listRowBackground(Color.hangCream)
                 }
             }
 
@@ -300,6 +290,7 @@ private struct WorkoutSummaryContent: View {
                         showsMeasuredLoad: session.initialWeight.source == .sensor,
                         isFreeformSession: session.planID == FreeformWorkout.planID
                     )
+                    .listRowBackground(Color.hangCream)
                 }
             }
 
@@ -308,6 +299,7 @@ private struct WorkoutSummaryContent: View {
                     Text(session.forceSensorProfile.label)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.hangInk)
+                        .listRowBackground(Color.hangCream)
                 }
             }
 
@@ -319,6 +311,7 @@ private struct WorkoutSummaryContent: View {
                     Text(initialWeightText)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.hangInk)
+                        .listRowBackground(Color.hangCream)
                 }
             }
 
@@ -330,6 +323,7 @@ private struct WorkoutSummaryContent: View {
                     Text(loadAdjustmentText)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.hangInk)
+                        .listRowBackground(Color.hangCream)
                 }
             }
 
@@ -342,6 +336,7 @@ private struct WorkoutSummaryContent: View {
                     Text(bodyweightBaselineText)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.hangInk)
+                        .listRowBackground(Color.hangCream)
                 }
             }
 
@@ -355,12 +350,24 @@ private struct WorkoutSummaryContent: View {
                     Text(granularSampleCountText)
                         .font(.system(.subheadline, design: .rounded, weight: .semibold))
                         .foregroundStyle(Color.hangInk)
+                        .listRowBackground(Color.hangCream)
                 }
             }
 
+            if showsSaveGuidance {
+                Text("Saving adds this session to history and Apple Health, if connected.")
+                    .font(.system(.caption, design: .rounded))
+                    .foregroundStyle(Color.hangMuted)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(12)
+        .contentMargins(.top, 12, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.hangBackground)
+        .environment(\.colorScheme, .light)
     }
 
     @ViewBuilder
@@ -370,7 +377,7 @@ private struct WorkoutSummaryContent: View {
         showsMeasuredLoad: Bool,
         isFreeformSession: Bool
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
@@ -454,7 +461,7 @@ private struct WorkoutSummaryContent: View {
         switch status {
         case .measured: .hangGreenDark
         case .unmeasured: .hangMuted
-        case .interrupted: .warmUp
+        case .interrupted: .holdActiveDeep
         }
     }
 }
