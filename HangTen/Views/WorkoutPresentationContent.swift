@@ -42,9 +42,8 @@ enum WorkoutPresentationContent {
         isComplete ? "Session complete" : step.title
     }
 
-    /// During a rest `WorkoutBoardCue.step` is the upcoming work step, not the
-    /// current step. Preview it in the card; with no upcoming work, keep the
-    /// authored recovery text and its Recovery label.
+    /// During rest the card previews the work step from the board cue.
+    /// If it has no visible rows, keep the current recovery cue.
     static func cueCardContent(
         step: WorkoutStep,
         upcomingStep: WorkoutStep?,
@@ -53,16 +52,23 @@ enum WorkoutPresentationContent {
         isComplete: Bool
     ) -> WorkoutCueCardContent? {
         guard !isComplete else { return nil }
-        let upcoming = isResting ? upcomingStep : nil
-        let presentedStep = upcoming ?? step
-        let rows = InstructionAccessoryCardContent.rows(
-            instruction: presentedStep.instruction,
-            accessory: countdown > 0 ? "" : presentedStep.accessory
-        )
+        func rows(for source: WorkoutStep) -> [InstructionAccessoryCardRow] {
+            InstructionAccessoryCardContent.rows(
+                instruction: source.instruction,
+                accessory: countdown > 0 ? "" : source.accessory
+            )
+        }
+
+        if isResting, let upcomingStep {
+            let previewRows = rows(for: upcomingStep)
+            if !previewRows.isEmpty {
+                return WorkoutCueCardContent(rows: previewRows, title: "Next")
+            }
+        }
+
+        let rows = rows(for: step)
         guard !rows.isEmpty else { return nil }
-        let title = countdown > 0 || upcoming != nil
-            ? "Next"
-            : isResting ? "Recovery" : "Instructions"
+        let title = countdown > 0 ? "Next" : isResting ? "Recovery" : "Instructions"
         return WorkoutCueCardContent(rows: rows, title: title)
     }
 }

@@ -1101,6 +1101,33 @@ final class PlanStorageTests: XCTestCase {
                 title: "Recovery"
             )
         )
+
+        let upcomingStepWithoutCue = WorkoutStep(
+            id: "next-work-empty",
+            number: 3,
+            title: "Upcoming title",
+            instruction: " ",
+            accessory: "",
+            duration: 7,
+            phase: .hang
+        )
+
+        XCTAssertEqual(
+            WorkoutPresentationContent.cueCardContent(
+                step: restingStep,
+                upcomingStep: upcomingStepWithoutCue,
+                countdown: 0,
+                isResting: true,
+                isComplete: false
+            ),
+            WorkoutCueCardContent(
+                rows: [
+                    InstructionAccessoryCardRow(kind: .instruction, text: "Rest instruction"),
+                    InstructionAccessoryCardRow(kind: .accessory, text: "Rest accessory")
+                ],
+                title: "Recovery"
+            )
+        )
     }
 
     func testWorkoutCueCardIsOmittedAfterCompletion() {
