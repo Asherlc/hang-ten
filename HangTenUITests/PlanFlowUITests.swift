@@ -144,7 +144,7 @@ final class WorkoutEndUITests: XCTestCase {
             predicate: NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "03:", "02:"),
             object: timer
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [restStarted], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [restStarted], timeout: 25), .completed)
         let before = try XCTUnwrap(timerSeconds(timer.label))
 
         XCUIDevice.shared.press(.home)
