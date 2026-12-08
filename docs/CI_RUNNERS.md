@@ -30,9 +30,7 @@ The UI matrices separate custom planner scenarios, purchase/settings flows,
 workout-session flows, model/picker interaction, board layouts, and
 grip/weight flows. The paywall job's three shards (`custom-planner`,
 `purchase-settings-workouts`, `workout-sessions`) each run one simulator and
-their selected tests exactly once; per-test runtimes total roughly 32m and
-42m for the purchase/settings and workout-session groups split by the
-timeout run. The board UI job runs `board-models-picker`, `board-layout`,
+their selected tests exactly once. The board UI job runs `board-models-picker`, `board-layout`,
 and `grips-weight` on one simulator per shard for the same reason. The paywall
 job's XCTest phase budgets 75 minutes inside a 90-minute Actions job, and
 the board UI job budgets 60 minutes inside a 70-minute job; both limits also
