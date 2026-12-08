@@ -145,7 +145,13 @@ final class WorkoutEndUITests: XCTestCase {
             object: timer
         )
         XCTAssertEqual(XCTWaiter.wait(for: [restStarted], timeout: 25), .completed)
+
         let before = try XCTUnwrap(timerSeconds(timer.label))
+        let observedAt = ProcessInfo.processInfo.systemUptime
+        func minimumAdvancement() -> Int {
+            let elapsed = Int(ProcessInfo.processInfo.systemUptime - observedAt)
+            return max(3, elapsed - 1)
+        }
 
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 4)
@@ -154,15 +160,18 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10))
         let timerAdvanced = XCTNSPredicateExpectation(
             predicate: NSPredicate { [self] element, _ in
+                let minimumElapsed = minimumAdvancement()
                 guard let timer = element as? XCUIElement,
                       let remaining = timerSeconds(timer.label) else { return false }
-                return before - remaining >= 3
+                return before - remaining >= minimumElapsed
             },
             object: timer
         )
         XCTAssertEqual(XCTWaiter.wait(for: [timerAdvanced], timeout: 10), .completed)
+
+        let minimumElapsed = minimumAdvancement()
         let after = try XCTUnwrap(timerSeconds(timer.label))
-        XCTAssertGreaterThanOrEqual(before - after, 3)
+        XCTAssertGreaterThanOrEqual(before - after, minimumElapsed)
     }
 
     private func timerSeconds(_ label: String) -> Int? {
