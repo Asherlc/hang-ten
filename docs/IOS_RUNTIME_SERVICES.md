@@ -287,14 +287,21 @@ CoreBluetooth transport.
 
 ## Workout clock, audio and navigation
 
-`WorkoutView` uses a monotonic system-uptime clock; `TimelineView` samples it
-four times per second. Pause retains elapsed time and Resume starts from that
-value. The initial three-second countdown shares the same clock. Stopwatch
-start, pause, display and finalization also use uptime; absolute dates identify
-the completed session interval and cannot change elapsed duration.
+`WorkoutView` samples a sleep-inclusive monotonic clock four times per second.
+The guided routine and its start countdown continue through app switching and
+lock. On return the clock advances through elapsed intervals up to the next
+self-paced step or routine completion. Explicit Pause freezes elapsed time
+until Resume. A visible workout disables the idle timer. Scene inactivity stops
+audio cues, pauses independent stopwatches, and closes active force-recording
+intervals. Audio scheduling converts the routine deadline to awake host uptime.
 
-A visible workout disables the idle timer. Scene inactivity, lock or background
-entry pauses the workout and stops audio. Returning requires explicit Resume.
+On iPhone, the guided timer publishes a Live Activity with a draining ring in
+the Dynamic Island and the remaining time on the Lock Screen. This countdown
+shows the timed portion up to the next self-paced step or completion and uses a
+date range that iOS renders during suspension. Pause, completion and leaving the
+workout end the activity. If the deadline passes while suspended, iOS shows the
+empty timer until the app resumes and reconciles it. App Store archives use the
+separate provisioning profile for `com.hangten.training.WorkoutLiveActivity`.
 
 `WorkoutAudioCoach` applies `.playback` / default mode / `.mixWithOthers` before
 constructing or preparing the countdown backend, so preparation cannot take an
@@ -323,10 +330,10 @@ The reviewed audio authoring process lives in
 New sessions begin at step 1. Routine selection and Skip are disabled through
 the initial countdown. Selecting another step rebases elapsed time to its start,
 preserving running or paused state; selecting the current step is a no-op.
-Skipping a nonfinal step moves to the next start and runs a five-second countdown
-before that step, including when initiated while paused. During that countdown,
-controls and hold/grip cues are inactive. Cancellation or scene interruption
-leaves the destination paused. Skipping the final step completes immediately.
+Skipping into timed work runs a three-second countdown before that step,
+including when initiated while paused. During that countdown, controls and
+hold/grip cues are inactive. Explicit cancellation leaves the destination
+paused. Skipping the final step completes immediately.
 Every seek stops old speech and reanchors cues to the new elapsed position.
 
 Metolius source-cycle steps keep `timedWorkDuration == nil`: speech says
@@ -514,7 +521,7 @@ state, so rotation preserves time, pause state and highlights. DEBUG orientation
 routes request scene geometry; production follows device/user orientation.
 
 Use an owned simulator to review countdown, seek/skip, stopwatch, background
-pause, both layouts, explicit and assumed finger cues, local logging, End
+timer continuity, both layouts, explicit and assumed finger cues, local logging, End
 session, and Health authorization/source/error states. Run affected focused
 tests rather than treating a build as behavioral validation.
 

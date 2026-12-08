@@ -96,6 +96,7 @@ struct RootView: View {
 		.tint(selectedTab == .plans ? .workoutBrowserAccent : .hangGreenDark)
 		.environmentObject(workoutAudioCoach)
 		.environmentObject(deepLinkManager)
+        .task { await WorkoutLiveActivityController.endPreviousLaunchActivities() }
 		.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
 			RootViewSessionPersistenceCoordinator(application: UIApplication.shared).flush(store: store)
 		}

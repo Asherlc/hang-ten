@@ -10,6 +10,8 @@
 	<dict>
 		<key>com.hangten.training</key>
 		<string>__PROVISIONING_PROFILE_UUID__</string>
+		<key>com.hangten.training.WorkoutLiveActivity</key>
+		<string>__LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID__</string>
 	</dict>
 	<key>manageAppVersionAndBuildNumber</key>
 	<false/>

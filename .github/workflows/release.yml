@@ -245,6 +245,16 @@ jobs:
           api-key-id: ${{ vars.APPSTORE_API_KEY_ID }}
           api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
 
+      - name: Download Workout Live Activity provisioning profile
+        id: live-activity-provisioning-profiles
+        uses: Apple-Actions/download-provisioning-profiles@233aa54e59082c0e8a8cf8b0b02c72dea2422ef9
+        with:
+          bundle-id: com.hangten.training.WorkoutLiveActivity
+          profile-type: IOS_APP_STORE
+          issuer-id: ${{ vars.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ vars.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+
       # Apple-Actions/import-codesign-certs v7.1.0
       - name: Import Apple Distribution certificate
         uses: Apple-Actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c
@@ -252,13 +262,16 @@ jobs:
           p12-file-base64: ${{ secrets.APPSTORE_CERTIFICATES_FILE_BASE64 }}
           p12-password: ${{ secrets.APPSTORE_CERTIFICATES_PASSWORD }}
 
-      - name: Resolve signing profile
+      - name: Resolve signing profiles
         env:
           PROFILES_JSON: ${{ steps.provisioning-profiles.outputs.profiles }}
+          LIVE_ACTIVITY_PROFILES_JSON: ${{ steps.live-activity-provisioning-profiles.outputs.profiles }}
         run: |
           set -euo pipefail
           profile_uuid="$(jq -er '.[0].udid' <<< "$PROFILES_JSON")"
           echo "PROVISIONING_PROFILE_UUID=$profile_uuid" >> "$GITHUB_ENV"
+          live_activity_profile_uuid="$(jq -er '.[0].udid' <<< "$LIVE_ACTIVITY_PROFILES_JSON")"
+          echo "LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID=$live_activity_profile_uuid" >> "$GITHUB_ENV"
 
       - name: Select unique App Store version and build number
         run: |
@@ -309,6 +322,7 @@ jobs:
             -showBuildTimingSummary \
             HANGTEN_DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             HANGTEN_PROVISIONING_PROFILE_SPECIFIER="$PROVISIONING_PROFILE_UUID" \
+            HANGTEN_LIVE_ACTIVITY_PROFILE_SPECIFIER="$LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID" \
             MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             -xcconfig "$build_settings_xcconfig" \
@@ -333,6 +347,7 @@ jobs:
           }
           echo "Version: $archived_marketing_version"
           echo "Build: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app_path/Info.plist")"
+          test -d "$app_path/PlugIns/HangTenWorkoutLiveActivity.appex"
           codesign --verify --deep --strict --verbose=2 "$app_path"
 
       - name: Upload iOS debug symbols to Sentry
@@ -360,6 +375,7 @@ jobs:
           cp .github/ExportOptions.plist "$export_options"
           /usr/libexec/PlistBuddy -c "Set :teamID $APPLE_TEAM_ID" "$export_options"
           /usr/libexec/PlistBuddy -c "Set :provisioningProfiles:com.hangten.training $PROVISIONING_PROFILE_UUID" "$export_options"
+          /usr/libexec/PlistBuddy -c "Set :provisioningProfiles:com.hangten.training.WorkoutLiveActivity $LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID" "$export_options"
           xcodebuild \
             -exportArchive \
             -archivePath "$PWD/build/HangTen.xcarchive" \

@@ -137,6 +137,31 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
     }
 
+    func testWorkoutKeepsTickingAfterHomeAndActivate() throws {
+        let app = openWorkout(reviewStep: 2)
+        let timer = app.staticTexts["workout.timer"]
+        let restStarted = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "03:", "02:"),
+            object: timer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [restStarted], timeout: 10), .completed)
+        let before = try XCTUnwrap(timerSeconds(timer.label))
+
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10))
+        let after = try XCTUnwrap(timerSeconds(timer.label))
+        XCTAssertGreaterThanOrEqual(before - after, 3)
+    }
+
+    private func timerSeconds(_ label: String) -> Int? {
+        let parts = label.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return nil }
+        return parts[0] * 60 + parts[1]
+    }
+
     func testEndSavesAnEarlySessionToHistory() {
         let app = openWorkout()
         app.buttons["workout.end"].tap()
