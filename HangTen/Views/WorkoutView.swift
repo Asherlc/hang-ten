@@ -481,9 +481,18 @@ struct WorkoutView: View {
             if phase == .active {
                 liveActivity.sync(window: liveActivityWindow(at: uptime), planTitle: plan.title, canStart: true)
             } else {
+                // Stopping audio resets preparation. Take ownership of any
+                // waiting countdown before its task or preparation callback can start it.
+                let pending = pendingCountdownStart
+                countdownArmTask?.cancel()
+                countdownArmTask = nil
+                pendingCountdownStart = nil
                 recorder.pause(at: currentElapsed(at: uptime))
                 pauseStopwatches(at: uptime)
                 audioCoach.stop()
+                if let pending {
+                    beginVisibleCountdown(pending, at: uptime)
+                }
             }
 		}
 		.onChange(of: audioCoach.countdownPreparationState) { _, state in

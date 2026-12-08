@@ -152,6 +152,15 @@ final class WorkoutEndUITests: XCTestCase {
         app.activate()
 
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10))
+        let timerAdvanced = XCTNSPredicateExpectation(
+            predicate: NSPredicate { [self] element, _ in
+                guard let timer = element as? XCUIElement,
+                      let remaining = timerSeconds(timer.label) else { return false }
+                return before - remaining >= 3
+            },
+            object: timer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [timerAdvanced], timeout: 10), .completed)
         let after = try XCTUnwrap(timerSeconds(timer.label))
         XCTAssertGreaterThanOrEqual(before - after, 3)
     }

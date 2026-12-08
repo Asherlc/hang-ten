@@ -22,6 +22,17 @@ final class WorkoutLiveActivityController {
             end()
             return
         }
+        if let activity {
+            let state = activity.activityState
+            if state == .ended || state == .dismissed {
+                pendingUpdate?.cancel()
+                pendingUpdate = nil
+                // Honor dismissal until this timer run ends.
+                guard state == .ended else { return }
+                self.activity = nil
+                publishedWindow = nil
+            }
+        }
         guard publishedWindow != window else { return }
 
         let now = Date()
