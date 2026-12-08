@@ -138,7 +138,7 @@ struct WorkoutSummaryView: View {
             .toolbar {
                 if !mode.isReadOnly {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Discard") {
+                        Button("Discard", role: .destructive) {
                             showsDiscardConfirmation = true
                         }
                         .tint(Color.holdActiveDeep)
