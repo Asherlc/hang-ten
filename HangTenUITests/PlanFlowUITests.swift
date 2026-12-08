@@ -154,6 +154,14 @@ final class WorkoutEndUITests: XCTestCase {
         }
 
         XCUIDevice.shared.press(.home)
+        let backgrounded = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let state = app.state
+                return state == .runningBackground || state == .runningBackgroundSuspended
+            },
+            object: app
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed)
         Thread.sleep(forTimeInterval: 4)
         app.activate()
 
