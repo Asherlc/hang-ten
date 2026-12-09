@@ -157,25 +157,29 @@ final class CustomRoutineSetUITests: XCTestCase {
 
     /// Adding to an earlier set retains independent counts and all later steps.
     func testAddingToEarlierSetKeepsIndependentRepeats() {
-        let app = launchEditor(name: "Set range review")
-        addStep(title: "Single", rest: false, in: app)
-        changeCount(by: 1, in: app)
-        addSet(title: "Hang", rest: false, in: app)
-        addStep(title: "Rest", rest: true, setNumber: 2, in: app)
-        addStep(title: "Finish", rest: false, setNumber: 2, in: app)
-        changeCount(by: 2, identifier: "customRoutine.setRepeatCount.2", in: app)
-        addStep(title: "Extra", rest: false, in: app)
-        XCTAssertTrue(app.staticTexts["Repeat 2 times"].firstMatch.exists)
-        reveal(app.steppers["customRoutine.setRepeatCount.2"], in: app)
-        XCTAssertTrue(app.staticTexts["Repeat 3 times"].firstMatch.exists)
+        let app = openSeededRoutineForEditing(named: "Set range review")
+        addStep(title: "Extra", rest: false, setNumber: 1, in: app)
         capture(app, name: "Adding to the earlier set preserves the following set")
         tap("customRoutine.save", in: app)
-        openSavedRoutine(named: "Set range review", in: app)
-        for title in ["Single", "Extra", "Hang", "Rest", "Finish"] {
-            let step = app.staticTexts[title].firstMatch
-            reveal(step, in: app)
-            XCTAssertTrue(step.exists)
+        XCTAssertTrue(app.navigationBars["Edit routine"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Plan"].waitForExistence(timeout: 10))
+
+        tap("customRoutine.actions", in: app)
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(app.navigationBars["Edit routine"].waitForExistence(timeout: 10))
+        for (number, count, children) in [
+            (1, "Repeat 2 times", "Single → Extra"),
+            (2, "Repeat 3 times", "Hang → Rest → Finish")
+        ] {
+            let header = app.buttons["customRoutine.setHeader.\(number)"]
+            reveal(header, in: app, scrollTowardTop: true)
+            if app.steppers["customRoutine.setRepeatCount.\(number)"].exists {
+                header.tap()
+            }
+            XCTAssertTrue(header.label.contains(count), header.label)
+            XCTAssertTrue(header.label.contains(children), header.label)
         }
+        capture(app, name: "Persisted set headers keep independent repeats and child order")
     }
 
     /// Exercises consolidated choices, labeled empty duration, optional instructions and persistence.
@@ -318,8 +322,7 @@ final class CustomRoutineSetUITests: XCTestCase {
         primary.tap()
         let picker = app.buttons["workout.routinePicker"]
         XCTAssertEqual(picker.label, "Step 1 of 6")
-        tap("workout.routinePicker", in: app)
-        XCTAssertTrue(app.navigationBars["Routine"].waitForExistence(timeout: 5))
+        openRoutinePicker(in: app)
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "workout.step.")).allElementsBoundByIndex
         XCTAssertEqual(rows.count, 6)
         for (index, row) in rows.enumerated() {
@@ -355,7 +358,7 @@ final class CustomRoutineSetUITests: XCTestCase {
         tap("customRoutine.keyboardDone", in: app)
         expandStep(titled: "Hang", in: app)
         addStep(title: "Rest", rest: true, duration: 3, in: app)
-        changeCount(by: 5, in: app)
+        changeCount(by: 1, in: app)
         let circuitRest = app.textFields["customRoutine.circuitRest.1"]
         reveal(circuitRest, in: app, scrollTowardTop: true)
         XCTAssertEqual(circuitRest.value as? String, "")
@@ -364,19 +367,28 @@ final class CustomRoutineSetUITests: XCTestCase {
                       "Tapping the circuit rest field must focus its text field before entering 180")
         circuitRest.typeText("180")
         tap("customRoutine.keyboardDone", in: app)
-        changeCount(by: 2, identifier: "customRoutine.circuitRepeatCount.1", in: app)
-        capture(app, name: "Circuit repeats the six hang and rest pairs three times")
+        changeCount(by: 1, identifier: "customRoutine.circuitRepeatCount.1", in: app)
+        capture(app, name: "Circuit repeats two hang and rest pairs twice")
 
         tap("customRoutine.save", in: app)
         openSavedRoutine(named: "Circuit repeater review", in: app)
+        XCTAssertTrue(app.staticTexts["Repeat 2 times"].firstMatch.exists)
         tap("customRoutine.actions", in: app)
         app.buttons["Edit"].tap()
+        XCTAssertTrue(app.navigationBars["Edit routine"].waitForExistence(timeout: 10))
+        let circuitHeader = app.buttons["customRoutine.circuitHeader.1"]
+        reveal(circuitHeader, in: app, scrollTowardTop: true)
+        circuitHeader.tap()
+        XCTAssertTrue(circuitHeader.label.contains("Repeat 2 times"), circuitHeader.label)
         expandCircuit(in: app)
+        let setHeader = app.buttons["customRoutine.setHeader.1"]
+        reveal(setHeader, in: app, scrollTowardTop: true)
+        setHeader.tap()
+        XCTAssertTrue(setHeader.label.contains("Repeat 2 times"), setHeader.label)
+        XCTAssertTrue(setHeader.label.contains("Hang → Rest"), setHeader.label)
+        expandSet(in: app)
         reveal(circuitRest, in: app)
         XCTAssertEqual(circuitRest.value as? String, "180")
-        XCTAssertTrue(app.staticTexts["Repeat 3 times"].firstMatch.exists)
-        expandSet(in: app)
-        XCTAssertTrue(app.staticTexts["Repeat 6 times"].firstMatch.exists)
         expandStep(titled: "Hang", in: app)
         XCTAssertEqual(app.textFields["customRoutine.stepDuration"].value as? String, "7")
         XCTAssertTrue(app.buttons["customRoutine.stepGrip"].label.contains("Half crimp"))
@@ -397,73 +409,51 @@ final class CustomRoutineSetUITests: XCTestCase {
         let paused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Resume"), object: primary)
         XCTAssertEqual(XCTWaiter.wait(for: [paused], timeout: 20), .completed)
         let picker = app.buttons["workout.routinePicker"]
-        tap("workout.routinePicker", in: app)
-        XCTAssertTrue(app.navigationBars["Routine"].waitForExistence(timeout: 5))
 
-        // Slow automation can advance the short opening intervals before Pause.
-        // Seek back to the first interval while paused before inspecting circuit boundaries.
-        let firstStep = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
-            "workout.step.", "Step 1, "
-        )).firstMatch
-        revealWorkoutStep(firstStep, in: app)
-        if firstStep.label.contains(", current step") {
-            // The current row does not seek, so move away before resetting its timer.
-            let secondStep = app.buttons.matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
-                "workout.step.", "Step 2, "
-            )).firstMatch
-            revealWorkoutStep(secondStep, in: app)
-            secondStep.tap()
+        XCTAssertTrue(picker.label.contains("of 9"), picker.label)
+        openRoutinePicker(in: app)
+
+        // Two rounds hold two authored hang/rest pairs each, with recovery between them.
+        // Check the seam around each boundary instead of replaying every interval:
+        // the round's authored short rest, the recovery, the next round's first work,
+        // and the final authored rest. CustomRoutineStoreTests covers the full sequence.
+        let lastRest = workoutStep("Step 4, ", in: app)
+        revealWorkoutStep(lastRest, in: app)
+        XCTAssertTrue(lastRest.label.contains(", Rest, 3s"), lastRest.label)
+
+        let recovery = workoutStep("Step 5, ", in: app)
+        revealWorkoutStep(recovery, in: app)
+        XCTAssertTrue(recovery.label.contains(", Rest between rounds, 3m"), recovery.label)
+        if recovery.label.contains(", current step") {
+            // A current row cannot seek; move to the preceding short rest before seeking recovery.
+            let precedingRest = workoutStep("Step 4, ", in: app)
+            revealWorkoutStep(precedingRest, in: app)
+            precedingRest.tap()
             XCTAssertTrue(app.navigationBars["Routine"].waitForNonExistence(timeout: 5))
-            tap("workout.routinePicker", in: app)
-            XCTAssertTrue(app.navigationBars["Routine"].waitForExistence(timeout: 5))
-            revealWorkoutStep(firstStep, in: app)
+            openRoutinePicker(in: app)
+            revealWorkoutStep(recovery, in: app)
         }
-        firstStep.tap()
+        recovery.tap()
         XCTAssertTrue(app.navigationBars["Routine"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(primary.label, "Resume")
-        XCTAssertEqual(picker.label, "Step 1 of 38")
-        XCTAssertEqual(app.staticTexts["workout.timer"].label, "00:07")
-        tap("workout.routinePicker", in: app)
-        XCTAssertTrue(app.navigationBars["Routine"].waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.label, "Step 5 of 9")
+        XCTAssertEqual(app.staticTexts["workout.timer"].label, "03:00")
+        capture(app, name: "Circuit recovery at step 5")
 
-        // Three rounds contain 12 authored intervals each, plus two circuit rests.
-        // The authored final three-second rest remains in every round.
-        let boundaries: [(number: Int, title: String, duration: String)] = [
-            (1, "Hang", "7s"),
-            (12, "Rest", "3s"),
-            (13, "Rest between rounds", "3m"),
-            (14, "Hang", "7s"),
-            (25, "Rest", "3s"),
-            (26, "Rest between rounds", "3m"),
-            (27, "Hang", "7s"),
-            (38, "Rest", "3s")
-        ]
-        for boundary in boundaries {
-            let row = app.buttons.matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
-                "workout.step.", "Step \(boundary.number), "
-            )).firstMatch
-            revealWorkoutStep(row, in: app)
-            XCTAssertTrue(row.label.contains(", \(boundary.title), \(boundary.duration)"), row.label)
-            if boundary.number == 13 || boundary.number == 26 {
-                row.tap()
-                XCTAssertEqual(picker.label, "Step \(boundary.number) of 38")
-                XCTAssertEqual(app.staticTexts["workout.timer"].label, "03:00")
-                capture(app, name: "Circuit recovery at step \(boundary.number)")
-                tap("workout.routinePicker", in: app)
-                XCTAssertTrue(app.navigationBars["Routine"].waitForExistence(timeout: 5))
-            }
-        }
-        capture(app, name: "Third round ends with the authored short rest")
-        let finalRest = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
-            "workout.step.", "Step 38, "
-        )).firstMatch
+        openRoutinePicker(in: app)
+        let nextRound = workoutStep("Step 6, ", in: app)
+        revealWorkoutStep(nextRound, in: app)
+        XCTAssertTrue(nextRound.label.contains(", Hang, 7s"), nextRound.label)
+
+        let finalRest = workoutStep("Step 9, ", in: app)
+        revealWorkoutStep(finalRest, in: app)
+        XCTAssertTrue(finalRest.label.contains(", Rest, 3s"), finalRest.label)
         finalRest.tap()
-        XCTAssertEqual(picker.label, "Step 38 of 38")
+        XCTAssertTrue(app.navigationBars["Routine"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(primary.label, "Resume")
+        XCTAssertEqual(picker.label, "Step 9 of 9")
         XCTAssertEqual(app.staticTexts["workout.timer"].label, "00:03")
+        capture(app, name: "Final round ends with the authored short rest")
         tap("workout.skipStep", in: app)
         XCTAssertEqual(primary.label, "Review session")
     }
@@ -514,16 +504,28 @@ final class CustomRoutineSetUITests: XCTestCase {
         capture(app, name: "Saved independent set repeats")
     }
 
-    /// Opens a named generic draft with isolated storage and deterministic review state.
-    private func launchEditor(name: String, boardID: String = "tension.grindstone-original") -> XCUIApplication {
+    /// Launches the planner with isolated review state and an optional named library fixture.
+    private func launchPlanner(
+        boardID: String = "tension.grindstone-original",
+        fixture: String? = nil
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["HANGTEN_REVIEW_PLANS"] = "1"
         app.launchEnvironment["HANGTEN_REVIEW_ISOLATED_CUSTOM_ROUTINES"] = "1"
         app.launchEnvironment["HANGTEN_REVIEW_PORTRAIT"] = "1"
         app.launchEnvironment["HANGTEN_REVIEW_BOARD_ID"] = boardID
         app.launchEnvironment["HANGTEN_REVIEW_FREE_WORKOUTS_USED"] = "0"
+        if let fixture {
+            app.launchEnvironment["HANGTEN_REVIEW_CUSTOM_ROUTINE_FIXTURE"] = fixture
+        }
         app.launch()
         XCTAssertTrue(app.navigationBars["Plans"].waitForExistence(timeout: 20))
+        return app
+    }
+
+    /// Opens a named generic draft with isolated storage and deterministic review state.
+    private func launchEditor(name: String, boardID: String = "tension.grindstone-original") -> XCUIApplication {
+        let app = launchPlanner(boardID: boardID)
         tap("customRoutine.create", in: app)
         XCTAssertTrue(app.navigationBars["Create routine"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["customRoutine.board"].label.contains("No board"))
@@ -531,6 +533,16 @@ final class CustomRoutineSetUITests: XCTestCase {
         let field = app.textFields["customRoutine.name"]
         field.tap()
         field.typeText(name + "\n")
+        return app
+    }
+
+    /// Opens the single named isolated-store fixture in the editor for interactive changes.
+    private func openSeededRoutineForEditing(named name: String) -> XCUIApplication {
+        let app = launchPlanner(fixture: "earlier-set")
+        openSavedRoutine(named: name, in: app)
+        tap("customRoutine.actions", in: app)
+        app.buttons["Edit"].tap()
+        XCTAssertTrue(app.navigationBars["Edit routine"].waitForExistence(timeout: 10))
         return app
     }
 
@@ -662,17 +674,30 @@ final class CustomRoutineSetUITests: XCTestCase {
         target.tap()
     }
 
-    /// Reveals a step inside the presented routine sheet.
+    /// Opens the playback sheet, waiting once for both its navigation bar and step list.
+    private func openRoutinePicker(in app: XCUIApplication) {
+        tap("workout.routinePicker", in: app)
+        XCTAssertTrue(app.navigationBars["Routine"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.scrollViews["workout.stepList"].waitForExistence(timeout: 5))
+    }
+
+    private func workoutStep(_ prefix: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@",
+            "workout.step.", prefix
+        )).firstMatch
+    }
+
+    /// Reveals a step inside the already-presented routine sheet using native swipes.
     private func revealWorkoutStep(_ target: XCUIElement, in app: XCUIApplication) {
         let navigationBar = app.navigationBars["Routine"]
         let scrollView = app.scrollViews["workout.stepList"]
+        guard navigationBar.exists, scrollView.exists else {
+            capture(app, name: "Routine sheet unavailable while revealing playback step")
+            XCTFail("Routine sheet must remain presented while scrolling its steps")
+            return
+        }
         for _ in 0..<30 {
-            guard navigationBar.waitForExistence(timeout: 5),
-                  scrollView.waitForExistence(timeout: 5) else {
-                capture(app, name: "Routine sheet unavailable while revealing playback step")
-                XCTFail("Routine sheet must remain presented while scrolling its steps")
-                return
-            }
             let viewport = scrollView.frame.intersection(app.frame)
             let top = max(viewport.minY, navigationBar.frame.maxY) + 8
             let bottom = min(viewport.maxY, app.frame.maxY - 34) - 8

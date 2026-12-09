@@ -76,10 +76,18 @@ struct HangTenApp: App {
 		#if DEBUG
 		let customRoutineStore: CustomRoutineStoring?
 		if environment["HANGTEN_REVIEW_ISOLATED_CUSTOM_ROUTINES"] == "1" {
-			// Review launches start empty without changing the athlete's library.
+			// This named launch clears prior isolated state without touching the athlete's library.
 			let reviewKey = "HangTen.review.customRoutines.v2"
 			UserDefaults.standard.removeObject(forKey: reviewKey)
-			customRoutineStore = CustomRoutineStore(key: reviewKey)
+			let reviewStore = CustomRoutineStore(key: reviewKey)
+			if environment["HANGTEN_REVIEW_CUSTOM_ROUTINE_FIXTURE"] == "earlier-set" {
+				do {
+					try reviewStore.save(Self.earlierSetReviewRoutine)
+				} catch {
+					fatalError("HANGTEN_REVIEW_CUSTOM_ROUTINE_FIXTURE=earlier-set is invalid: \(error)")
+				}
+			}
+			customRoutineStore = reviewStore
 		} else {
 			customRoutineStore = nil
 		}
@@ -210,5 +218,52 @@ private final class ReviewStoreKitClient: StoreKitClient {
 	}
 
 	func finish(_ transaction: StoreKitTransaction) async {}
+}
+
+/// The one named isolated-store fixture used by planner review tests.
+private extension HangTenApp {
+	static var earlierSetReviewRoutine: CustomRoutineDefinition {
+		func work(id: String, title: String) -> WorkoutStepDefinition {
+			WorkoutStepDefinition(
+				id: id,
+				title: title,
+				instruction: "",
+				accessory: "",
+				duration: 10,
+				phase: .hang,
+				segments: [.init(kind: .work,
+					target: .fromLegacyTargets([.kind(.jug)]),
+					timing: .fixed,
+					duration: 10)]
+			)
+		}
+		return CustomRoutineDefinition(
+			id: "custom.review.earlier-set",
+			title: "Set range review",
+			subtitle: "",
+			difficulty: nil,
+			category: nil,
+			tags: [],
+			targetMode: .generic,
+			steps: [
+				work(id: "single", title: "Single"),
+				work(id: "hang", title: "Hang"),
+				WorkoutStepDefinition(
+					id: "rest",
+					title: "Rest",
+					instruction: "",
+					accessory: "",
+					duration: 3,
+					phase: .rest,
+					segments: [.init(kind: .rest, target: nil, timing: .fixed, duration: 3)]
+				),
+				work(id: "finish", title: "Finish")
+			],
+			sets: [
+				.init(id: "earlier", stepIDs: ["single"], repeatCount: 2),
+				.init(id: "later", stepIDs: ["hang", "rest", "finish"], repeatCount: 3)
+			]
+		)
+	}
 }
 #endif
