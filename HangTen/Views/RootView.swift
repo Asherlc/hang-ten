@@ -97,6 +97,7 @@ struct RootView: View {
 		.tint(selectedTab == .plans ? .workoutBrowserAccent : .hangGreenDark)
 		.environmentObject(workoutAudioCoach)
 		.environmentObject(deepLinkManager)
+        .task { await WorkoutLiveActivityController.endPreviousLaunchActivities() }
 		.onChange(of: countdownSound) { _, sound in
 			workoutAudioCoach.setCountdownSound(sound)
 		}

@@ -15,7 +15,7 @@ matrix expansion and the two call sites for the reusable runtime workflow.
 | CI / build-required | Ubuntu | Required-check aggregation |
 | CI / build-release-device | macOS | `xcodebuild` with the iPhoneOS SDK |
 | CI / test-unit | macOS | XCTest on iOS Simulator |
-| CI / test-ui-paywall | macOS | Two UI shards: custom planner; purchase, settings and workouts |
+| CI / test-ui-paywall | macOS | Three UI shards named `custom-planner`, `purchase-settings-plans`, and `workout-execution` |
 | CI / test-ui-map | Apple runner (`xcode-27`) | Three UI shards with Xcode 27, Metal compiler and iOS Simulator |
 | CI / test-ui | Ubuntu | Required UI-check aggregation |
 | Dependabot / discover-pr | Ubuntu | GitHub API and jq |
@@ -26,12 +26,15 @@ matrix expansion and the two call sites for the reusable runtime workflow.
 | Release / board-assets | Ubuntu | Selects and validates the exact runtime catalog tested by CI |
 | Release / release | macOS | Xcode archive/export, Apple keychain signing, codesign and Mach-O verification |
 
-The UI matrices separate custom planner scenarios, purchase/settings/workout
-flows, model/picker interaction, board layouts, and grip/weight flows. Each
-shard keeps one simulator and runs each selected test once. Keep these groups
-separate: the one-hour test phase runs inside a 70-minute Actions job that also
-includes asset restoration, simulator startup and compilation. Combining the
-planner and workout suites can exhaust that job limit before every test runs.
+The `macos-26` matrix groups purchase, settings, and plan browsing tests
+in one shard, with separate shards for the custom planner and workout
+execution. The `xcode-27` matrix separates
+model and picker interaction, board layouts, and grip and weight flows.
+Each shard uses one simulator and runs each selected test once.
+XCTest gets up to 75 minutes in a 90-minute `macos-26` job and up to 60
+minutes in a 70-minute `xcode-27` job. Each job also restores assets,
+starts the simulator, and compiles the app. Combining the planner and
+workout suites can exhaust the job budget before every test runs.
 The `xcode-27` runner pool can be scarce, so keep grip diagnostics in the
 existing grip/weight shard. Configure each workout fixture before opening its
 URL, terminate any app process left by an earlier test, and call
@@ -43,11 +46,11 @@ deep links. Disable spoken cues for visual, weight, and timer tests that do not
 assert speech: the workout can begin its countdown without waiting for audio
 preparation. Keep one speaker-toggle check in the published visual journey and
 combine assertions that share the same Manual weight setup journey.
-The purchase/workout shard also checks the third-workout paywall and its
-dismissal in one launch. Its free-workout entry and empty-log assertions share
-one launch, and the duplicate minimal-log case is gone. The discard/resume
-case ends once it verifies that an unfinished session cannot unlock Last;
-the separate completed-set case verifies that a real finish does unlock Last.
+The `purchase-settings-plans` shard checks the third-workout paywall and its
+dismissal in one launch. In `workout-execution`, the free-workout entry and
+empty-log assertions share one launch, and the duplicate minimal-log case
+is gone. The discard/resume case verifies that an unfinished session cannot
+unlock Last. The completed-set case verifies that finishing unlocks Last.
 Free-workout cases disable spoken cues because they assert controls, set
 state, and history rather than audio playback.
 `test_ci_xctest_contract.py` verifies that every UI test method is selected

@@ -5087,6 +5087,27 @@ final class WorkoutSessionStateTests: XCTestCase {
         XCTAssertFalse(state.canNavigate(planDuration: timeline.duration, at: now))
     }
 
+    func testLiveActivityWindowUsesManualBarrierAndSurvivesCountdownExpiry() {
+        var state = WorkoutSessionState(activeStartUptime: 100, countdownKind: .initial)
+        state.manualStepStartOffsets = [20]
+
+        XCTAssertEqual(state.liveActivityWindow(planDuration: 60, at: 97), 100...120)
+        state.transitionExpiredCountdown(at: 103)
+        XCTAssertEqual(state.liveActivityWindow(planDuration: 60, at: 103), 100...120)
+        XCTAssertEqual(state.currentElapsed(planDuration: 60, at: 1_000), 20)
+        XCTAssertNil(state.liveActivityWindow(planDuration: 60, at: 120))
+    }
+
+    func testLiveActivityWindowTracksPauseAndResume() {
+        var state = WorkoutSessionState(activeStartUptime: 100, routineStartedAt: .now)
+        state.pauseForInterruption(at: 110)
+        XCTAssertEqual(state.currentElapsed(planDuration: 90, at: 1_000), 10)
+        XCTAssertNil(state.liveActivityWindow(planDuration: 90, at: 1_000))
+
+        state.toggleRunning(uptime: 1_000)
+        XCTAssertEqual(state.liveActivityWindow(planDuration: 90, at: 1_000), 1_000...1_080)
+    }
+
 }
 
 final class WorkoutRendererReadinessTests: XCTestCase {

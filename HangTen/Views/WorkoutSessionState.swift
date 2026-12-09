@@ -390,13 +390,28 @@ struct WorkoutSessionState: Equatable {
         self.routineStartedAt = routineStartedAt
     }
 
+    /// The first manual barrier at or after the current anchor, bounded by
+    /// completion. Shared by elapsed reads and the Live Activity range so a
+    /// draining ring never needs a second clamping policy. Internal dynamic
+    /// rest windows leave this manual/completion limit untouched.
+    func elapsedLimit(planDuration: TimeInterval) -> TimeInterval {
+        let boundary = manualStepStartOffsets.first { $0 >= pausedElapsed }
+        return min(boundary ?? planDuration, planDuration)
+    }
+
     func currentElapsed(planDuration: TimeInterval, at uptime: TimeInterval) -> TimeInterval {
         let activeElapsed = activeStartUptime.map { max(0, uptime - $0) } ?? 0
-        let proposed = min(planDuration, pausedElapsed + max(0, activeElapsed))
         // A manual step is a barrier, including after a long suspension or a
         // delayed UI update. Only explicit navigation rebases past it.
-        let boundary = manualStepStartOffsets.first { $0 >= pausedElapsed }
-        return min(proposed, boundary ?? planDuration)
+        return min(pausedElapsed + activeElapsed, elapsedLimit(planDuration: planDuration))
+    }
+
+    func liveActivityWindow(planDuration: TimeInterval, at uptime: TimeInterval) -> ClosedRange<TimeInterval>? {
+        guard let start = activeStartUptime else { return nil }
+        let remainingAtStart = elapsedLimit(planDuration: planDuration) - pausedElapsed
+        let end = start + remainingAtStart
+        guard remainingAtStart > 0, end > uptime else { return nil }
+        return start...end
     }
 
     func countdownRemaining(at uptime: TimeInterval) -> Int {

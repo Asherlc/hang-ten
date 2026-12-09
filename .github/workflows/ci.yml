@@ -709,15 +709,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Keep the planner scenarios in their own run so purchase, settings
-          # and workout coverage also fits within the 75-minute test budget.
-          # Reuse one simulator and build per shard. Keep selectors
-          # complete: test_ci_xctest_contract.py audits every method exactly once.
+          # Run the planner, purchase/settings/plan browsing, and workout
+          # execution scenarios separately to fit the existing 75-minute
+          # XCTest budget. Reuse one simulator and build per shard. Keep
+          # selectors complete: test_ci_xctest_contract.py audits every
+          # method exactly once.
           - shard: custom-planner
             only_testing: >-
               HangTenUITests/CustomRoutineEditorUITests
               HangTenUITests/CustomRoutineSetUITests
-          - shard: purchase-settings-workouts
+          - shard: purchase-settings-plans
             only_testing: >-
               HangTenUITests/WorkoutPaywallUITests/testThirdWorkoutPaywallCanBeDismissedWithoutStarting
               HangTenUITests/WorkoutPaywallUITests/testVerifiedFakePurchaseContinuesIntoSession
@@ -736,6 +737,8 @@ jobs:
               HangTenUITests/SettingsUITests
               HangTenUITests/WorkoutChooserUITests
               HangTenUITests/PlanFlowUITests
+          - shard: workout-execution
+            only_testing: >-
               HangTenUITests/WorkoutEndUITests
               HangTenUITests/PendingWorkoutSummaryUITests
               HangTenUITests/FreeWorkoutUITests/testFreeWorkoutEmptySessionShowsLogControls

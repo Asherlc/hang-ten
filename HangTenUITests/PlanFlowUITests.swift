@@ -137,6 +137,57 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
     }
 
+    func testWorkoutKeepsTickingAfterHomeAndActivate() throws {
+        let app = openWorkout(reviewStep: 2)
+        let timer = app.staticTexts["workout.timer"]
+        let restStarted = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "03:", "02:"),
+            object: timer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [restStarted], timeout: 25), .completed)
+
+        let before = try XCTUnwrap(timerSeconds(timer.label))
+        let observedAt = ProcessInfo.processInfo.systemUptime
+        func minimumAdvancement() -> Int {
+            let elapsed = Int(ProcessInfo.processInfo.systemUptime - observedAt)
+            return max(3, elapsed - 1)
+        }
+
+        XCUIDevice.shared.press(.home)
+        let backgrounded = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                let state = app.state
+                return state == .runningBackground || state == .runningBackgroundSuspended
+            },
+            object: app
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed)
+        Thread.sleep(forTimeInterval: 4)
+        app.activate()
+
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10))
+        let timerAdvanced = XCTNSPredicateExpectation(
+            predicate: NSPredicate { [self] element, _ in
+                let minimumElapsed = minimumAdvancement()
+                guard let timer = element as? XCUIElement,
+                      let remaining = timerSeconds(timer.label) else { return false }
+                return before - remaining >= minimumElapsed
+            },
+            object: timer
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [timerAdvanced], timeout: 10), .completed)
+
+        let minimumElapsed = minimumAdvancement()
+        let after = try XCTUnwrap(timerSeconds(timer.label))
+        XCTAssertGreaterThanOrEqual(before - after, minimumElapsed)
+    }
+
+    private func timerSeconds(_ label: String) -> Int? {
+        let parts = label.split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return nil }
+        return parts[0] * 60 + parts[1]
+    }
+
     func testEndSavesAnEarlySessionToHistory() {
         let app = openWorkout()
         app.buttons["workout.end"].tap()

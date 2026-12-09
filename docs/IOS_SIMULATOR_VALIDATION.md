@@ -350,7 +350,9 @@ Use the [runtime-service contract](IOS_RUNTIME_SERVICES.md) to choose the affect
 checks. Common review cases are:
 
 - Initial countdown, running/paused step selection, skip countdown cancellation,
-  final-step completion and background pause.
+  final-step completion and countdown continuity after returning from Home.
+  On a Dynamic Island simulator, verify the draining ring on Home, the
+  remaining time on the Lock Screen, and dismissal after explicit Pause.
 - Spoken start/final-three/completion cues, speaker disabling and audio ducking.
 - Portrait/landscape rotation with stable clock, grip and contact state.
 - Stopwatch Start/Stop/Resume, pause accumulation and finalization on navigation

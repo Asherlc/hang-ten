@@ -59,6 +59,8 @@ HangTen/Models/WorkoutActivityRecording.swift
 HangTen/Models/WorkoutAudioCoach.swift
 HangTen/Models/WorkoutHistory.swift
 HangTen/Models/WorkoutHistoryService.swift
+HangTen/Models/WorkoutLiveActivity.swift
+HangTen/Models/WorkoutLiveActivityController.swift
 HangTen/Models/WorkoutSessionStore.swift
 HangTen/Models/WorkoutStepNormalization.swift
 HangTen/Models/WorkoutStopwatch.swift
