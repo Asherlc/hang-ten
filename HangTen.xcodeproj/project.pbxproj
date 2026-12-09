@@ -253,6 +253,11 @@
 		F8BB00000000000000000003 /* PlanFlowPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BB00000000000000000004 /* PlanFlowPresentationTests.swift */; };
 		F8BB00000000000000000005 /* PlanFlowUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BB00000000000000000006 /* PlanFlowUITests.swift */; };
 		F8BC00000000000000000001 /* CustomRoutineSetUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BC00000000000000000002 /* CustomRoutineSetUITests.swift */; };
+		A271CE000000000000000001 /* WorkoutLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A271CE000000000000000005 /* WorkoutLiveActivity.swift */; };
+		A271CE000000000000000002 /* WorkoutLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = A271CE000000000000000005 /* WorkoutLiveActivity.swift */; };
+		A271CE000000000000000003 /* WorkoutLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A271CE000000000000000006 /* WorkoutLiveActivityController.swift */; };
+		A271CE000000000000000004 /* WorkoutLiveActivityWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A271CE000000000000000007 /* WorkoutLiveActivityWidget.swift */; };
+		A271CE000000000000000009 /* HangTenWorkoutLiveActivity.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A271CE000000000000000008 /* HangTenWorkoutLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -270,7 +275,28 @@
 			remoteGlobalIDString = EE0000000000000000000001;
 			remoteInfo = HangTen;
 		};
+		A271CE000000000000000010 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE0000000000000000000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A271CE000000000000000013;
+			remoteInfo = HangTenWorkoutLiveActivity;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A271CE000000000000000011 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A271CE000000000000000009 /* HangTenWorkoutLiveActivity.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		73BB087DEE4043CE4D71BBC1 /* WorkoutCueCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutCueCard.swift; sourceTree = "<group>"; };
@@ -521,6 +547,11 @@
 		F8BB00000000000000000004 /* PlanFlowPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanFlowPresentationTests.swift; sourceTree = "<group>"; };
 		F8BB00000000000000000006 /* PlanFlowUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanFlowUITests.swift; sourceTree = "<group>"; };
 		F8BC00000000000000000002 /* CustomRoutineSetUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomRoutineSetUITests.swift; sourceTree = "<group>"; };
+		A271CE000000000000000005 /* WorkoutLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveActivity.swift; sourceTree = "<group>"; };
+		A271CE000000000000000006 /* WorkoutLiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveActivityController.swift; sourceTree = "<group>"; };
+		A271CE000000000000000007 /* WorkoutLiveActivityWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutLiveActivityWidget.swift; sourceTree = "<group>"; };
+		A271CE000000000000000008 /* HangTenWorkoutLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HangTenWorkoutLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A271CE000000000000000018 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -629,6 +660,7 @@
 			isa = PBXGroup;
 			children = (
 				DD0000000000000000000002 /* HangTen */,
+				A271CE000000000000000012 /* HangTenWorkoutLiveActivity */,
 				D30000000000000000000001 /* On-Demand Model Resources */,
 				DD0000000000000000000007 /* HangTenTests */,
 				AE0000000000000000000006 /* HangTenUITests */,
@@ -654,6 +686,7 @@
 			isa = PBXGroup;
 			children = (
 				BB0000000000000000000010 /* HangTen.app */,
+				A271CE000000000000000008 /* HangTenWorkoutLiveActivity.appex */,
 				BB0000000000000000000019 /* HangTenTests.xctest */,
 				AE0000000000000000000004 /* HangTenUITests.xctest */,
 			);
@@ -672,6 +705,8 @@
 		DD0000000000000000000004 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				A271CE000000000000000005 /* WorkoutLiveActivity.swift */,
+				A271CE000000000000000006 /* WorkoutLiveActivityController.swift */,
 				BB0000000000000000000002 /* AppStore.swift */,
 				BB0000000000000000000009 /* HealthKitService.swift */,
 				E56A3EEA8DF91A167E4565A1 /* PlanHoldSubstitutions.swift */,
@@ -867,6 +902,15 @@
 			path = Config;
 			sourceTree = "<group>";
 		};
+		A271CE000000000000000012 /* HangTenWorkoutLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				A271CE000000000000000007 /* WorkoutLiveActivityWidget.swift */,
+				A271CE000000000000000018 /* Info.plist */,
+			);
+			path = HangTenWorkoutLiveActivity;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -895,10 +939,12 @@
 				CC0000000000000000000001 /* Frameworks */,
 				CC0000000000000000000007 /* Stage Board Packages */,
 				CC0000000000000000000003 /* Resources */,
+				A271CE000000000000000011 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A271CE000000000000000017 /* PBXTargetDependency */,
 			);
 			name = HangTen;
 			packageProductDependencies = (
@@ -927,6 +973,21 @@
 			productName = HangTenTests;
 			productReference = BB0000000000000000000019 /* HangTenTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A271CE000000000000000013 /* HangTenWorkoutLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A271CE000000000000000016 /* Build configuration list for PBXNativeTarget "HangTenWorkoutLiveActivity" */;
+			buildPhases = (
+				A271CE000000000000000014 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HangTenWorkoutLiveActivity;
+			productName = HangTenWorkoutLiveActivity;
+			productReference = A271CE000000000000000008 /* HangTenWorkoutLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -969,6 +1030,7 @@
 			projectRoot = "";
 			targets = (
 				EE0000000000000000000001 /* HangTen */,
+				A271CE000000000000000013 /* HangTenWorkoutLiveActivity */,
 				EE0000000000000000000002 /* HangTenTests */,
 				AE0000000000000000000009 /* HangTenUITests */,
 			);
@@ -1151,6 +1213,8 @@
 				1FA42E3BA262FD5F860FDD87 /* WorkoutPresentationContent.swift in Sources */,
 				89F55463D090314CD394F45A /* WorkoutView.swift in Sources */,
 				876CF8149B56E504650BEB86 /* WorkoutSessionState.swift in Sources */,
+				A271CE000000000000000001 /* WorkoutLiveActivity.swift in Sources */,
+				A271CE000000000000000003 /* WorkoutLiveActivityController.swift in Sources */,
 				0825602202EFF33A13FF6113 /* PlanHoldSubstitutionCard.swift in Sources */,
 				5666BC4BFB710FEDA2BB1488 /* PlanDetailView.swift in Sources */,
 				F8BB00000000000000000001 /* PlanFlowPresentation.swift in Sources */,
@@ -1292,6 +1356,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A271CE000000000000000014 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A271CE000000000000000002 /* WorkoutLiveActivity.swift in Sources */,
+				A271CE000000000000000004 /* WorkoutLiveActivityWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1304,6 +1377,11 @@
 			isa = PBXTargetDependency;
 			target = EE0000000000000000000001 /* HangTen */;
 			targetProxy = AE0000000000000000000007 /* PBXContainerItemProxy */;
+		};
+		A271CE000000000000000017 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A271CE000000000000000013 /* HangTenWorkoutLiveActivity */;
+			targetProxy = A271CE000000000000000010 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1565,6 +1643,57 @@
 			};
 			name = Release;
 		};
+		A271CE000000000000000015 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HangTenWorkoutLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hangten.training.WorkoutLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A271CE000000000000000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "$(HANGTEN_DEVELOPMENT_TEAM)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(HANGTEN_LIVE_ACTIVITY_PROFILE_SPECIFIER)";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = HangTenWorkoutLiveActivity/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hangten.training.WorkoutLiveActivity;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1600,6 +1729,15 @@
 			buildConfigurations = (
 				FF0000000000000000000023 /* Debug */,
 				FF0000000000000000000024 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A271CE000000000000000016 /* Build configuration list for PBXNativeTarget "HangTenWorkoutLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A271CE000000000000000015 /* Debug */,
+				A271CE000000000000000019 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

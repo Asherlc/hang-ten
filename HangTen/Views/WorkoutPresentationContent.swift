@@ -30,6 +30,11 @@ enum InstructionAccessoryCardContent {
     }
 }
 
+struct WorkoutCueCardContent: Equatable {
+    let rows: [InstructionAccessoryCardRow]
+    let title: String
+}
+
 enum WorkoutPresentationContent {
     static let portraitTimerLineLimit = 1
 
@@ -37,16 +42,34 @@ enum WorkoutPresentationContent {
         isComplete ? "Session complete" : step.title
     }
 
-    static func cueCardRows(
+    /// During rest the card previews the work step from the board cue.
+    /// If it has no visible rows, keep the current recovery cue.
+    static func cueCardContent(
         step: WorkoutStep,
+        upcomingStep: WorkoutStep?,
         countdown: Int,
+        isResting: Bool,
         isComplete: Bool
-    ) -> [InstructionAccessoryCardRow]? {
+    ) -> WorkoutCueCardContent? {
         guard !isComplete else { return nil }
-        let rows = countdown > 0
-            ? InstructionAccessoryCardContent.rows(instruction: step.instruction, accessory: "")
-            : InstructionAccessoryCardContent.rows(instruction: step.instruction, accessory: step.accessory)
-        return rows.isEmpty ? nil : rows
+        func rows(for source: WorkoutStep) -> [InstructionAccessoryCardRow] {
+            InstructionAccessoryCardContent.rows(
+                instruction: source.instruction,
+                accessory: countdown > 0 ? "" : source.accessory
+            )
+        }
+
+        if isResting, let upcomingStep {
+            let previewRows = rows(for: upcomingStep)
+            if !previewRows.isEmpty {
+                return WorkoutCueCardContent(rows: previewRows, title: "Next")
+            }
+        }
+
+        let rows = rows(for: step)
+        guard !rows.isEmpty else { return nil }
+        let title = countdown > 0 ? "Next" : isResting ? "Recovery" : "Instructions"
+        return WorkoutCueCardContent(rows: rows, title: title)
     }
 }
 
@@ -73,20 +96,23 @@ enum WorkoutLandscapeControlLayoutPolicy {
 }
 
 struct WorkoutLandscapePreStartPresentation: Equatable {
-    let cueCardRows: [InstructionAccessoryCardRow]?
+    let cueCardContent: WorkoutCueCardContent?
     let stopwatchKey: WorkoutActivitySegmentKey?
 
     static func content(
         for step: WorkoutStep,
+        upcomingStep: WorkoutStep? = nil,
         countdown: Int,
         isResting: Bool,
         isComplete: Bool,
         currentStopwatchKey: WorkoutActivitySegmentKey?
     ) -> Self {
         Self(
-            cueCardRows: WorkoutPresentationContent.cueCardRows(
+            cueCardContent: WorkoutPresentationContent.cueCardContent(
                 step: step,
+                upcomingStep: upcomingStep,
                 countdown: countdown,
+                isResting: isResting,
                 isComplete: isComplete
             ),
             stopwatchKey: countdown == 0 && !isResting && !isComplete

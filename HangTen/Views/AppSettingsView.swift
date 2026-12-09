@@ -7,6 +7,7 @@ struct AppSettingsView: View {
     @EnvironmentObject private var motherboardSettingsStore: MotherboardSettingsStore
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(WorkoutCountdownSound.storageKey) private var countdownSound = WorkoutCountdownSound.voice
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -17,6 +18,11 @@ struct AppSettingsView: View {
                         settings: motherboardSettingsStore
                     )
                     sensorSettingsLink
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionLabel(title: "Workout audio")
+                    workoutAudioCard
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -100,6 +106,26 @@ struct AppSettingsView: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("settings.forceUnit")
             }
+        }
+        .hangCard()
+    }
+
+    private var workoutAudioCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Countdown sound")
+                .font(.system(.subheadline, design: .rounded, weight: .bold))
+                .foregroundStyle(Color.hangInk)
+            Picker("Countdown sound", selection: $countdownSound) {
+                ForEach(WorkoutCountdownSound.allCases) { sound in
+                    Text(sound.label).tag(sound)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.countdownSound")
+            Text("Other workout cues still use voice.")
+                .font(.system(.footnote, design: .rounded, weight: .medium))
+                .foregroundStyle(Color.hangMuted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .hangCard()
     }

@@ -28,6 +28,8 @@
 	<string>public.app-category.sports</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Hang Ten uses Bluetooth to receive live force measurements from compatible force sensors.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Hang Ten reads your Apple Health workout history to restore your progress on a new device.</string>
 	<key>NSHealthUpdateUsageDescription</key>

@@ -61,6 +61,7 @@ struct WorkoutView: View {
     }
 
     @State private var sessionState = WorkoutSessionState()
+    @State private var liveActivity = WorkoutLiveActivityController()
     @State private var activityProgress = WorkoutActivityProgress()
     @State private var didAutoStart = false
     @State private var showEndConfirmation = false
@@ -126,7 +127,7 @@ struct WorkoutView: View {
     var body: some View {
 		GeometryReader { geometry in
 			TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-				let monotonicTime = WorkoutClock.monotonicTime
+				let monotonicTime = WorkoutClock.continuousTime
 				let elapsed = currentElapsed(at: monotonicTime)
 				let step = step(at: elapsed)
 				// Session steps are already preference-materialized / alternate-expanded.
@@ -207,14 +208,14 @@ struct WorkoutView: View {
                                       fingerConfiguration: holdCue?.fingerConfiguration),
                     viewport: geometry.size,
                     isLandscape: isLandscape)
-				let audioMoment = audioMoment(
+				let audioMoment = scenePhase == .active ? audioMoment(
 					step: step,
 					stepElapsed: stepElapsed,
 					elapsed: elapsed,
 					countdown: countdown,
 					isTimedResting: isTimedResting,
 					isComplete: isComplete
-				)
+				) : nil
 				let audioCountdownStartUptime = audioCountdownStartUptime(
 					step: step,
 					elapsed: elapsed,
@@ -268,8 +269,7 @@ struct WorkoutView: View {
 				.background(Color.hangBackground)
                 .environment(\.workoutRendererPreparationID, rendererStartGate.requestID)
                 .onPreferenceChange(WorkoutRendererReadinessKey.self) { readiness in
-                    guard scenePhase == .active,
-                          rendererStartGate.consume(readiness, requiresBoard: true,
+                    guard rendererStartGate.consume(readiness, requiresBoard: true,
                                                     requiresHands: requiresPreparedHands) else { return }
                     requestCountdownStart(.initial)
                 }
@@ -291,6 +291,9 @@ struct WorkoutView: View {
 					guard resting else { return }
 					recorder.pause(at: elapsed)
 				}
+                .onChange(of: liveActivityWindow(at: monotonicTime), initial: true) { _, window in
+                    liveActivity.sync(window: window, planTitle: plan.title, canStart: scenePhase == .active)
+                }
 				.onChange(of: audioMoment, initial: true) { previousMoment, moment in
 					guard audioCuesEnabled else {
 						audioCoach.stop()
@@ -301,7 +304,7 @@ struct WorkoutView: View {
 					WorkoutAudioCuePolicy.action(
 						previous: previousMoment,
 						current: moment,
-						countdownStartUptime: audioCountdownStartUptime
+						countdownStartUptime: audioCountdownStartUptime.map(WorkoutClock.audioUptime(for:))
 					),
 					to: audioCoach
 				)
@@ -356,7 +359,7 @@ struct WorkoutView: View {
 				} label: {
 					Image(systemName: audioCuesEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
 				}
-				.accessibilityLabel(audioCuesEnabled ? "Turn off spoken cues" : "Turn on spoken cues")
+				.accessibilityLabel(audioCuesEnabled ? "Turn off audio cues" : "Turn on audio cues")
                 .accessibilityValue(audioCuesEnabled ? "On" : "Off")
                 .accessibilityIdentifier("workout.spokenCues")
 
@@ -377,7 +380,7 @@ struct WorkoutView: View {
                 source: .workout,
                 boardID: board.id,
                 planID: plan.id,
-                stepID: step(at: currentElapsed(at: WorkoutClock.monotonicTime)).id
+                stepID: step(at: currentElapsed(at: WorkoutClock.continuousTime)).id
             )
             .environmentObject(store)
         }
@@ -474,8 +477,23 @@ struct WorkoutView: View {
 			initializeStopwatches()
 		}
 		.onChange(of: scenePhase) { _, phase in
-			guard phase != .active else { return }
-			pauseForInterruption()
+            let uptime = WorkoutClock.continuousTime
+            if phase == .active {
+                liveActivity.sync(window: liveActivityWindow(at: uptime), planTitle: plan.title, canStart: true)
+            } else {
+                // Stopping audio resets preparation. Take ownership of any
+                // waiting countdown before its task or preparation callback can start it.
+                let pending = pendingCountdownStart
+                countdownArmTask?.cancel()
+                countdownArmTask = nil
+                pendingCountdownStart = nil
+                recorder.pause(at: currentElapsed(at: uptime))
+                pauseStopwatches(at: uptime)
+                audioCoach.stop()
+                if let pending {
+                    beginVisibleCountdown(pending, at: uptime)
+                }
+            }
 		}
 		.onChange(of: audioCoach.countdownPreparationState) { _, state in
 			guard let pendingCountdownStart else { return }
@@ -486,14 +504,15 @@ struct WorkoutView: View {
 			case .none:
 				return
 			case .beginVisibly:
-				beginVisibleCountdown(pendingCountdownStart, at: WorkoutClock.monotonicTime)
+				beginVisibleCountdown(pendingCountdownStart, at: WorkoutClock.continuousTime)
 			case .requestAudioCountdown:
 				requestCountdownStart(pendingCountdownStart)
 			}
 		}
 		.onReceive(motherboardBluetoothService.$latestMeasurement.compactMap { $0 }) { measurement in
-			let monotonicTime = WorkoutClock.monotonicTime
-			guard sessionState.activeStartUptime != nil, isScaleTrackingReady else { return }
+			let monotonicTime = WorkoutClock.continuousTime
+			guard scenePhase == .active,
+                  sessionState.activeStartUptime != nil, isScaleTrackingReady else { return }
 			consume(measurement, at: monotonicTime)
 			capture(measurement, at: monotonicTime)
 		}
@@ -504,12 +523,13 @@ struct WorkoutView: View {
 			interruptRecorderForSensorLoss()
 		}
         .onDisappear {
+            liveActivity.end()
             rendererStartGate.cancel()
 			countdownArmTask?.cancel()
 			countdownArmTask = nil
 			pendingCountdownStart = nil
 			interruptRecorderIfNeeded()
-			finalizeAllStopwatches(at: WorkoutClock.monotonicTime)
+			finalizeAllStopwatches(at: WorkoutClock.continuousTime)
 			UIApplication.shared.isIdleTimerDisabled = false
 			audioCoach.stop()
 		}
@@ -589,15 +609,16 @@ struct WorkoutView: View {
                     .allowsHitTesting(!(isInitialCountdown && countdown > 0))
                     .accessibilityHidden(isInitialCountdown && countdown > 0)
 				}
-				if let cueCardRows = WorkoutPresentationContent.cueCardRows(
+				if let cueCardContent = WorkoutPresentationContent.cueCardContent(
 					step: step,
+					upcomingStep: cueStep,
 					countdown: countdown,
+					isResting: isResting,
 					isComplete: isComplete
 				) {
 					cueCard(
-						rows: cueCardRows,
+						content: cueCardContent,
 						step: step,
-						countdown: countdown,
 						isResting: isResting
 					)
 				}
@@ -788,6 +809,7 @@ struct WorkoutView: View {
                 ) {
                     landscapePreStartControls(
                         step: step,
+                        cueStep: cueStep,
                         isResting: isResting,
                         isComplete: isComplete,
                         countdown: countdown,
@@ -797,15 +819,16 @@ struct WorkoutView: View {
                     )
                 } else {
                     HStack(alignment: .center, spacing: 12) {
-                        if let cueCardRows = WorkoutPresentationContent.cueCardRows(
+                        if let cueCardContent = WorkoutPresentationContent.cueCardContent(
                             step: step,
+                            upcomingStep: cueStep,
                             countdown: countdown,
+                            isResting: isResting,
                             isComplete: isComplete
                         ) {
                             cueCard(
-                                rows: cueCardRows,
+                                content: cueCardContent,
                                 step: step,
-                                countdown: countdown,
                                 isResting: isResting,
                                 compact: true
                             )
@@ -900,6 +923,7 @@ struct WorkoutView: View {
 
 	private func landscapePreStartControls(
 		step: WorkoutStep,
+		cueStep: WorkoutStep?,
 		isResting: Bool,
 		isComplete: Bool,
 		countdown: Int,
@@ -909,17 +933,17 @@ struct WorkoutView: View {
 	) -> some View {
 		let presentation = WorkoutLandscapePreStartPresentation.content(
 			for: step,
+			upcomingStep: cueStep,
 			countdown: countdown,
 			isResting: isResting,
 			isComplete: isComplete,
 			currentStopwatchKey: currentStopwatchKey
 		)
 		return HStack(alignment: .center, spacing: 12) {
-			if let cueCardRows = presentation.cueCardRows {
+			if let cueCardContent = presentation.cueCardContent {
 				cueCard(
-					rows: cueCardRows,
+					content: cueCardContent,
 					step: step,
-					countdown: countdown,
 					isResting: isResting,
 					compact: true
 				)
@@ -1062,15 +1086,14 @@ struct WorkoutView: View {
     }
 
     private func cueCard(
-        rows: [InstructionAccessoryCardRow],
+        content: WorkoutCueCardContent,
         step: WorkoutStep,
-        countdown: Int,
         isResting: Bool,
         compact: Bool = false
     ) -> some View {
         WorkoutCueCard(
-            rows: rows,
-            title: countdown > 0 ? "Next" : isResting ? "Recovery" : "Instructions",
+            rows: content.rows,
+            title: content.title,
             tint: isResting && !compact ? WorkoutPhase.rest.textTint : step.phase.textTint,
             compact: compact
         )
@@ -1223,7 +1246,7 @@ struct WorkoutView: View {
 
     private func skipStepButton(step: WorkoutStep, canNavigate: Bool, compact: Bool = false) -> some View {
         let isCycleWork = step.restsAfterCompletion && !cycleCompletion.isResting(step,
-            at: elapsedInStep(at: currentElapsed(at: WorkoutClock.monotonicTime)))
+            at: elapsedInStep(at: currentElapsed(at: WorkoutClock.continuousTime)))
         return WorkoutSkipControl(
             stepLabel: "\(step.number): \(step.title)",
             isEnabled: canNavigate && (step.isRestStep || repProgress.canConfirm(step)),
@@ -1279,7 +1302,7 @@ struct WorkoutView: View {
             elapsed: stopwatch.elapsed(at: monotonicTime) ?? 0,
             compact: compact
         ) {
-            toggleStopwatch(for: key, at: WorkoutClock.monotonicTime)
+            toggleStopwatch(for: key, at: WorkoutClock.continuousTime)
         }
     }
 
@@ -1373,7 +1396,7 @@ struct WorkoutView: View {
 				WorkoutSessionHandResolver.defaultPreference(plan: plan, board: board)
 			)
 		}
-		let monotonicTime = WorkoutClock.monotonicTime
+		let monotonicTime = WorkoutClock.continuousTime
 		activityProgress.capture(sessionState, planDuration: sessionDuration, at: monotonicTime)
 		if rendererStartGate.isPending || pendingCountdownStart != nil || countdownArmTask != nil {
             let shouldPause = WorkoutSessionPolicy.shouldPauseAfterCancellingPendingCountdown(
@@ -1418,6 +1441,10 @@ struct WorkoutView: View {
 
 	private func requestCountdownStart(_ countdown: PendingCountdownStart) {
         if countdown == .initial, !rendererStartGate.requestFirstStart() { return }
+        guard scenePhase == .active else {
+            beginVisibleCountdown(countdown, at: WorkoutClock.continuousTime)
+            return
+        }
 		if audioCuesEnabled,
 		   WorkoutSessionPolicy.shouldPrepareCountdownAudio(
 			preparationState: audioCoach.countdownPreparationState
@@ -1433,7 +1460,7 @@ struct WorkoutView: View {
 			return
 		}
 
-		let now = WorkoutClock.monotonicTime
+		let now = WorkoutClock.continuousTime
 		guard audioCuesEnabled, audioCoach.countdownPreparationState == .ready else {
 			beginVisibleCountdown(countdown, at: now)
 			return
@@ -1451,18 +1478,18 @@ struct WorkoutView: View {
 		}
 		let schedule = CountdownAudioSchedule(remainingFrom: "3")
 			.appendingShortIntervals(
-				WorkoutCountdownIntervalPolicy.shortDurations(
+				WorkoutCountdownIntervalPolicy.shortIntervals(
 					in: activeSteps,
 					startingAt: targetElapsed
 				),
 				startingAt: 3
 			)
-		_ = audioCoach.startCountdown(schedule, startUptime: armUptime)
+		_ = audioCoach.startCountdown(schedule, startUptime: WorkoutClock.audioUptime(for: armUptime))
 		countdownArmTask?.cancel()
         pendingCountdownStart = countdown
 		countdownArmTask = Task { @MainActor in
 			do {
-				try await Task.sleep(for: .seconds(max(0, armUptime - WorkoutClock.monotonicTime)))
+				try await Task.sleep(for: .seconds(max(0, armUptime - WorkoutClock.continuousTime)))
 			} catch {
 				return
 			}
@@ -1479,7 +1506,7 @@ struct WorkoutView: View {
 	) {
         // Audio and the destination clock are scheduled from armUptime. A late
         // MainActor wake must not also count that countdown as the previous step.
-        let captureUptime = min(WorkoutClock.monotonicTime, armUptime)
+        let captureUptime = min(WorkoutClock.continuousTime, armUptime)
         activityProgress.capture(sessionState, planDuration: sessionDuration, at: captureUptime)
         recorder.pause(at: currentElapsed(at: captureUptime))
 		switch countdown {
@@ -1492,7 +1519,7 @@ struct WorkoutView: View {
 	}
 
     private func requestEndConfirmation() {
-        let monotonicTime = WorkoutClock.monotonicTime
+        let monotonicTime = WorkoutClock.continuousTime
         endSessionDate = Date()
         endSessionRunningStopwatches = Set(stopwatches.compactMap { key, stopwatch in
             stopwatch.isRunning ? key : nil
@@ -1518,7 +1545,7 @@ struct WorkoutView: View {
         case .running: toggleRunning()
         case .countdown(let countdown): requestCountdownStart(countdown)
         }
-        let monotonicTime = WorkoutClock.monotonicTime
+        let monotonicTime = WorkoutClock.continuousTime
         for key in endSessionRunningStopwatches {
             stopwatches[key]?.start(at: monotonicTime)
         }
@@ -1527,7 +1554,7 @@ struct WorkoutView: View {
     }
 
     private func saveEndedSession() {
-        let monotonicTime = WorkoutClock.monotonicTime
+        let monotonicTime = WorkoutClock.continuousTime
         let elapsed = currentElapsed(at: monotonicTime)
         let recordedAt = endSessionDate ?? Date()
         guard hasRecordedActivity, let startedAt = sessionState.routineStartedAt,
@@ -1540,13 +1567,13 @@ struct WorkoutView: View {
 	private func endSession() {
 		cancelPendingCountdownArm()
 		interruptRecorderIfNeeded()
-        finalizeAllStopwatches(at: WorkoutClock.monotonicTime)
+        finalizeAllStopwatches(at: WorkoutClock.continuousTime)
 		sessionState.activeStartUptime = nil
 		audioCoach.stop()
         dismiss()
     }
 
-	private func pauseForInterruption(at monotonicTime: TimeInterval = WorkoutClock.monotonicTime) {
+	private func pauseForInterruption(at monotonicTime: TimeInterval = WorkoutClock.continuousTime) {
 		activityProgress.capture(sessionState, planDuration: sessionDuration, at: monotonicTime)
 		cancelPendingCountdownArm()
 		pauseStopwatches(at: monotonicTime)
@@ -1563,7 +1590,7 @@ struct WorkoutView: View {
 
 	private func completeSession() {
 		cancelPendingCountdownArm()
-		finalizeRoutine(monotonicTime: WorkoutClock.monotonicTime)
+		finalizeRoutine(monotonicTime: WorkoutClock.continuousTime)
 		if let completedSession {
 			summarySession = completedSession
 		}
@@ -1630,7 +1657,7 @@ struct WorkoutView: View {
 	}
 
 	private func finalizeRoutine(
-        monotonicTime: TimeInterval = WorkoutClock.monotonicTime,
+        monotonicTime: TimeInterval = WorkoutClock.continuousTime,
         elapsed: TimeInterval? = nil,
         recordedAt: Date = Date(),
         presentsSummary: Bool = true
@@ -1785,7 +1812,7 @@ struct WorkoutView: View {
 
 	private func interruptRecorderForSensorLoss() {
 		guard isScaleTrackingReady else { return }
-		let monotonicTime = WorkoutClock.monotonicTime
+		let monotonicTime = WorkoutClock.continuousTime
 		guard sessionState.activeStartUptime != nil,
 			  countdownRemaining(at: monotonicTime) == 0,
 			  !didComplete else { return }
@@ -1805,7 +1832,7 @@ struct WorkoutView: View {
 
 	private func interruptRecorderIfNeeded() {
 		guard isScaleTrackingReady else { return }
-		let monotonicTime = WorkoutClock.monotonicTime
+		let monotonicTime = WorkoutClock.continuousTime
 		let hasStartedActiveWork = sessionState.activeStartUptime != nil && countdownRemaining(at: monotonicTime) == 0
 		let hasElapsedWork = currentElapsed(at: monotonicTime) > 0
 		guard !didComplete, !didInterruptRecorder, hasStartedActiveWork || hasElapsedWork else { return }
@@ -1813,12 +1840,17 @@ struct WorkoutView: View {
 		didInterruptRecorder = true
 	}
 
+    private func liveActivityWindow(at uptime: TimeInterval) -> ClosedRange<TimeInterval>? {
+        guard !didComplete else { return nil }
+        return sessionState.liveActivityWindow(planDuration: sessionDuration, at: uptime)
+    }
+
     private func currentElapsed(at uptime: TimeInterval) -> TimeInterval {
         sessionState.currentElapsed(planDuration: sessionDuration, at: uptime)
     }
 
     private var hasRecordedActivity: Bool {
-        let uptime = WorkoutClock.monotonicTime
+        let uptime = WorkoutClock.continuousTime
         return activityProgress.hasActivity || !recorder.recordedWorkStepIDs.isEmpty || stopwatches.values.contains {
             ($0.elapsed(at: uptime) ?? 0) > 0
         } || activeSteps.contains { liftCompletion.completedRepetitions(for: $0) > 0 || !repProgress.results(for: $0).isEmpty }
@@ -1855,7 +1887,7 @@ struct WorkoutView: View {
     }
 
     private func jump(to step: WorkoutStep) {
-        let monotonicTime = WorkoutClock.monotonicTime
+        let monotonicTime = WorkoutClock.continuousTime
         guard canNavigate(at: monotonicTime) else { return }
 
         let elapsed = currentElapsed(at: monotonicTime)
@@ -1865,7 +1897,7 @@ struct WorkoutView: View {
     }
 
     private func skipCurrentStep() {
-        let monotonicTime = WorkoutClock.monotonicTime
+        let monotonicTime = WorkoutClock.continuousTime
         guard let decision = sessionState.skipDecision(
             timeline: timeline, planDuration: sessionDuration, at: monotonicTime
         ) else { return }
@@ -1888,7 +1920,7 @@ struct WorkoutView: View {
     }
 
     private func completeCycleWork(_ step: WorkoutStep) {
-        let uptime = WorkoutClock.monotonicTime
+        let uptime = WorkoutClock.continuousTime
         let elapsed = currentElapsed(at: uptime)
         guard canNavigate(at: uptime), repProgress.canConfirm(step),
               let restWindow = WorkoutCycleCompletion.restWindow(for: step, in: timeline, at: elapsed)
@@ -2036,7 +2068,8 @@ struct WorkoutView: View {
 			initialCountdown: countdown,
 			intervalSecondsRemaining: secondsRemaining,
 			intervalDuration: intervalDuration,
-			followingShortSegmentDurations: WorkoutCountdownIntervalPolicy.shortDurations(
+			endsWork: !isTimedResting,
+			followingShortIntervals: WorkoutCountdownIntervalPolicy.shortIntervals(
 				in: activeSteps,
 				startingAt: intervalEndElapsed
 			),

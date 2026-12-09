@@ -221,8 +221,21 @@ extension WorkoutSessionHandResolver {
 }
 
 enum WorkoutClock {
+    /// Awake host uptime. Audio cues schedule against this clock because
+    /// `AVAudioTime.hostTime` and the audio coach use system uptime.
     static var monotonicTime: TimeInterval {
         ProcessInfo.processInfo.systemUptime
+    }
+
+    /// Sleep-inclusive monotonic time. The guided routine timer keeps its
+    /// deadline across app switching and lock. Scoped to the guided workout;
+    /// audio boundaries convert back to `monotonicTime`.
+    static var continuousTime: TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000
+    }
+
+    static func audioUptime(for continuousDeadline: TimeInterval) -> TimeInterval {
+        monotonicTime + (continuousDeadline - continuousTime)
     }
 }
 

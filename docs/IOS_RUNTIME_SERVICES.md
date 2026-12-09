@@ -287,14 +287,21 @@ CoreBluetooth transport.
 
 ## Workout clock, audio and navigation
 
-`WorkoutView` uses a monotonic system-uptime clock; `TimelineView` samples it
-four times per second. Pause retains elapsed time and Resume starts from that
-value. The initial three-second countdown shares the same clock. Stopwatch
-start, pause, display and finalization also use uptime; absolute dates identify
-the completed session interval and cannot change elapsed duration.
+`WorkoutView` samples a sleep-inclusive monotonic clock four times per second.
+The guided routine and its start countdown continue through app switching and
+lock. On return the clock advances through elapsed intervals up to the next
+self-paced step or routine completion. Explicit Pause freezes elapsed time
+until Resume. A visible workout disables the idle timer. Scene inactivity stops
+audio cues, pauses independent stopwatches, and closes active force-recording
+intervals. Audio scheduling converts the routine deadline to awake host uptime.
 
-A visible workout disables the idle timer. Scene inactivity, lock or background
-entry pauses the workout and stops audio. Returning requires explicit Resume.
+On iPhone, the guided timer publishes a Live Activity with a draining ring in
+the Dynamic Island and the remaining time on the Lock Screen. This countdown
+shows the timed portion up to the next self-paced step or completion and uses a
+date range that iOS renders during suspension. Pause, completion and leaving the
+workout end the activity. If the deadline passes while suspended, iOS shows the
+empty timer until the app resumes and reconciles it. App Store archives use the
+separate provisioning profile for `com.hangten.training.WorkoutLiveActivity`.
 
 `WorkoutAudioCoach` applies `.playback` / default mode / `.mixWithOthers` before
 constructing or preparing the countdown backend, so preparation cannot take an
@@ -302,15 +309,20 @@ exclusive audio session or duck other apps. Actual cues add `.duckOthers` while
 preserving mixing, including other apps' spoken audio. Preparation during an
 active cue preserves that cue's session configuration. A preparation
 configuration failure leaves numeric cues silent and can be retried. The coach
-persists the speaker preference. Numeric 3-2-1 buffers are prepared ahead of the
-monotonic boundary and scheduled together using host time. Reviewed bundled
-countdown audio is preferred; unavailable bundled buffers select Apple's PCM
-speech renderer during preparation. Empty voice renders have bounded prewarm
-retries. Failed preparation leaves numeric cues silent rather than speaking them
-late. Nonnumeric cues use normal speech synthesis.
+uses the persisted speaker preference. Settings → Workout audio → Countdown
+sound selects Voice (the default) or Beeps for routine and guided-hang
+countdowns. Both prepare numeric 3-2-1 buffers ahead of the monotonic boundary
+and schedule them together using host time. Voice prefers reviewed bundled
+audio and falls back to Apple's PCM speech renderer with bounded retries for
+empty renders. Beeps use two matching ticks. The last beep is lower when work
+is ending and higher before a start or at the end of rest. Failed
+preparation leaves numeric cues silent. Nonnumeric cues use normal speech
+synthesis in both modes, and the workout speaker control mutes all cues.
 
-Initial and skip countdowns wait for preparation. Fixed segments arm final-three
-audio at the preceding 4 tick; a following fixed segment of three seconds or less
+Initial and skip countdowns wait for audio preparation while the scene is active.
+If the scene becomes inactive with a start pending, the visible countdown starts
+silently. Fixed segments arm final-three audio at the preceding 4 tick.
+A following fixed segment of three seconds or less
 joins the same schedule. Stable audio-moment keys prevent repeat playback on
 timeline ticks. Pause, cue disabling and dismissal cancel scheduled audio;
 speech teardown waits for its delegate before deactivating the audio session.
@@ -323,10 +335,10 @@ The reviewed audio authoring process lives in
 New sessions begin at step 1. Routine selection and Skip are disabled through
 the initial countdown. Selecting another step rebases elapsed time to its start,
 preserving running or paused state; selecting the current step is a no-op.
-Skipping a nonfinal step moves to the next start and runs a five-second countdown
-before that step, including when initiated while paused. During that countdown,
-controls and hold/grip cues are inactive. Cancellation or scene interruption
-leaves the destination paused. Skipping the final step completes immediately.
+Skipping into timed work runs a three-second countdown before that step,
+including when initiated while paused. During that countdown, controls and
+hold/grip cues are inactive. Explicit cancellation leaves the destination
+paused. Skipping the final step completes immediately.
 Every seek stops old speech and reanchors cues to the new elapsed position.
 
 Metolius source-cycle steps keep `timedWorkDuration == nil`: speech says
@@ -514,7 +526,7 @@ state, so rotation preserves time, pause state and highlights. DEBUG orientation
 routes request scene geometry; production follows device/user orientation.
 
 Use an owned simulator to review countdown, seek/skip, stopwatch, background
-pause, both layouts, explicit and assumed finger cues, local logging, End
+timer continuity, both layouts, explicit and assumed finger cues, local logging, End
 session, and Health authorization/source/error states. Run affected focused
 tests rather than treating a build as behavioral validation.
 

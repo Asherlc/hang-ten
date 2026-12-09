@@ -2680,7 +2680,7 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
             currentHostTime: { 0 }
         )
         let schedule = CountdownAudioSchedule(remainingFrom: "3")
-            .appendingShortIntervals([1.2], startingAt: 3)
+            .appendingShortIntervals([.init(duration: 1.2, endsWork: false)], startingAt: 3)
 
         XCTAssertFalse(
             backend.schedule(
@@ -2709,7 +2709,7 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
             currentHostTime: { 0 }
         )
         let schedule = CountdownAudioSchedule(remainingFrom: "3")
-            .appendingShortIntervals([0.2], startingAt: 3)
+            .appendingShortIntervals([.init(duration: 0.2, endsWork: false)], startingAt: 3)
 
         XCTAssertFalse(
             backend.schedule(
@@ -2743,6 +2743,42 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
 
         XCTAssertEqual(playback.scheduledBufferCount, 0)
         XCTAssertEqual(playback.stopCallCount, 1)
+    }
+}
+
+final class CountdownBeepAudioTests: XCTestCase {
+    func testMatchingTicksAndDistinctFinalBeeps() throws {
+        let buffers = try XCTUnwrap(CountdownBeepAudio.buffers())
+        let ready = CountdownAudioSchedule(remainingFrom: "3")
+        let finish = CountdownAudioSchedule(remainingFrom: "3", endsWork: true)
+
+        XCTAssertEqual(ready.cues.prefix(2), finish.cues.prefix(2))
+        XCTAssertNotEqual(ready.cues.last, finish.cues.last)
+        let earlyTick = try XCTUnwrap(buffers["3"]?.first)
+        XCTAssertTrue(earlyTick === buffers["2"]?.first)
+
+        let cues = ready.cues + finish.cues.suffix(1)
+        let durationsAndPitches = try cues.map { cue in
+            let key = CountdownBeepAudio.bufferKey(for: cue)
+            let buffer = try XCTUnwrap(buffers[key]?.first)
+            let channel = try XCTUnwrap(buffer.floatChannelData)
+            let samples = UnsafeBufferPointer(start: channel.pointee, count: Int(buffer.frameLength))
+            let duration = Double(samples.count) / buffer.format.sampleRate
+            let peak = samples.map(abs).max() ?? 0
+            XCTAssertGreaterThan(peak, 0.1)
+            XCTAssertLessThan(peak, 0.25)
+            XCTAssertLessThan(samples.prefix(32).map(abs).max() ?? 1, 0.02)
+            XCTAssertLessThan(samples.suffix(32).map(abs).max() ?? 1, 0.02)
+
+            let cycles = zip(samples, samples.dropFirst()).filter { $0.0 <= 0 && $0.1 > 0 }.count
+            return (duration, Double(cycles) / duration)
+        }
+        for ((duration, pitch), (expectedDuration, expectedPitch)) in zip(
+            durationsAndPitches, [(0.070, 880.0), (0.070, 880.0), (0.150, 1175.0), (0.150, 660.0)]
+        ) {
+            XCTAssertEqual(duration, expectedDuration, accuracy: 0.001)
+            XCTAssertEqual(pitch, expectedPitch, accuracy: 15)
+        }
     }
 }
 
@@ -2977,7 +3013,7 @@ final class WorkoutAudioCoachTests: XCTestCase {
         let coach = WorkoutAudioCoach(
             synthesizer: RecordingWorkoutSpeechSynthesizer(),
             audioSession: audioSession,
-            countdownSchedulerFactory: {
+            countdownSchedulerFactory: { _ in
                 XCTAssertEqual(audioSession.preparationConfigurationCount, 1)
                 XCTAssertEqual(audioSession.configurationCount, 0)
                 XCTAssertEqual(audioSession.activationCount, 0)
@@ -3007,7 +3043,7 @@ final class WorkoutAudioCoachTests: XCTestCase {
         let coach = WorkoutAudioCoach(
             synthesizer: RecordingWorkoutSpeechSynthesizer(),
             audioSession: audioSession,
-            countdownSchedulerFactory: {
+            countdownSchedulerFactory: { _ in
                 factoryCallCount += 1
                 return scheduler
             },
@@ -3626,6 +3662,32 @@ final class WorkoutAudioCoachTests: XCTestCase {
         XCTAssertEqual(audioSession.deactivationAttemptCount, 2)
         XCTAssertEqual(audioSession.deactivationCount, 1)
         XCTAssertTrue(audioSession.didDeactivateWithNotification)
+    }
+
+    func testChangingCountdownSoundDropsOldPreparationAndSchedulesBeeps() {
+        let voiceScheduler = RecordingCountdownAudioScheduler(automaticallyCompletesPrewarm: false)
+        let beepScheduler = RecordingCountdownAudioScheduler(automaticallyCompletesPrewarm: false)
+        let coach = WorkoutAudioCoach(
+            synthesizer: RecordingWorkoutSpeechSynthesizer(),
+            audioSession: RecordingWorkoutAudioSession(),
+            countdownSchedulerFactory: { $0 == .beeps ? beepScheduler : voiceScheduler },
+            countdownCompletionScheduler: RecordingWorkoutCountdownCompletionScheduler()
+        )
+
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 100))
+        XCTAssertEqual(voiceScheduler.prewarmCallCount, 1)
+        coach.setCountdownSound(.beeps)
+        XCTAssertEqual(voiceScheduler.stopCallCount, 1)
+
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 200))
+        XCTAssertEqual(beepScheduler.prewarmCallCount, 1)
+        voiceScheduler.completePrewarm(succeeded: true)
+        XCTAssertEqual(coach.countdownPreparationState, .preparing)
+        XCTAssertTrue(voiceScheduler.startedSequences.isEmpty)
+        XCTAssertTrue(beepScheduler.startedSequences.isEmpty)
+
+        beepScheduler.completePrewarm(succeeded: true)
+        XCTAssertEqual(beepScheduler.startedSequences, [["3", "2", "1"]])
     }
 }
 
@@ -4352,7 +4414,7 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
                 instruction: "",
                 accessory: "",
                 duration: 10,
-                phase: .hang),
+                phase: .rest),
             WorkoutStep(
                 id: "short",
                 number: 2,
@@ -4370,19 +4432,23 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
                 duration: 10,
                 phase: .rest)
         ]
-        let followingShortDurations = WorkoutCountdownIntervalPolicy.shortDurations(
+        let followingShortIntervals = WorkoutCountdownIntervalPolicy.shortIntervals(
             in: routeSteps,
             startingAt: 10
         )
-        XCTAssertEqual(followingShortDurations, [3])
+        XCTAssertEqual(followingShortIntervals, [.init(duration: 3, endsWork: true)])
         let precedingMoment = WorkoutAudioCuePolicy.scheduledMoment(
             stepID: "preceding",
-            segmentName: "active",
+            segmentName: "rest",
             initialCountdown: 0,
             intervalSecondsRemaining: 4,
             intervalDuration: 10,
-            followingShortSegmentDurations: followingShortDurations,
+            followingShortIntervals: followingShortIntervals,
             isComplete: false
+        )
+        XCTAssertEqual(
+            precedingMoment?.countdownSchedule?.cues.map(\.endsWork),
+            [false, false, false, false, false, true]
         )
         let action = WorkoutAudioCuePolicy.action(
             previous: nil,
@@ -4402,7 +4468,6 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
             initialCountdown: 0,
             intervalSecondsRemaining: 3,
             intervalDuration: 3,
-            followingShortSegmentDurations: [],
             isComplete: false
         )
         XCTAssertNil(shortSegmentMoment)
@@ -5020,6 +5085,27 @@ final class WorkoutSessionStateTests: XCTestCase {
         XCTAssertEqual(state.pausedElapsed, 90)
         XCTAssertEqual(state.currentElapsed(planDuration: timeline.duration, at: now + 10), 90)
         XCTAssertFalse(state.canNavigate(planDuration: timeline.duration, at: now))
+    }
+
+    func testLiveActivityWindowUsesManualBarrierAndSurvivesCountdownExpiry() {
+        var state = WorkoutSessionState(activeStartUptime: 100, countdownKind: .initial)
+        state.manualStepStartOffsets = [20]
+
+        XCTAssertEqual(state.liveActivityWindow(planDuration: 60, at: 97), 100...120)
+        state.transitionExpiredCountdown(at: 103)
+        XCTAssertEqual(state.liveActivityWindow(planDuration: 60, at: 103), 100...120)
+        XCTAssertEqual(state.currentElapsed(planDuration: 60, at: 1_000), 20)
+        XCTAssertNil(state.liveActivityWindow(planDuration: 60, at: 120))
+    }
+
+    func testLiveActivityWindowTracksPauseAndResume() {
+        var state = WorkoutSessionState(activeStartUptime: 100, routineStartedAt: .now)
+        state.pauseForInterruption(at: 110)
+        XCTAssertEqual(state.currentElapsed(planDuration: 90, at: 1_000), 10)
+        XCTAssertNil(state.liveActivityWindow(planDuration: 90, at: 1_000))
+
+        state.toggleRunning(uptime: 1_000)
+        XCTAssertEqual(state.liveActivityWindow(planDuration: 90, at: 1_000), 1_000...1_080)
     }
 
 }

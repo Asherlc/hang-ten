@@ -1,5 +1,6 @@
 ios:
   - 'HangTen/**'
+  - 'HangTenWorkoutLiveActivity/**'
   - 'HangTenTests/**'
   - 'HangTenUITests/**'
   - 'HangTen.xcodeproj/**'
