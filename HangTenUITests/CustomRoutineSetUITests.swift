@@ -359,7 +359,11 @@ final class CustomRoutineSetUITests: XCTestCase {
         let circuitRest = app.textFields["customRoutine.circuitRest.1"]
         reveal(circuitRest, in: app, scrollTowardTop: true)
         XCTAssertEqual(circuitRest.value as? String, "")
-        enter("180", identifier: "customRoutine.circuitRest.1", in: app)
+        circuitRest.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10),
+                      "Tapping the circuit rest field must focus its text field before entering 180")
+        circuitRest.typeText("180")
+        tap("customRoutine.keyboardDone", in: app)
         changeCount(by: 2, identifier: "customRoutine.circuitRepeatCount.1", in: app)
         capture(app, name: "Circuit repeats the six hang and rest pairs three times")
 

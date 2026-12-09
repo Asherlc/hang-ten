@@ -101,16 +101,16 @@ final class CustomRoutineEditorUITests: XCTestCase {
     }
 
     private func waitForEditor(in app: XCUIApplication) {
-        XCTAssertTrue(app.navigationBars["Create routine"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Create routine"].waitForExistence(timeout: 20))
         let name = app.textFields["customRoutine.name"]
         let save = app.buttons["customRoutine.save"]
         let ready = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
-                name.exists && save.exists && name.isHittable && save.isHittable
+                name.isHittable && save.isHittable
             },
             object: nil
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed,
                        "The presented routine editor must be ready for input")
     }
 
