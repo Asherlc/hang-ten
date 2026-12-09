@@ -123,6 +123,10 @@ CI_DEBUG_SIMULATOR_MODEL_SLUGS = frozenset({
     "tension-grindstone-original",
     "zlagboard-evo",
     "zlagboard-pro",
+    "beastmaker-1000",
+    "metolius-wood-grips-compact-ii",
+    "trango-rock-prodigy-pivot",
+    "trango-rock-prodigy-training-center",
 })
 
 

@@ -34,6 +34,15 @@ def test_ci_model_asset_guard_matches_staging_inventory() -> None:
     actual = guard.group(1).replace("\\", "").split()
     assert len(actual) == len(set(actual))
     assert set(actual) == expected
+    # These board models are used by testPublishedPresetVisualCheckpoints.
+    required_fixtures = {
+        "beastmaker-1000",
+        "metolius-wood-grips-compact-ii",
+        "trango-rock-prodigy-pivot",
+        "trango-rock-prodigy-training-center",
+    }
+    missing_fixtures = required_fixtures - expected
+    assert not missing_fixtures, f"CI Debug simulator is missing grip fixtures: {sorted(missing_fixtures)}"
 
 
 def test_android_staging_check_uses_flat_native_sources() -> None:

@@ -40,6 +40,32 @@ LIVE_MODEL_PACKAGE_SLUGS = (
     "tension-grindstone-original",
 )
 
+CI_SIMULATOR_MODEL_FIXTURES = (
+    "clavellium-training-block",
+    "lattice-mini-bar",
+    "metolius-contact",
+    "frictitious-doormount-pro-7",
+    "frictitious-megalith",
+    "tension-whetstone",
+    "surfaces-for-climbing-transgression-2011",
+    "surfaces-for-climbing-transgression-2013",
+    "trango-rock-prodigy-forge",
+    "trango-rock-prodigy-natural",
+    "yy-verticalboard-first",
+    "yy-verticalboard-light",
+    "yy-verticalboard-one",
+    "yy-verticalboard-evo",
+    "tension-honestone",
+    "tension-grindstone",
+    "tension-grindstone-original",
+    "zlagboard-evo",
+    "zlagboard-pro",
+    "beastmaker-1000",
+    "metolius-wood-grips-compact-ii",
+    "trango-rock-prodigy-pivot",
+    "trango-rock-prodigy-training-center",
+)
+
 
 def load_staging_module():
     """Import the stage-board-packages.py script as a module."""
@@ -380,54 +406,14 @@ def test_staging_keeps_model_descriptor_in_base_and_moves_usdz_to_odr_layout(
 
 @pytest.mark.parametrize(
     "slug",
-    (
-        "clavellium-training-block",
-        "lattice-mini-bar",
-        "metolius-contact",
-        "frictitious-doormount-pro-7",
-        "frictitious-megalith",
-        "tension-whetstone",
-        "surfaces-for-climbing-transgression-2011",
-        "surfaces-for-climbing-transgression-2013",
-        "trango-rock-prodigy-forge",
-        "trango-rock-prodigy-natural",
-        "yy-verticalboard-first",
-        "yy-verticalboard-light",
-        "yy-verticalboard-one",
-        "yy-verticalboard-evo",
-        "tension-honestone",
-        "tension-grindstone",
-        "tension-grindstone-original",
-        "zlagboard-evo",
-        "zlagboard-pro",
-    ),
+    CI_SIMULATOR_MODEL_FIXTURES,
 )
 def test_ci_simulator_staging_bundles_model_fixtures_for_ui_interactions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str
 ) -> None:
     """Verify that CI Simulator staging embeds each model fixture needed for native interaction tests."""
     repository_root = tmp_path / "repository"
-    for model_slug in (
-        "clavellium-training-block",
-        "lattice-mini-bar",
-        "metolius-contact",
-        "frictitious-doormount-pro-7",
-        "frictitious-megalith",
-        "tension-whetstone",
-        "surfaces-for-climbing-transgression-2011",
-        "surfaces-for-climbing-transgression-2013",
-        "trango-rock-prodigy-forge",
-        "trango-rock-prodigy-natural",
-        "yy-verticalboard-first",
-        "yy-verticalboard-light",
-        "yy-verticalboard-one",
-        "yy-verticalboard-evo",
-        "tension-honestone",
-        "tension-grindstone",
-        "tension-grindstone-original",
-        "zlagboard-evo",
-        "zlagboard-pro",
-    ):
+    for model_slug in CI_SIMULATOR_MODEL_FIXTURES:
         package = make_v3_model_package(repository_root / "Hangboards" / model_slug)
         board_path = package / "board.json"
         board = json.loads(board_path.read_text())
