@@ -15,7 +15,7 @@
 #
 # Optional:
 #   SWIFT_PACKAGE_CACHE_PATH     -clonedSourcePackagesDirPath
-#   XCTEST_DESTINATION           xcodebuild -destination (default: iPhone 17 Pro)
+#   XCTEST_DESTINATION           xcodebuild -destination (default: iPhone 18 Pro)
 #   XCTEST_TOOLCHAIN             explicit xcodebuild -toolchain identifier
 set -euo pipefail
 
@@ -31,7 +31,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$repo_root"
 
-destination="${XCTEST_DESTINATION:-platform=iOS Simulator,name=iPhone 17 Pro,OS=latest}"
+destination="${XCTEST_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro,OS=latest}"
 
 mkdir -p "$XCTEST_DERIVED_DATA" "$XCTEST_LOG_ROOT" "$XCTEST_RESULT_ROOT"
 

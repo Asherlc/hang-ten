@@ -67,7 +67,9 @@ jobs:
       needs.changes.outputs.workflow != 'true' &&
       needs.changes.outputs.shared_board_content != 'true'
     # Validates resolved Debug/Release build settings with xcodebuild.
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: &xcode_27 /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 15
 
     steps:
@@ -458,7 +460,9 @@ jobs:
       - changes
       - board-assets
     if: github.event_name == 'push'
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: *xcode_27
     timeout-minutes: 30
 
     steps:
@@ -468,6 +472,9 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
+
+      - name: Ensure Metal compiler is available
+        uses: ./.github/actions/setup-metal
 
       - name: Materialize cached CAD sources
         uses: ./.github/actions/materialize-lfs
@@ -506,6 +513,7 @@ jobs:
           unset ANALYTICS_API_KEY
           xcodebuild \
             -project HangTen.xcodeproj \
+            ${XCTEST_TOOLCHAIN:+-toolchain "$XCTEST_TOOLCHAIN"} \
             -scheme HangTen \
             -configuration Release \
             -sdk iphoneos \
@@ -539,12 +547,9 @@ jobs:
       needs.changes.outputs.shared_board_content == 'true' ||
       needs.changes.outputs.cad == 'true' ||
       needs.changes.outputs.workflow == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
-      # Xcode 26.6 is the image default but its runner-image entry doesn't
-      # install simulator runtimes. Use the preinstalled 26.5 runtime for
-      # simulator tests; keep the release build on the image default.
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      DEVELOPER_DIR: *xcode_27
     # Allow headroom for result-bundle upload; XCTest runs once per shard.
     timeout-minutes: 70
 
@@ -555,6 +560,9 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
+
+      - name: Ensure Metal compiler is available
+        uses: ./.github/actions/setup-metal
 
       - name: Materialize cached CAD sources
         uses: ./.github/actions/materialize-lfs
@@ -702,9 +710,9 @@ jobs:
       needs.changes.outputs.shared_board_content == 'true' ||
       needs.changes.outputs.cad == 'true' ||
       needs.changes.outputs.workflow == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      DEVELOPER_DIR: *xcode_27
     strategy:
       fail-fast: false
       matrix:
@@ -759,6 +767,9 @@ jobs:
         with:
           persist-credentials: false
           lfs: false
+
+      - name: Ensure Metal compiler is available
+        uses: ./.github/actions/setup-metal
 
       - name: Materialize cached CAD sources
         uses: ./.github/actions/materialize-lfs
@@ -855,9 +866,7 @@ jobs:
       needs.changes.outputs.workflow == 'true'
     runs-on: xcode-27
     env:
-      # The 27.1 alias resolves to Xcode_27.1_beta.app on this image.
-      # Use the latest released toolchain with the latest available simulator.
-      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      DEVELOPER_DIR: *xcode_27
     strategy:
       fail-fast: false
       matrix:
@@ -937,65 +946,7 @@ jobs:
           xcrun simctl list devices available
 
       - name: Ensure Metal compiler is available
-        run: |
-          set -euo pipefail
-          if xcrun metal -v; then
-            exit 0
-          fi
-
-          # Downloading installs the asset, but xcrun can still select Xcode's
-          # placeholder compiler. Resolve and select the installed component.
-          xcodebuild -downloadComponent MetalToolchain
-          metal_identifier="$(xcodebuild -showComponent MetalToolchain -json | python3 -c '
-          import json, sys
-          component = json.load(sys.stdin)
-          identifier = component.get("toolchainIdentifier", "")
-          if component.get("status") != "installed" or not identifier.startswith("com.apple.dt.toolchain.Metal."):
-              raise SystemExit("Xcode did not report an installed Metal toolchain identifier")
-          if any(character.isspace() for character in identifier):
-              raise SystemExit("Invalid Metal toolchain identifier")
-          print(identifier)
-          ')"
-          export TOOLCHAINS="$metal_identifier,com.apple.dt.toolchain.XcodeDefault"
-          xcrun --kill-cache
-          xcrun metal -v
-          xcrun swift --version
-          # xcodebuild does not honor xcrun's TOOLCHAINS environment selection;
-          # the test runner must also pass the explicit -toolchain argument.
-          printf 'XCTEST_TOOLCHAIN=%s\n' "$metal_identifier" >> "$GITHUB_ENV"
-
-      - name: Select latest available iOS Pro simulator for the board comparison
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          xcrun --sdk iphonesimulator --show-sdk-version
-          xcrun simctl list --json | python3 -c '
-          import json
-          import os
-          import re
-          import sys
-
-          inventory = json.load(sys.stdin)
-          candidates = []
-          for runtime in inventory.get("runtimes", []):
-              if not runtime.get("isAvailable", False) or runtime.get("platform") != "iOS":
-                  continue
-              version = tuple(int(part) for part in runtime["version"].split("."))
-              for device in inventory.get("devices", {}).get(runtime["identifier"], []):
-                  match = re.search(r"\.iPhone-(\d+)-Pro$", device.get("deviceTypeIdentifier", ""))
-                  if device.get("isAvailable", False) and match:
-                      candidates.append((version, int(match[1]), device["udid"], runtime, device))
-          if not candidates:
-              raise SystemExit("No available iOS iPhone Pro simulator in runner inventory")
-          _, _, _, runtime, device = max(candidates, key=lambda candidate: candidate[:3])
-          destination = "platform=iOS Simulator,id=" + device["udid"]
-          with open(os.environ["GITHUB_ENV"], "a") as environment:
-              environment.write("XCTEST_DESTINATION=" + destination + "\n")
-          identifier = runtime["identifier"]
-          runtime_version = runtime["version"]
-          device_name = device["name"]
-          print(f"Board comparison selected: {identifier}; version={runtime_version}; device={device_name}; {destination}")
-          '
+        uses: ./.github/actions/setup-metal
 
       - name: Run XCTest suite
         id: xctest
