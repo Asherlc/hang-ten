@@ -51,7 +51,7 @@ without rewriting geometry or maintaining another geometry source.
 ## Run
 
 Fetch Git LFS sources and generate the runtime files before opening
-`HangTen.xcodeproj` in Xcode 26 or building from the repository root:
+`HangTen.xcodeproj` in Xcode 27.2 or building from the repository root:
 
 ```sh
 rtk git lfs pull

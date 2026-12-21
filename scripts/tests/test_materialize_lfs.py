@@ -83,10 +83,15 @@ def test_legacy_release_loads_workflow_helper_without_changing_tested_head(repos
     gh = binaries / "gh"
     gh.write_text(
         "#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\n"
-        "assert sys.argv[1:] == ['api', 'repos/fixture/repo/contents/.github/actions/"
-        "materialize-lfs/action.yml?ref=workflow-revision', '-H', "
-        "'Accept: application/vnd.github.raw+json']\n"
-        f"sys.stdout.write(Path({json.dumps(str(ACTION))}).read_text())\n"
+        "assert sys.argv[1] == 'api'\n"
+        "path = sys.argv[2]\n"
+        "assert path.startswith('repos/fixture/repo/contents/.github/actions/')\n"
+        "assert path.endswith('/action.yml?ref=workflow-revision')\n"
+        "assert sys.argv[3:] == ['-H', 'Accept: application/vnd.github.raw+json']\n"
+        f"actions = {{'materialize-lfs': Path({json.dumps(str(ACTION))}), "
+        f"'setup-metal': Path({json.dumps(str(ROOT / '.github/actions/setup-metal/action.yml'))})}}\n"
+        "action = path.split('/actions/', 1)[1].split('/', 1)[0]\n"
+        "sys.stdout.write(actions[action].read_text())\n"
     )
     gh.chmod(0o755)
     environment.update(PATH=f"{binaries}{os.pathsep}{environment['PATH']}",
@@ -96,6 +101,8 @@ def test_legacy_release_loads_workflow_helper_without_changing_tested_head(repos
                             cwd=checkout, env=environment, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (checkout / ".github/actions/materialize-lfs/action.yml").is_file()
+    if job == "release":
+        assert (checkout / ".github/actions/setup-metal/action.yml").is_file()
     assert git(checkout, "rev-parse", "HEAD", env=environment) == revision
     assert not list((checkout / ".context").glob("*-release-lfs-helper"))
     for content in (SECOND, UNCHANGED):

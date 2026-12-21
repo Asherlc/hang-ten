@@ -272,7 +272,7 @@ def run_mock_xctest(
         "elif args[0:3] == ['simctl', 'list', 'devices']:\n"
         "    print(json.dumps({'devices': {'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [{\n"
         "        'udid': '22452A91-4697-4369-8812-53ADB77EB73B',\n"
-        "        'name': 'iPhone 17 Pro', 'state': 'Shutdown', 'isAvailable': True\n"
+        "        'name': 'iPhone 18 Pro', 'state': 'Shutdown', 'isAvailable': True\n"
         "    }]}}))\n"
         "elif args[0:2] == ['simctl', 'bootstatus']:\n"
         "    time.sleep(float(os.environ['MOCK_SETUP_SECONDS']))\n"
@@ -481,9 +481,8 @@ def test_optimized_unit_lane_preserves_swift_debug_assertions() -> None:
 
 @pytest.mark.parametrize("mode", ["installed", "needs-selection", "download-fails", "unavailable", "missing-identifier"])
 def test_metal_setup_selects_installed_component_and_verifies_compiler(tmp_path: Path, mode: str) -> None:
-    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
-    step = next(step for step in workflow["jobs"]["test-ui-map"]["steps"]
-                if step["name"] == "Ensure Metal compiler is available")
+    action = yaml.safe_load((REPO_ROOT / ".github/actions/setup-metal/action.yml").read_text())
+    step = action["runs"]["steps"][0]
     bin_path = tmp_path / "bin"
     bin_path.mkdir()
     commands = {
@@ -533,3 +532,27 @@ def test_metal_setup_selects_installed_component_and_verifies_compiler(tmp_path:
     else:
         assert not github_env.exists()
     assert history == expected
+
+
+def test_apple_jobs_use_xcode_27_and_metal_setup_for_compilation() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
+    jobs = workflow["jobs"]
+    for name in ("metadata", "build-release-device", "test-unit", "test-ui-paywall", "test-ui-map"):
+        job = jobs[name]
+        assert job["runs-on"] == "xcode-27"
+        assert job["env"]["DEVELOPER_DIR"] == "/Applications/Xcode_27.2.app/Contents/Developer"
+        setup = [step for step in job.get("steps", []) if step.get("uses") == "./.github/actions/setup-metal"]
+        assert bool(setup) == (name != "metadata")
+
+
+def test_release_uses_xcode_27_and_rejects_old_or_missing_sdk() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/release.yml").read_text())
+    job = workflow["jobs"]["release"]
+    assert job["runs-on"] == "xcode-27"
+    assert job["env"]["DEVELOPER_DIR"] == "/Applications/Xcode_27.2.app/Contents/Developer"
+    assert any(step.get("uses") == "./.github/actions/setup-metal" for step in job["steps"])
+    verify = next(step["run"] for step in job["steps"] if step.get("name") == "Verify archived bundle")
+    assert ":DTSDKName" in verify
+    assert "Archived iOS SDK:" in verify
+    assert "iphoneos([0-9]+)" in verify
+    assert "sdk_major < 27" in verify

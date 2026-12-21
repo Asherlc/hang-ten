@@ -165,7 +165,9 @@ jobs:
         github.event.workflow_run.head_branch == 'main'
       ))
     name: Archive, sign, upload, and submit to App Review
-    runs-on: macos-26
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     timeout-minutes: 90
     environment:
       name: app-store-connect
@@ -207,10 +209,15 @@ jobs:
           trap cleanup_helper EXIT
           trap 'exit 130' INT
           trap 'exit 143' TERM
-          gh api "repos/$GITHUB_REPOSITORY/contents/.github/actions/materialize-lfs/action.yml?ref=$WORKFLOW_REVISION" \
-            -H 'Accept: application/vnd.github.raw+json' > "$helper_root/action.yml"
-          mkdir -p .github/actions/materialize-lfs
-          mv "$helper_root/action.yml" .github/actions/materialize-lfs/action.yml
+          for action in materialize-lfs setup-metal; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/.github/actions/$action/action.yml?ref=$WORKFLOW_REVISION" \
+              -H 'Accept: application/vnd.github.raw+json' > "$helper_root/$action.yml"
+            mkdir -p ".github/actions/$action"
+            mv "$helper_root/$action.yml" ".github/actions/$action/action.yml"
+          done
+
+      - name: Ensure Metal compiler is available
+        uses: ./.github/actions/setup-metal
 
       - name: Materialize cached CAD sources
         uses: ./.github/actions/materialize-lfs
@@ -314,6 +321,7 @@ jobs:
           unset ANALYTICS_API_KEY
           xcodebuild \
             -project HangTen.xcodeproj \
+            ${XCTEST_TOOLCHAIN:+-toolchain "$XCTEST_TOOLCHAIN"} \
             -scheme HangTen \
             -configuration Release \
             -destination "generic/platform=iOS" \
@@ -334,6 +342,17 @@ jobs:
           set -euo pipefail
           app_path="$PWD/build/HangTen.xcarchive/Products/Applications/HangTen.app"
           test -d "$app_path"
+          sdk_name="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$app_path/Info.plist" 2>/dev/null || true)"
+          echo "Archived iOS SDK: ${sdk_name:-missing}"
+          if [[ "$sdk_name" =~ ^iphoneos([0-9]+)(\.[0-9]+)*$ ]]; then
+            sdk_major="${BASH_REMATCH[1]}"
+          else
+            sdk_major=0
+          fi
+          if (( sdk_major < 27 )); then
+            echo "Archived app was not built with an iOS 27 or newer SDK" >&2
+            exit 1
+          fi
           otool -l "$app_path/HangTen" | awk '
             $1 == "cmd" && $2 == "LC_RPATH" { in_rpath = 1; next }
             in_rpath && $1 == "path" && $2 == "@executable_path/Frameworks" { found = 1 }

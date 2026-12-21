@@ -7,16 +7,16 @@ matrix expansion and the two call sites for the reusable runtime workflow.
 | Workflow / job | Runner | Requirement |
 | --- | --- | --- |
 | CI / changes | Ubuntu | Git diff and path classification |
-| CI / metadata | macOS | `xcodebuild -showBuildSettings` resolves Debug and Release settings; `sips` checks icons |
+| CI / metadata | Apple | `xcodebuild -showBuildSettings` resolves Debug and Release settings; `sips` checks icons |
 | CI / board-assets | Reusable Ubuntu pipeline | Calls `runtime-assets.yml`; counted through its two runner jobs below |
 | CI / python | Ubuntu | Package validation, staging, source contracts and pytest |
 | CI / transgression-native | Ubuntu 24.04 | Native FreeCAD and OpenUSD; no Apple SDK required |
 | CI / workflow-lint | Ubuntu | actionlint |
 | CI / build-required | Ubuntu | Required-check aggregation |
-| CI / build-release-device | macOS | `xcodebuild` with the iPhoneOS SDK |
-| CI / test-unit | macOS | XCTest on iOS Simulator |
-| CI / test-ui-paywall | macOS | Three UI shards named `custom-planner`, `purchase-settings-plans`, and `workout-execution` |
-| CI / test-ui-map | Apple runner (`xcode-27`) | Three UI shards with Xcode 27, Metal compiler and iOS Simulator |
+| CI / build-release-device | Apple | `xcodebuild` with the iPhoneOS SDK |
+| CI / test-unit | Apple | XCTest on iOS Simulator |
+| CI / test-ui-paywall | Apple | Three UI shards named `custom-planner`, `purchase-settings-plans`, and `workout-execution` |
+| CI / test-ui-map | Apple | Three UI shards with Metal compiler and iPhone 18 Pro simulator |
 | CI / test-ui | Ubuntu | Required UI-check aggregation |
 | Dependabot / discover-pr | Ubuntu | GitHub API and jq |
 | Dependabot / enable-auto-merge | Ubuntu | GitHub CLI |
@@ -24,18 +24,25 @@ matrix expansion and the two call sites for the reusable runtime workflow.
 | Runtime assets / assemble | Ubuntu 24.04 | Blender hand export and strict runtime catalog validation |
 | Release / compile-manual-assets | Reusable Ubuntu pipeline | Calls `runtime-assets.yml` for manually selected sources |
 | Release / board-assets | Ubuntu | Selects and validates the exact runtime catalog tested by CI |
-| Release / release | macOS | Xcode archive/export, Apple keychain signing, codesign and Mach-O verification |
+| Release / release | Apple | Xcode archive/export, Apple keychain signing, codesign and Mach-O verification |
 
-The `macos-26` matrix groups purchase, settings, and plan browsing tests
+All compiling Apple jobs use Xcode 27.2 on the `xcode-27` runner. The shared
+Metal setup action keeps the installed compiler fast path and selects the
+downloaded component explicitly when needed. XCTest and release builds pass
+that selected toolchain through `-toolchain`; UI tests target iPhone 18 Pro.
+The release archive check reports its embedded SDK and rejects a missing SDK
+version or any version below 27.
+
+The paywall matrix groups purchase, settings, and plan browsing tests
 in one shard, with separate shards for the custom planner and workout
 execution. The `xcode-27` matrix separates
 model and picker interaction, board layouts, and grip and weight flows.
 Each shard uses one simulator and runs each selected test once.
-XCTest gets up to 75 minutes in a 90-minute `macos-26` job and up to 60
+XCTest gets up to 75 minutes in a 90-minute `xcode-27` job and up to 60
 minutes in a 70-minute `xcode-27` job. Each job also restores assets,
 starts the simulator, and compiles the app. Combining the planner and
 workout suites can exhaust the job budget before every test runs.
-The `xcode-27` runner pool can be scarce, so keep grip diagnostics in the
+This runner pool can be scarce, so keep grip diagnostics in the
 existing grip/weight shard. Configure each workout fixture before opening its
 URL, terminate any app process left by an earlier test, and call
 `XCUIApplication.open(URL)` once. An unused launch in diagnostic setup cost
