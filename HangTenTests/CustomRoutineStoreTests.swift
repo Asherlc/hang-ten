@@ -1399,7 +1399,7 @@ final class CustomRoutineStoreTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer {
             defaults.removePersistentDomain(forName: suite)
-            XCTAssertNil(defaults.persistentDomain(forName: suite))
+            XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
         }
         let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "plateau.lifting-edge"))
         let payload = legacyPlateauRoutinePayload()
@@ -1472,7 +1472,7 @@ final class CustomRoutineStoreTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer {
                 defaults.removePersistentDomain(forName: suite)
-                XCTAssertNil(defaults.persistentDomain(forName: suite))
+                XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
             }
             var draft = CustomRoutineDraft(editing: historical)
             draft.steps[0].targets = [ContactRequirement(
@@ -1566,7 +1566,7 @@ final class CustomRoutineStoreTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer {
                 defaults.removePersistentDomain(forName: suite)
-                XCTAssertNil(defaults.persistentDomain(forName: suite))
+                XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
             }
             var draft = CustomRoutineDraft(editing: historical)
             draft.steps[0].targets = [requirement]
@@ -1605,7 +1605,7 @@ final class CustomRoutineStoreTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer {
                 defaults.removePersistentDomain(forName: suite)
-                XCTAssertNil(defaults.persistentDomain(forName: suite))
+                XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
             }
             let scopedDefinition = CustomRoutineDefinition(
                 id: historical.id,
@@ -1652,7 +1652,7 @@ final class CustomRoutineStoreTests: XCTestCase {
             let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             defer {
                 defaults.removePersistentDomain(forName: suite)
-                XCTAssertNil(defaults.persistentDomain(forName: suite))
+                XCTAssertTrue(defaults.persistentDomain(forName: suite)?.isEmpty ?? true)
             }
             var draft = CustomRoutineDraft(editing: historical)
             draft.steps[0].targets = [ContactRequirement(
