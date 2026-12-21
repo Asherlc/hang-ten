@@ -565,9 +565,7 @@ def test_release_uses_xcode_27_and_validates_archived_sdk(sdk_name: str, expecte
     assert job["env"]["DEVELOPER_DIR"] == "/Applications/Xcode_27.2.app/Contents/Developer"
     assert any(step.get("uses") == "./.github/actions/setup-metal" for step in job["steps"])
     verify = next(step["run"] for step in job["steps"] if step.get("name") == "Verify archived bundle")
-    assignment = re.search(r"(?m)^sdk_name=.*\n", verify)
-    assert assignment is not None
-    guard = verify[assignment.end():].split("otool ", 1)[0]
+    guard = verify[verify.index("\n", verify.index("sdk_name=")) + 1:verify.index("otool -l")]
     result = subprocess.run(
         ["bash", "-c", 'sdk_name="$1"\n' + guard, "release-sdk-check", sdk_name],
         capture_output=True,
