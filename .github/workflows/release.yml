@@ -350,6 +350,12 @@ jobs:
           test -d "$app_path/PlugIns/HangTenWorkoutLiveActivity.appex"
           codesign --verify --deep --strict --verbose=2 "$app_path"
 
+      # getsentry/action-setup-cli v1.0.0
+      - name: Set up Sentry CLI
+        uses: getsentry/action-setup-cli@70d7e587b84c2e78cf4d37cd33d7b74fb3729c1b
+        with:
+          version: '3.8.4'
+
       - name: Upload iOS debug symbols to Sentry
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -360,7 +366,6 @@ jobs:
           : "${SENTRY_AUTH_TOKEN:?Configure the SENTRY_AUTH_TOKEN secret}"
           : "${SENTRY_ORG:?Configure the SENTRY_ORG variable}"
           : "${SENTRY_PROJECT:?Configure the SENTRY_IOS_PROJECT variable}"
-          brew install getsentry/tools/sentry-cli
           dsym_dir="$PWD/build/HangTen.xcarchive/dSYMs"
           test -d "$dsym_dir"
           find "$dsym_dir" -name '*.dSYM' -type d -print -quit | grep -q .
