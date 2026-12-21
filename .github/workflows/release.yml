@@ -343,14 +343,10 @@ jobs:
           app_path="$PWD/build/HangTen.xcarchive/Products/Applications/HangTen.app"
           test -d "$app_path"
           sdk_name="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$app_path/Info.plist" 2>/dev/null || true)"
-          echo "Archived iOS SDK: ${sdk_name:-missing}"
-          if [[ "$sdk_name" =~ ^iphoneos([0-9]+)(\.[0-9]+)*$ ]]; then
-            sdk_major="${BASH_REMATCH[1]}"
+          if [[ "$sdk_name" =~ ^iphoneos([1-9][0-9]*)(\.[0-9]+)*$ ]] && (( BASH_REMATCH[1] >= 27 )); then
+            echo "Archived iOS SDK: $sdk_name"
           else
-            sdk_major=0
-          fi
-          if (( sdk_major < 27 )); then
-            echo "Archived app was not built with an iOS 27 or newer SDK" >&2
+            echo "Archived iOS SDK is invalid or too old: ${sdk_name:-missing}" >&2
             exit 1
           fi
           otool -l "$app_path/HangTen" | awk '

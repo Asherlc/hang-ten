@@ -545,14 +545,37 @@ def test_apple_jobs_use_xcode_27_and_metal_setup_for_compilation() -> None:
         assert bool(setup) == (name != "metadata")
 
 
-def test_release_uses_xcode_27_and_rejects_old_or_missing_sdk() -> None:
+@pytest.mark.parametrize(
+    ("sdk_name", "expected_status"),
+    [
+        ("iphoneos08", 1),
+        ("iphoneos26.5", 1),
+        ("iphoneos27.2", 0),
+        ("iphoneos27", 0),
+        ("iphoneos28.0", 0),
+        ("", 1),
+        ("iphoneosbad", 1),
+        ("iphonesimulator27.2", 1),
+    ],
+)
+def test_release_uses_xcode_27_and_validates_archived_sdk(sdk_name: str, expected_status: int) -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/release.yml").read_text())
     job = workflow["jobs"]["release"]
     assert job["runs-on"] == "xcode-27"
     assert job["env"]["DEVELOPER_DIR"] == "/Applications/Xcode_27.2.app/Contents/Developer"
     assert any(step.get("uses") == "./.github/actions/setup-metal" for step in job["steps"])
     verify = next(step["run"] for step in job["steps"] if step.get("name") == "Verify archived bundle")
-    assert ":DTSDKName" in verify
-    assert "Archived iOS SDK:" in verify
-    assert "iphoneos([0-9]+)" in verify
-    assert "sdk_major < 27" in verify
+    assignment = re.search(r"(?m)^sdk_name=.*\n", verify)
+    assert assignment is not None
+    guard = verify[assignment.end():].split("otool ", 1)[0]
+    result = subprocess.run(
+        ["bash", "-c", 'sdk_name="$1"\n' + guard, "release-sdk-check", sdk_name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected_status, result.stdout + result.stderr
+    if expected_status:
+        assert f"{sdk_name or 'missing'}" in result.stderr
+    else:
+        assert f"Archived iOS SDK: {sdk_name}" in result.stdout
