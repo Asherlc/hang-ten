@@ -103,6 +103,16 @@ struct PlanMetadata: Codable, Hashable {
     /// load→save cycle without data loss.
     let equipment: [String]?
     let disclaimer: String?
+    let groupID: String?
+    let groupTitle: String?
+    let targetPercentOfMax: Int?
+
+    func targetTotalLoad(from testedMaxTotal: Double) -> Double? {
+        guard testedMaxTotal.isFinite, testedMaxTotal > 0,
+              let percent = targetPercentOfMax, (1...100).contains(percent) else { return nil }
+        let target = testedMaxTotal * Double(percent) / 100
+        return target.isFinite && target > 0 ? target : nil
+    }
 
     init(
         title: String,
@@ -117,7 +127,10 @@ struct PlanMetadata: Codable, Hashable {
         tags: [String] = [],
         notes: [String] = [],
         equipment: [String]? = nil,
-        disclaimer: String? = nil
+        disclaimer: String? = nil,
+        groupID: String? = nil,
+        groupTitle: String? = nil,
+        targetPercentOfMax: Int? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -132,6 +145,9 @@ struct PlanMetadata: Codable, Hashable {
         self.notes = notes
         self.equipment = equipment
         self.disclaimer = disclaimer
+        self.groupID = groupID
+        self.groupTitle = groupTitle
+        self.targetPercentOfMax = targetPercentOfMax
     }
 
     var athleteFacingLabels: [String] {
@@ -155,6 +171,9 @@ struct PlanMetadata: Codable, Hashable {
         case notes
         case equipment
         case disclaimer
+        case groupID
+        case groupTitle
+        case targetPercentOfMax
     }
 
     init(from decoder: Decoder) throws {
@@ -172,6 +191,14 @@ struct PlanMetadata: Codable, Hashable {
         notes = try container.decodeIfPresent([String].self, forKey: .notes) ?? []
         equipment = try container.decodeIfPresent([String].self, forKey: .equipment)
         disclaimer = try container.decodeIfPresent(String.self, forKey: .disclaimer)
+        groupID = try container.decodeIfPresent(String.self, forKey: .groupID)
+        groupTitle = try container.decodeIfPresent(String.self, forKey: .groupTitle)
+        if let targetPercent = try container.decodeIfPresent(Int.self, forKey: .targetPercentOfMax),
+           (1...100).contains(targetPercent) {
+            targetPercentOfMax = targetPercent
+        } else {
+            targetPercentOfMax = nil
+        }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -191,6 +218,9 @@ struct PlanMetadata: Codable, Hashable {
         try container.encode(notes, forKey: .notes)
         try container.encodeIfPresent(equipment, forKey: .equipment)
         try container.encodeIfPresent(disclaimer, forKey: .disclaimer)
+        try container.encodeIfPresent(groupID, forKey: .groupID)
+        try container.encodeIfPresent(groupTitle, forKey: .groupTitle)
+        try container.encodeIfPresent(targetPercentOfMax, forKey: .targetPercentOfMax)
     }
 }
 

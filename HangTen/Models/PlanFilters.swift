@@ -98,7 +98,8 @@ extension TrainingPlan {
             .split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return true }
         let labels = metadata?.athleteFacingLabels ?? []
-        let haystack = ([title, subtitle, level, metadata?.focus?.title ?? ""]
+        let haystack = ([title, subtitle, level, metadata?.focus?.title ?? "",
+                         metadata?.groupTitle ?? ""]
             + labels + workoutExercises.map(\.title)).joined(separator: " ")
             .replacingOccurrences(of: "warm-up", with: "warmup", options: .caseInsensitive)
         return words.allSatisfy {
@@ -109,5 +110,30 @@ extension TrainingPlan {
     private static func normalizedMovement(_ title: String) -> String {
         title.lowercased().replacingOccurrences(of: "‑", with: "-")
             .replacingOccurrences(of: "–", with: "-")
+    }
+}
+
+struct WorkoutBrowserEntry: Identifiable {
+    let id: String
+    let groupTitle: String?
+    var plans: [TrainingPlan]
+
+    static func ordered(_ plans: [TrainingPlan], metadata: (TrainingPlan) -> PlanMetadata) -> [WorkoutBrowserEntry] {
+        var entries: [WorkoutBrowserEntry] = []
+        for plan in plans {
+            let planMetadata = metadata(plan)
+            guard let groupID = planMetadata.groupID, let title = planMetadata.groupTitle,
+                  !groupID.isEmpty, !title.isEmpty else {
+                entries.append(WorkoutBrowserEntry(id: "plan:\(plan.id)", groupTitle: nil, plans: [plan]))
+                continue
+            }
+            let groupEntryID = "group:\(groupID)"
+            if let index = entries.firstIndex(where: { $0.id == groupEntryID }) {
+                entries[index].plans.append(plan)
+            } else {
+                entries.append(WorkoutBrowserEntry(id: groupEntryID, groupTitle: title, plans: [plan]))
+            }
+        }
+        return entries
     }
 }

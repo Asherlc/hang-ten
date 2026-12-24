@@ -82,6 +82,33 @@ final class WorkoutChooserUITests: XCTestCase {
         XCTAssertTrue(row.exists)
     }
 
+    func testLatticeGroupCollapsesAndSearchOpensPlanDetails() {
+        let app = launchChooser()
+        element(app, "workouts.focus.fingerEndurance").tap()
+        XCTAssertTrue(app.navigationBars["Finger endurance"].waitForExistence(timeout: 5))
+        let group = element(app, "workouts.group.lattice.7-3")
+        let capacity = element(app, "workouts.row.lattice.7-3.aerobic-capacity")
+        let power = element(app, "workouts.row.lattice.7-3.aerobic-power")
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertTrue(capacity.exists)
+        XCTAssertTrue(power.exists)
+        capture(app, name: "Lattice repeaters group")
+
+        group.tap()
+        XCTAssertFalse(power.isHittable)
+        group.tap()
+        XCTAssertTrue(power.waitForExistence(timeout: 5))
+
+        let search = app.searchFields.firstMatch
+        search.tap()
+        search.typeText("Lattice power")
+        XCTAssertTrue(power.waitForExistence(timeout: 5))
+        power.tap()
+        XCTAssertTrue(element(app, "plan.targetLoad.maxTotal").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "plan.trainingEdge.edgePicker").exists)
+        capture(app, name: "Lattice aerobic power details")
+    }
+
     func testFiltersApplyTogetherCancelAndClearPreserveFocus() {
         let app = launchChooser()
         element(app, "workouts.focus.mixed").tap()
