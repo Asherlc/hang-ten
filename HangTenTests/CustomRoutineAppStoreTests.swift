@@ -187,6 +187,30 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         )
     }
 
+    func testZlagboardDuplicateOpensWithoutInventedTargetsAndRequiresAthleteSelection() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let source = try XCTUnwrap(store.plans.first { $0.id == "device.zlagboard-sixty-sixty" })
+        let duplicate = try store.duplicateRoutine(source)
+        var draft = CustomRoutineDraft(duplicate: duplicate)
+
+        XCTAssertEqual(draft.steps.filter { $0.phase == .hang }.count, 2)
+        XCTAssertTrue(draft.steps.filter { $0.phase == .hang }.allSatisfy(\.targets.isEmpty))
+        XCTAssertFalse(CustomRoutineValidator.issues(for: draft.definition(), availableBoards: BoardCatalog.all).isEmpty)
+
+        for index in draft.steps.indices where draft.steps[index].phase == .hang {
+            draft.steps[index].targets = [ContactRequirement(kind: .edge)]
+        }
+        let edited = draft.definition()
+        XCTAssertTrue(CustomRoutineValidator.issues(for: edited, availableBoards: BoardCatalog.all).isEmpty)
+        try store.saveCustomRoutine(edited)
+        let expanded = try XCTUnwrap(store.plans.first { $0.id == edited.id })
+        XCTAssertEqual(expanded.steps.filter { $0.phase == .hang }.count, 10)
+        XCTAssertEqual(expanded.steps.filter(\.isRestStep).count, 9)
+        XCTAssertEqual(expanded.steps.map(\.duration), source.steps.map(\.duration))
+    }
+
     /// Checks that catalog duplication preserves repeat patterns and the resulting workout sequence.
     func testCatalogDuplicateKeepsDeclaredRepeatsEditableAndPlaybackUnchanged() throws {
         let (suiteName, defaults) = makeDefaults()
@@ -234,6 +258,50 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         XCTAssertEqual(selected, variants[15])
         XCTAssertEqual(PlanDetailPlanResolver.trainingEdgeVariant(from: variants, selectedDepth: 999), variants[20])
         XCTAssertNil(PlanDetailPlanResolver.trainingEdgeVariant(from: [:], selectedDepth: 15))
+    }
+
+    func testREIExternalPinchDuplicatesAsConditioningWithoutChangingOtherWorkOrRests() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let source = try XCTUnwrap(store.plans.first { $0.id == "rei.hangboard-sample-workout" })
+        let onBoardPinch = try XCTUnwrap(source.steps.first {
+            $0.id.hasPrefix("rei-sample-4-rep-") && !$0.isRestStep
+        })
+        XCTAssertEqual(onBoardPinch.workRequirements.first?.kind, .pinch)
+        let originalDuplicate = try store.duplicateRoutine(source)
+        XCTAssertEqual(originalDuplicate.steps.first(where: { $0.id.hasPrefix("rei-sample-4-rep-") })?.workRequirements.first?.kind, .pinch)
+        var options = PlanSessionOptions()
+        options.reiPinchBlock = .external
+        let external = options.applying(to: source)
+        let externalDuplicate = try store.duplicateRoutine(external)
+        let externalPinch = try XCTUnwrap(externalDuplicate.steps.first { $0.title == "Pinch block" })
+        XCTAssertEqual(externalPinch.phase, .conditioning)
+        XCTAssertEqual(externalPinch.duration, 7)
+        XCTAssertTrue(externalPinch.workRequirements.isEmpty)
+        let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "metolius.wood-grips-compact-ii"))
+        let prepared = PlanHoldSubstitutions.prepare(for: external, on: board)
+        let selections = Dictionary(uniqueKeysWithValues: prepared.requests.compactMap { request in
+            request.options.first.map { (request.id, $0.id) }
+        })
+        let resolved = try XCTUnwrap(PlanHoldSubstitutions.applying(selections, to: external, on: board))
+
+        let duplicate = try PlanDetailView.duplicateDefinition(for: source, in: store, resolvedPlan: resolved)
+        let draft = CustomRoutineDraft(duplicate: duplicate)
+        let definition = draft.definition()
+        XCTAssertTrue(CustomRoutineValidator.issues(for: definition, availableBoards: BoardCatalog.all).isEmpty)
+        try store.saveCustomRoutine(definition)
+        let saved = try XCTUnwrap(store.plans.first { $0.id == definition.id })
+        let conditioning = saved.steps.filter { $0.title == "Pinch block" && $0.phase == .conditioning }
+        XCTAssertEqual(conditioning.count, 6)
+        XCTAssertTrue(conditioning.allSatisfy {
+            $0.duration == 7 && $0.workRequirements.isEmpty && $0.instruction.contains("Use a pinch block.")
+        })
+        XCTAssertEqual(saved.steps.map(\.duration), resolved.steps.map(\.duration))
+        XCTAssertEqual(saved.steps.filter(\.isRestStep).map(\.duration), resolved.steps.filter(\.isRestStep).map(\.duration))
+        XCTAssertEqual(source.steps.first {
+            $0.id.hasPrefix("rei-sample-4-rep-") && !$0.isRestStep
+        }?.workRequirements.first?.kind, .pinch)
     }
 
     func testEntralpiVariantRequiresAValidAthleteDepthInsteadOfAnAutomaticDefault() throws {

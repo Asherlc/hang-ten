@@ -336,7 +336,18 @@ final class AppStore: ObservableObject {
             return CustomRoutineDraft(duplicate: definition).definition()
         }
         let metadata = metadata(for: plan)
-        let normalizedSteps = try plan.steps.flatMap(WorkoutStepNormalizer.expand)
+        let normalizedSteps = try plan.steps.flatMap(WorkoutStepNormalizer.expand).map { step in
+            guard plan.id == "rei.hangboard-sample-workout",
+                  step.id.hasPrefix("rei-sample-4-rep-"), step.phase == .hang,
+                  step.segments.contains(where: { $0.kind == .work && $0.target == .selfSelected }) else {
+                return step
+            }
+            return WorkoutStep(
+                id: step.id, number: step.number, title: step.title,
+                instruction: step.instruction, accessory: step.accessory,
+                duration: step.duration, phase: .conditioning
+            )
+        }
         let normalizedPlan = TrainingPlan(
             id: plan.id,
             title: plan.title,
@@ -349,11 +360,11 @@ final class AppStore: ObservableObject {
             steps: normalizedSteps,
             stepRepeats: plan.stepRepeats
         )
-        return try CustomRoutineStore.definition(
-            from: normalizedPlan,
-            metadata: metadata,
-            id: "custom.\(UUID().uuidString)"
-        )
+        let id = "custom.\(UUID().uuidString)"
+        if ["device.zlagboard-sixty-sixty", "rei.hangboard-sample-workout"].contains(plan.id) {
+            return CustomRoutineStore.editableDefinition(from: normalizedPlan, metadata: metadata, id: id)
+        }
+        return try CustomRoutineStore.definition(from: normalizedPlan, metadata: metadata, id: id)
     }
 
     var favoritePlans: [TrainingPlan] {
