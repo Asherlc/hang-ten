@@ -1,8 +1,9 @@
 name: Release to App Store Connect
 
-# A successful CI run on main is the only release trigger. There is deliberately
-# no manual or pull-request trigger, so every uploaded build has passed CI.
+# Automatic releases require a successful CI run on main. Authorized maintainers
+# can also manually release the selected workflow revision.
 on:
+  workflow_dispatch:
   workflow_run:
     workflows:
       - CI
@@ -13,34 +14,226 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: app-store-connect-release
   cancel-in-progress: false
 
 jobs:
-  release:
+  compile-manual-assets:
+    if: github.event_name == 'workflow_dispatch'
+    name: Compile manually selected runtime assets
+    cache-mode: read
+    uses: ./.github/workflows/runtime-assets.yml
+    with:
+      source-ref: ${{ github.sha }}
+
+  board-assets:
+    needs: compile-manual-assets
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == 'main'
-    name: Archive, sign, and upload
-    runs-on: macos-26
-    timeout-minutes: 60
+      !cancelled() && (
+      (github.event_name == 'workflow_dispatch' && needs.compile-manual-assets.result == 'success') ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main'
+      ))
+    name: Prepare tested release assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      artifact-name: ${{ steps.owner.outputs.owner }}-release-board-assets-${{ github.run_id }}
+    steps:
+      - name: Check out tested commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+          lfs: false
+          persist-credentials: false
+
+      - name: Load LFS helper from the release workflow revision
+        id: lfs-helper
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          # The tested product revision can predate this helper. Fetch workflow
+          # tooling from its own revision without moving the tested Git HEAD.
+          owner=$(basename "${PASEO_WORKTREE_PATH:-$PWD}")
+          helper_root="$PWD/.context/$owner-release-lfs-helper"
+          test ! -e "$helper_root"
+          mkdir -p "$helper_root"
+          printf '%s\n' "$helper_root" > "$helper_root/owned-resources"
+          cleanup_helper() {
+            local result=$?
+            trap - EXIT
+            rm -rf "$helper_root"
+            test ! -e "$helper_root" || exit 1
+            return "$result"
+          }
+          trap cleanup_helper EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          gh api "repos/$GITHUB_REPOSITORY/contents/.github/actions/materialize-lfs/action.yml?ref=$WORKFLOW_REVISION" \
+            -H 'Accept: application/vnd.github.raw+json' > "$helper_root/action.yml"
+          mkdir -p .github/actions/materialize-lfs
+          mv "$helper_root/action.yml" .github/actions/materialize-lfs/action.yml
+
+      - name: Materialize cached CAD sources
+        uses: ./.github/actions/materialize-lfs
+
+      - name: Set up catalog validator Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.11'
+
+      - name: Identify catalog owner
+        id: owner
+        run: echo "owner=$(basename "${PASEO_WORKTREE_PATH:-$PWD}")" >> "$GITHUB_OUTPUT"
+
+      - name: Restore manually compiled catalog
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.compile-manual-assets.outputs.artifact-name }}
+          path: .
+
+      - name: Select immutable catalog from the successful CI attempt
+        if: github.event_name == 'workflow_run'
+        id: tested-catalog
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          owner=$(basename "${PASEO_WORKTREE_PATH:-$PWD}")
+          artifact_pages=".context/$owner-runtime-assets/artifact-pages.json"
+          job_pages=".context/$owner-runtime-assets/job-pages.json"
+          mkdir -p "$(dirname "$artifact_pages")"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/artifacts?per_page=100" > "$artifact_pages"
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID/jobs?filter=all&per_page=100" > "$job_pages"
+          artifact_id=$(python3 scripts/select-runtime-catalog.py \
+            --artifact-pages "$artifact_pages" --job-pages "$job_pages" --owner "$owner" \
+            --run-id "$CI_RUN_ID" --run-attempt "$CI_RUN_ATTEMPT")
+          echo "artifact-id=$artifact_id" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the exact catalog tested by CI
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ steps.tested-catalog.outputs.artifact-id }}
+          merge-multiple: true
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: .
+
+      - name: Verify tested source revision and catalog hashes
+        run: |
+          set -euo pipefail
+          owner=$(basename "${PASEO_WORKTREE_PATH:-$PWD}")
+          python3 Tools/HangboardCAD/runtime_asset_catalog.py \
+            --manifest ".context/$owner-runtime-assets/catalog.json" --check
+
+      - name: Upload compiled release catalog
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ steps.owner.outputs.owner }}-release-board-assets-${{ github.run_id }}
+          overwrite: true
+          path: |
+            Hangboards/*/assets/*.usdz
+            Hangboards/*/assets/*.model.json
+            Hangboards/*/assets/*.physics.json
+            Hangboards/*/assets/suspension.json
+            HangTen/Resources/GripHand/hand-mesh.json
+            .context/${{ steps.owner.outputs.owner }}-runtime-assets/catalog.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs:
+      - board-assets
+    if: >-
+      !cancelled() && needs.board-assets.result == 'success' && (
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main'
+      ))
+    name: Archive, sign, upload, and submit to App Review
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 90
     environment:
       name: app-store-connect
       url: https://appstoreconnect.apple.com/
 
     steps:
-      # Check out the exact commit whose CI run succeeded, not whichever commit
-      # happens to be at the tip of main when this workflow starts.
+      # Automatic runs check out the exact commit whose CI run succeeded, while
+      # manual runs check out the revision selected for workflow dispatch.
       # actions/checkout v4.2.2
       - name: Check out tested commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
           fetch-depth: 1
+          lfs: false
           persist-credentials: false
+
+      - name: Load LFS helper from the release workflow revision
+        id: lfs-helper
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          # The tested product revision can predate this helper. Fetch workflow
+          # tooling from its own revision without moving the tested Git HEAD.
+          owner=$(basename "${PASEO_WORKTREE_PATH:-$PWD}")
+          helper_root="$PWD/.context/$owner-release-lfs-helper"
+          test ! -e "$helper_root"
+          mkdir -p "$helper_root"
+          printf '%s\n' "$helper_root" > "$helper_root/owned-resources"
+          cleanup_helper() {
+            local result=$?
+            trap - EXIT
+            rm -rf "$helper_root"
+            test ! -e "$helper_root" || exit 1
+            return "$result"
+          }
+          trap cleanup_helper EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          for action in materialize-lfs setup-metal; do
+            gh api "repos/$GITHUB_REPOSITORY/contents/.github/actions/$action/action.yml?ref=$WORKFLOW_REVISION" \
+              -H 'Accept: application/vnd.github.raw+json' > "$helper_root/$action.yml"
+            mkdir -p ".github/actions/$action"
+            mv "$helper_root/$action.yml" ".github/actions/$action/action.yml"
+          done
+
+      - name: Ensure Metal compiler is available
+        uses: ./.github/actions/setup-metal
+
+      - name: Materialize cached CAD sources
+        uses: ./.github/actions/materialize-lfs
+
+      - name: Restore compiled board catalog
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ needs.board-assets.outputs.artifact-name }}
+          path: .
+
+      # actions/cache v4.2.3
+      - name: Restore Swift package sources
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/hang-ten-swiftpm-source-packages
+          key: swiftpm-source-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('HangTen.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
 
       - name: Show Apple toolchain
         run: |
@@ -51,7 +244,7 @@ jobs:
       # Apple-Actions/download-provisioning-profiles v6.1.0
       - name: Download App Store provisioning profile
         id: provisioning-profiles
-        uses: Apple-Actions/download-provisioning-profiles@2126b5f86a0e2863cbf4d2d312112b22b943a594
+        uses: Apple-Actions/download-provisioning-profiles@233aa54e59082c0e8a8cf8b0b02c72dea2422ef9
         with:
           bundle-id: com.hangten.training
           profile-type: IOS_APP_STORE
@@ -59,68 +252,89 @@ jobs:
           api-key-id: ${{ vars.APPSTORE_API_KEY_ID }}
           api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
 
-      # Apple-Actions/import-codesign-certs v7.0.0
+      - name: Download Workout Live Activity provisioning profile
+        id: live-activity-provisioning-profiles
+        uses: Apple-Actions/download-provisioning-profiles@233aa54e59082c0e8a8cf8b0b02c72dea2422ef9
+        with:
+          bundle-id: com.hangten.training.WorkoutLiveActivity
+          profile-type: IOS_APP_STORE
+          issuer-id: ${{ vars.APPSTORE_ISSUER_ID }}
+          api-key-id: ${{ vars.APPSTORE_API_KEY_ID }}
+          api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+
+      # Apple-Actions/import-codesign-certs v7.1.0
       - name: Import Apple Distribution certificate
-        uses: Apple-Actions/import-codesign-certs@5142e029c445c10ffc7149d172e540235a065466
+        uses: Apple-Actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c
         with:
           p12-file-base64: ${{ secrets.APPSTORE_CERTIFICATES_FILE_BASE64 }}
           p12-password: ${{ secrets.APPSTORE_CERTIFICATES_PASSWORD }}
 
-      - name: Resolve signing profile
+      - name: Resolve signing profiles
         env:
           PROFILES_JSON: ${{ steps.provisioning-profiles.outputs.profiles }}
+          LIVE_ACTIVITY_PROFILES_JSON: ${{ steps.live-activity-provisioning-profiles.outputs.profiles }}
         run: |
           set -euo pipefail
           profile_uuid="$(jq -er '.[0].udid' <<< "$PROFILES_JSON")"
           echo "PROVISIONING_PROFILE_UUID=$profile_uuid" >> "$GITHUB_ENV"
+          live_activity_profile_uuid="$(jq -er '.[0].udid' <<< "$LIVE_ACTIVITY_PROFILES_JSON")"
+          echo "LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID=$live_activity_profile_uuid" >> "$GITHUB_ENV"
 
-      - name: Select unique App Store build number
+      - name: Select unique App Store version and build number
         run: |
           set -euo pipefail
+          # Keep the App Store major/minor policy at 1.0; use the globally
+          # monotonic workflow run number as the patch train. This gives each
+          # new workflow run a new train after an earlier one is approved.
+          marketing_version="1.0.${GITHUB_RUN_NUMBER}"
           # Keep retries unique: a rerun gets a new attempt component.
           build_number=$((GITHUB_RUN_NUMBER * 1000 + GITHUB_RUN_ATTEMPT))
           if (( build_number > 2147483647 )); then
             echo "Build number $build_number exceeds Apple's supported range" >&2
             exit 1
           fi
+          echo "MARKETING_VERSION=$marketing_version" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
+          echo "Using App Store version $marketing_version"
           echo "Using App Store build number $build_number"
 
       - name: Validate App Store metadata
+        env:
+          SWIFT_PACKAGE_CACHE_PATH: ${{ runner.temp }}/hang-ten-swiftpm-source-packages
         run: scripts/validate-app-store-metadata.sh
 
       - name: Archive signed release
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-          POSTHOG_CLIENT_TOKEN: ${{ secrets.POSTHOG_CLIENT_TOKEN }}
-          POSTHOG_HOST: ${{ vars.POSTHOG_HOST || 'https://us.i.posthog.com' }}
+          ANALYTICS_API_KEY: ${{ secrets.ANALYTICS_API_KEY }}
         run: |
           set -euo pipefail
           archive_path="$PWD/build/HangTen.xcarchive"
           mkdir -p "$PWD/build"
-          telemetry_xcconfig="$(mktemp "$RUNNER_TEMP/hang-ten-posthog.XXXXXX")"
-          trap 'rm -f "$telemetry_xcconfig"' EXIT
+          build_settings_xcconfig="$(mktemp "$RUNNER_TEMP/hang-ten-build-settings.XXXXXX")"
+          # Expand the step-local path when the trap runs.
+          # shellcheck disable=SC2016
+          trap 'rm -f "$build_settings_xcconfig"' EXIT
           umask 077
-          case "$POSTHOG_HOST" in
-            https://?*) posthog_host_remainder="${POSTHOG_HOST#https://}" ;;
-            *) echo "POSTHOG_HOST must be a normal HTTPS URL" >&2; exit 1 ;;
-          esac
-          # `//` begins a comment in an xcconfig. Compose the second slash via
-          # a build setting so the resolved value remains the full HTTPS URL.
-          printf 'POSTHOG_URL_SLASH = /\nPOSTHOG_CLIENT_TOKEN = %s\nPOSTHOG_HOST = https:/$(POSTHOG_URL_SLASH)%s\n' \
-            "$POSTHOG_CLIENT_TOKEN" "$posthog_host_remainder" > "$telemetry_xcconfig"
-          chmod 600 "$telemetry_xcconfig"
-          unset POSTHOG_CLIENT_TOKEN POSTHOG_HOST
+          printf 'ANALYTICS_API_KEY = %s\n' "$ANALYTICS_API_KEY" > "$build_settings_xcconfig"
+          chmod 600 "$build_settings_xcconfig"
+          unset ANALYTICS_API_KEY
           xcodebuild \
             -project HangTen.xcodeproj \
+            ${XCTEST_TOOLCHAIN:+-toolchain "$XCTEST_TOOLCHAIN"} \
             -scheme HangTen \
             -configuration Release \
             -destination "generic/platform=iOS" \
             -archivePath "$archive_path" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/hang-ten-swiftpm-source-packages" \
+            -showBuildTimingSummary \
             HANGTEN_DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             HANGTEN_PROVISIONING_PROFILE_SPECIFIER="$PROVISIONING_PROFILE_UUID" \
+            HANGTEN_LIVE_ACTIVITY_PROFILE_SPECIFIER="$LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID" \
+            MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            -xcconfig "$telemetry_xcconfig" \
+            -xcconfig "$build_settings_xcconfig" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             clean archive
 
       - name: Verify archived bundle
@@ -128,9 +342,34 @@ jobs:
           set -euo pipefail
           app_path="$PWD/build/HangTen.xcarchive/Products/Applications/HangTen.app"
           test -d "$app_path"
-          echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Info.plist")"
+          sdk_name="$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$app_path/Info.plist" 2>/dev/null || true)"
+          if [[ "$sdk_name" =~ ^iphoneos([1-9][0-9]*)(\.[0-9]+)*$ ]] && (( BASH_REMATCH[1] >= 27 )); then
+            echo "Archived iOS SDK: $sdk_name"
+          else
+            echo "Archived iOS SDK is invalid or too old: ${sdk_name:-missing}" >&2
+            exit 1
+          fi
+          otool -l "$app_path/HangTen" | awk '
+            $1 == "cmd" && $2 == "LC_RPATH" { in_rpath = 1; next }
+            in_rpath && $1 == "path" && $2 == "@executable_path/Frameworks" { found = 1 }
+            in_rpath && $1 == "cmd" { in_rpath = 0 }
+            END { exit !found }
+          ' || { echo "Archived HangTen executable is missing @executable_path/Frameworks" >&2; exit 1; }
+          archived_marketing_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Info.plist")"
+          [[ "$archived_marketing_version" == "$MARKETING_VERSION" ]] || {
+            echo "Archived version $archived_marketing_version does not match selected version $MARKETING_VERSION" >&2
+            exit 1
+          }
+          echo "Version: $archived_marketing_version"
           echo "Build: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app_path/Info.plist")"
+          test -d "$app_path/PlugIns/HangTenWorkoutLiveActivity.appex"
           codesign --verify --deep --strict --verbose=2 "$app_path"
+
+      # getsentry/action-setup-cli v1.0.0
+      - name: Set up Sentry CLI
+        uses: getsentry/action-setup-cli@70d7e587b84c2e78cf4d37cd33d7b74fb3729c1b
+        with:
+          version: '3.8.4'
 
       - name: Upload iOS debug symbols to Sentry
         env:
@@ -142,7 +381,6 @@ jobs:
           : "${SENTRY_AUTH_TOKEN:?Configure the SENTRY_AUTH_TOKEN secret}"
           : "${SENTRY_ORG:?Configure the SENTRY_ORG variable}"
           : "${SENTRY_PROJECT:?Configure the SENTRY_IOS_PROJECT variable}"
-          brew install getsentry/tools/sentry-cli
           dsym_dir="$PWD/build/HangTen.xcarchive/dSYMs"
           test -d "$dsym_dir"
           find "$dsym_dir" -name '*.dSYM' -type d -print -quit | grep -q .
@@ -157,6 +395,7 @@ jobs:
           cp .github/ExportOptions.plist "$export_options"
           /usr/libexec/PlistBuddy -c "Set :teamID $APPLE_TEAM_ID" "$export_options"
           /usr/libexec/PlistBuddy -c "Set :provisioningProfiles:com.hangten.training $PROVISIONING_PROFILE_UUID" "$export_options"
+          /usr/libexec/PlistBuddy -c "Set :provisioningProfiles:com.hangten.training.WorkoutLiveActivity $LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID" "$export_options"
           xcodebuild \
             -exportArchive \
             -archivePath "$PWD/build/HangTen.xcarchive" \
@@ -166,7 +405,7 @@ jobs:
 
       # Apple-Actions/upload-testflight-build v5.2.1
       - name: Upload to App Store Connect
-        uses: Apple-Actions/upload-testflight-build@5e75ff58276689011512ba87a381d93dc67dbcf8
+        uses: Apple-Actions/upload-testflight-build@665328adbecbc3ad929d3da710696d928b8a7ba9
         with:
           app-path: build/export/HangTen.ipa
           app-type: ios
@@ -175,3 +414,53 @@ jobs:
           api-private-key: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
           backend: appstore-api
           wait-for-processing: 'true'
+
+      - name: Submit production release with automatic publication after approval
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ASC_APP_ID: '6797141761'
+          ASC_KEY_ID: ${{ vars.APPSTORE_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.APPSTORE_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          ASC_BYPASS_KEYCHAIN: '1'
+        run: |
+          set -euo pipefail
+          owner=$(basename "${PASEO_WORKTREE_PATH:-$PWD}")
+          tool_root="$PWD/.context/$owner-app-store-publish"
+          test ! -e "$tool_root"
+          mkdir -p "$tool_root"
+          printf '%s\n' "$tool_root" > "$tool_root/owned-resources"
+          cleanup_publish() {
+            local result=$?
+            trap - EXIT
+            rm -rf "$tool_root"
+            test ! -e "$tool_root" || exit 1
+            return "$result"
+          }
+          trap cleanup_publish EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          case "$(uname -m)" in
+            arm64)
+              arch=arm64
+              checksum=99bcbf5a7bba3aac59e8d9e36a06bcb8dc15cd7a92db8ecacb42da464dce44c3
+              ;;
+            x86_64)
+              arch=amd64
+              checksum=e6c7ff486fff6e52bede69d6a197221c8b765d03c070775d2ae1c38a9a7924f8
+              ;;
+            *) echo "Unsupported runner architecture" >&2; exit 1 ;;
+          esac
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/rorkai/App-Store-Connect-CLI/releases/download/5.16.0/asc_5.16.0_macOS_$arch" \
+            -o "$tool_root/asc"
+          echo "$checksum  $tool_root/asc" | shasum -a 256 --check
+          chmod +x "$tool_root/asc"
+          export PATH="$tool_root:$PATH"
+          # Use the workflow's tooling even if the completed CI tested an older commit.
+          gh api "repos/$GITHUB_REPOSITORY/contents/scripts/publish-app-store.py?ref=$WORKFLOW_REVISION" \
+            -H 'Accept: application/vnd.github.raw+json' > "$tool_root/publish-app-store.py"
+          python3 "$tool_root/publish-app-store.py" \
+            --app "$ASC_APP_ID" --version "$MARKETING_VERSION" \
+            --build-number "$BUILD_NUMBER" --ipa "$PWD/build/export/HangTen.ipa" --confirm

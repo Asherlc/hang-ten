@@ -1,5 +1,31 @@
 import Foundation
 import SwiftUI
+import simd
+
+/// Python-compatible `round(value, 9)` for finite JSON numbers. The fused
+/// residual preserves which side of an exact scaled midpoint the binary input
+/// occupies; values too large to scale are already integral at this precision.
+func boardDescriptorRoundedToNinePlaces(_ value: Double) -> Double {
+    let scale = 1_000_000_000.0
+    guard value.isFinite else {
+        return value
+    }
+    // Once adjacent Doubles are farther apart than the decimal quantum,
+    // rounding by at most half that quantum converts back to this same value.
+    // Avoid a multiply/divide round trip that can move an already-canonical
+    // large value to an adjacent Double.
+    if value.ulp > 1 / scale { return value }
+    let scaled = value * scale
+    let lower = scaled.rounded(.down)
+    let upper = scaled.rounded(.up)
+    if scaled - lower == 0.5 {
+        let residual = (-scaled).addingProduct(value, scale)
+        if residual < 0 { return lower / scale }
+        if residual > 0 { return upper / scale }
+        return (lower.truncatingRemainder(dividingBy: 2) == 0 ? lower : upper) / scale
+    }
+    return scaled.rounded(.toNearestOrEven) / scale
+}
 
 struct HoldFrame: Hashable {
     let x: CGFloat
@@ -12,12 +38,13 @@ struct HoldFrame: Hashable {
     }
 }
 
-/// One independently shaped contact surface belonging to a physical hold.
-struct BoardHoldPiece: Identifiable, Hashable {
+/// One independently shaped geometry piece belonging to a physical contact.
+struct BoardContactPiece: Identifiable, Hashable {
     let id: String
-    let holdID: String
+    let contactID: String
     let frame: CGRect
     let shape: BoardShape
+    let treatment: BoardContactTreatment
 
     func rect(in boardRect: CGRect) -> CGRect {
         CGRect(
@@ -33,15 +60,541 @@ struct BoardHoldPiece: Identifiable, Hashable {
     }
 }
 
+struct BoardRasterMedia: Hashable {
+    let assetPath: String
+    let contactGeometry: [String: [BoardContactPiece]]
+}
+
+struct BoardModelBounds: Hashable {
+    let minimum: [Double]
+    let maximum: [Double]
+}
+
+struct BoardModelFacePlaneAABB: Hashable {
+    let minimum: [Double]
+    let maximum: [Double]
+
+    var contactFrame: HoldFrame {
+        return HoldFrame(
+            x: minimum[0],
+            y: minimum[1],
+            width: boardDescriptorRoundedToNinePlaces(maximum[0] - minimum[0]),
+            height: boardDescriptorRoundedToNinePlaces(maximum[1] - minimum[1])
+        )
+    }
+}
+
+struct BoardModelNodeDescriptor: Hashable, Codable {
+    enum Role: String, Hashable, Codable {
+        case body
+        case contact
+        case attachment
+    }
+
+    let nodeID: String
+    let role: Role
+    /// Deterministic picking identity, even when the mesh has other memberships.
+    let contactID: String?
+    let additionalContactIDs: [String]?
+
+    init(nodeID: String, role: Role, contactID: String?, additionalContactIDs: [String]? = nil) {
+        self.nodeID = nodeID
+        self.role = role
+        self.contactID = contactID
+        self.additionalContactIDs = additionalContactIDs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case nodeID
+        case role
+        case contactID = "contactSlotID"
+        case additionalContactIDs
+    }
+}
+
+struct BoardModelAttachment: Hashable {
+    let nodeID: String
+    let pointInModel: [Double]
+    let provenance: String
+}
+
+struct BoardModelInvisibleAnchor: Hashable {
+    let offsetFromBoardBounds: [Double]
+    let visibility: String
+    let provenance: String
+    let position: [Double]
+}
+
+struct BoardModelCord: Hashable {
+    let restLength: Double
+    let radius: Double
+    let material: String
+    let provenance: String
+}
+
+struct BoardModelCanonicalCamera: Hashable {
+    let viewDirection: [Double]
+    let fitPadding: Double
+}
+
+struct BoardModelCanonicalPose: Hashable {
+    let rotation: [Double]
+    var translation: [Double]
+    let camera: BoardModelCanonicalCamera
+    // Visible exterior endpoints in this pose; clipped display endpoints do
+    // not establish additional physical mouths or an inferred interior route.
+    var attachmentPoints: [String: [Double]]? = nil
+    // Ordered exterior contact points keyed by paired-lead attachment ID or
+    // two-branch passage ID. Passage overrides never change the actual bore.
+    var cordContactPoints: [String: [[Double]]]? = nil
+    /// Complete exterior route for each loop in a point-passage two-branch
+    /// suspension. These are display estimates in unposed model coordinates.
+    var wrappedRoutes: [String: [[Double]]]? = nil
+}
+
+struct BoardModelSingleCordSuspension: Hashable {
+    let attachment: BoardModelAttachment
+    let anchor: BoardModelInvisibleAnchor
+    let cord: BoardModelCord
+    let canonicalPoses: [String: BoardModelCanonicalPose]
+}
+
+struct BoardModelPairedLeadAttachment: Hashable {
+    let id: String
+    let nodeID: String
+    let pointInModel: [Double]
+    let provenance: String
+    /// Ordered surface contacts from the free hanging span to the terminal
+    /// attachment. Empty preserves the direct exterior-lead presentation.
+    var contactPointsInModel: [[Double]] = []
+}
+
+struct BoardModelPairedLeadCord: Hashable {
+    let attachments: [BoardModelPairedLeadAttachment]
+    let passages: BoardModelPassagePairs
+    let anchor: BoardModelInvisibleAnchor
+    let cord: BoardModelCord
+    let canonicalPoses: [String: BoardModelCanonicalPose]
+}
+
+struct BoardModelPassage: Hashable {
+    let id: String
+    let nodeID: String
+    /// Ordered physical mouths of one actual through-bore. The renderer uses
+    /// both points; a single mouth cannot stand in for the bore's route.
+    let entryPointInModel: [Double]
+    let exitPointInModel: [Double]
+    let provenance: String
+    let isThroughBore: Bool
+    var pointInModel: [Double] { entryPointInModel }
+
+    init(id: String, nodeID: String, entryPointInModel: [Double], exitPointInModel: [Double], provenance: String) {
+        self.id = id
+        self.nodeID = nodeID
+        self.entryPointInModel = entryPointInModel
+        self.exitPointInModel = exitPointInModel
+        self.provenance = provenance
+        self.isThroughBore = true
+    }
+
+    init(id: String, nodeID: String, pointInModel: [Double], provenance: String) {
+        self.id = id
+        self.nodeID = nodeID
+        self.entryPointInModel = pointInModel
+        self.exitPointInModel = pointInModel
+        self.provenance = provenance
+        self.isThroughBore = false
+    }
+}
+
+struct BoardModelPassagePairs: Hashable {
+    let left: [BoardModelPassage]
+    let right: [BoardModelPassage]
+}
+
+struct BoardModelCordBranch: Hashable {
+    let id: String
+    let passageIDs: [String]
+    /// Bounded front-shoulder guide from the incoming free span to the first
+    /// bore's entry mouth.
+    let entryContactPoints: [[Double]]
+    /// Centerline guide points for the bounded exterior bearing route between
+    /// the two bore exits. These are not free catenary samples.
+    let exteriorContactPoints: [[Double]]
+    /// Bounded front-shoulder guide from the second bore's entry mouth back
+    /// to the outgoing free span.
+    let exitContactPoints: [[Double]]
+    let restLength: Double
+    let radius: Double
+    let material: String
+    let provenance: String
+
+    init(id: String, passageIDs: [String], entryContactPoints: [[Double]] = [], exteriorContactPoints: [[Double]] = [], exitContactPoints: [[Double]] = [], restLength: Double, radius: Double, material: String, provenance: String) {
+        self.id = id
+        self.passageIDs = passageIDs
+        self.entryContactPoints = entryContactPoints
+        self.exteriorContactPoints = exteriorContactPoints
+        self.exitContactPoints = exitContactPoints
+        self.restLength = restLength
+        self.radius = radius
+        self.material = material
+        self.provenance = provenance
+    }
+}
+
+enum BoardModelLoopWinding: String, Hashable {
+    /// Hull traversal from the anchor tangent to the channel mouth, viewed
+    /// in the model's (y, z) cross-section.
+    case clockwise
+    case counterclockwise
+}
+
+struct BoardModelTwoBranchSuspension: Hashable {
+    let passages: BoardModelPassagePairs
+    let branches: [BoardModelCordBranch]
+    var anchor: BoardModelInvisibleAnchor
+    let canonicalPoses: [String: BoardModelCanonicalPose]
+    /// Runtime convex-section wrap clearance for exterior point passages.
+    /// Nil retains explicitly authored routes or direct point-passage spans.
+    var meshWrapClearance: Double? = nil
+    /// Two mouths per end connected by a hidden channel in the CAD body.
+    /// The loaded mesh and hanging point determine each exterior lead at runtime.
+    var internalLoopClearance: Double? = nil
+    /// Threading topology is fixed when the cord is installed; contact points
+    /// along that route are recomputed from the mesh for every board pose.
+    var internalLoopWindingByPassageID: [String: BoardModelLoopWinding]? = nil
+    /// Length of the connected CAD channel centerline between each mouth pair.
+    var internalLoopChannelLengthByBranchID: [String: Double]? = nil
+    var internalLoopChannelPointsByBranchID: [String: [[Double]]]? = nil
+}
+
+struct BoardModelCADCordStrand: Hashable {
+    let id: String
+    let kind: String
+    let restLength: Double
+    let radius: Double
+    let material: String
+    let provenance: String
+}
+
+struct BoardModelCADRoutedCord: Hashable {
+    let bodyNodeID: String
+    let strands: [BoardModelCADCordStrand]
+    let anchor: BoardModelInvisibleAnchor
+    let canonicalPoses: [String: BoardModelCanonicalPose]
+}
+
+enum BoardModelSuspension: Hashable {
+    case singleCord(BoardModelSingleCordSuspension)
+    case pairedLeadCord(BoardModelPairedLeadCord)
+    case twoBranchCord(BoardModelTwoBranchSuspension)
+    case cadRoutedCord(BoardModelCADRoutedCord)
+
+    // Compatibility projections for the existing single-cord renderer. New
+    // two-branch consumers must switch on the discriminator explicitly.
+    init(
+        attachment: BoardModelAttachment,
+        anchor: BoardModelInvisibleAnchor,
+        cord: BoardModelCord,
+        canonicalPoses: [String: BoardModelCanonicalPose]
+    ) {
+        self = .singleCord(BoardModelSingleCordSuspension(
+            attachment: attachment,
+            anchor: anchor,
+            cord: cord,
+            canonicalPoses: canonicalPoses
+        ))
+    }
+
+    var attachment: BoardModelAttachment {
+        switch self {
+        case .cadRoutedCord(let suspension):
+            return BoardModelAttachment(nodeID: suspension.bodyNodeID,
+                pointInModel: suspension.canonicalPoses.values.first!.wrappedRoutes!.values.first!.first!,
+                provenance: "nativeCADSolve")
+        case .singleCord(let suspension): return suspension.attachment
+        case .pairedLeadCord(let suspension):
+            guard let attachment = suspension.attachments.first else {
+                preconditionFailure("pairedLeadCord must have at least one attachment")
+            }
+            return BoardModelAttachment(
+                nodeID: attachment.nodeID,
+                pointInModel: attachment.pointInModel,
+                provenance: attachment.provenance
+            )
+        case .twoBranchCord(let suspension):
+            guard let passage = suspension.passages.left.first else {
+                preconditionFailure("twoBranchCord must have at least one left passage")
+            }
+            return passage.asAttachment
+        }
+    }
+
+    var anchor: BoardModelInvisibleAnchor {
+        switch self {
+        case .cadRoutedCord(let suspension): suspension.anchor
+        case .singleCord(let suspension): suspension.anchor
+        case .pairedLeadCord(let suspension): suspension.anchor
+        case .twoBranchCord(let suspension): suspension.anchor
+        }
+    }
+
+    var cord: BoardModelCord {
+        switch self {
+        case .cadRoutedCord(let suspension):
+            let strand = suspension.strands[0]
+            return BoardModelCord(restLength: strand.restLength, radius: strand.radius,
+                                  material: strand.material, provenance: strand.provenance)
+        case .singleCord(let suspension): return suspension.cord
+        case .pairedLeadCord(let suspension): return suspension.cord
+        case .twoBranchCord(let suspension):
+            guard let branch = suspension.branches.first else {
+                preconditionFailure("twoBranchCord must have at least one branch")
+            }
+            return BoardModelCord(
+                restLength: branch.restLength,
+                radius: branch.radius,
+                material: branch.material,
+                provenance: branch.provenance
+            )
+        }
+    }
+
+    var canonicalPoses: [String: BoardModelCanonicalPose] {
+        switch self {
+        case .cadRoutedCord(let suspension): suspension.canonicalPoses
+        case .singleCord(let suspension): suspension.canonicalPoses
+        case .pairedLeadCord(let suspension): suspension.canonicalPoses
+        case .twoBranchCord(let suspension): suspension.canonicalPoses
+        }
+    }
+}
+
+private extension BoardModelPassage {
+    var asAttachment: BoardModelAttachment {
+        BoardModelAttachment(nodeID: nodeID, pointInModel: entryPointInModel, provenance: provenance)
+    }
+}
+
+struct BoardModelContactDescriptor: Hashable {
+    let nodeIDs: [String]
+    let facePlaneAABB: BoardModelFacePlaneAABB
+    let center: [Double]
+    /// The CAD-authored front-plane hold polygon (normalized [x, y] points).
+    /// Empty when the source declared no outline, in which case the app falls
+    /// back to the mesh region and `facePlaneAABB`.
+    let outline: [[Double]]
+
+    init(
+        nodeIDs: [String],
+        facePlaneAABB: BoardModelFacePlaneAABB,
+        center: [Double],
+        outline: [[Double]] = []
+    ) {
+        self.nodeIDs = nodeIDs
+        self.facePlaneAABB = facePlaneAABB
+        self.center = center
+        self.outline = outline
+    }
+}
+
+struct BoardModelDescriptor: Hashable {
+    let schemaVersion: Int
+    let coordinateFrame: String
+    let modelSHA256: String
+    let modelBounds: BoardModelBounds
+    let nodes: [BoardModelNodeDescriptor]
+    let contacts: [String: BoardModelContactDescriptor]
+}
+
+struct BoardModelCamera: Hashable {
+    let type: String
+    let viewDirection: [Double]
+    let up: [Double]
+    let fitPadding: Double
+    let distanceMultiplier: Double?
+    let boundsExpansionFactor: Double?
+}
+
+enum BoardSurfaceFinish: String, Hashable, Decodable {
+    case neutral, wood, plastic, granite
+}
+
+struct BoardModelDisplay: Hashable {
+    let camera: BoardModelCamera
+    let surfaceFinish: BoardSurfaceFinish
+    /// Package-authored surface selection; USDZ meshes remain material-free.
+    let woodNodeIDs: [String]
+    let plasticNodeIDs: [String]
+    let graniteNodeIDs: [String]
+
+    init(camera: BoardModelCamera, surfaceFinish: BoardSurfaceFinish = .neutral,
+         woodNodeIDs: [String] = [], plasticNodeIDs: [String] = [], graniteNodeIDs: [String] = []) {
+        self.camera = camera
+        self.surfaceFinish = surfaceFinish
+        self.woodNodeIDs = woodNodeIDs
+        self.plasticNodeIDs = plasticNodeIDs
+        self.graniteNodeIDs = graniteNodeIDs
+    }
+}
+
+struct BoardModelOrientation: Hashable {
+    /// Quaternions use the package's explicit `[x, y, z, w]` component order.
+    let pivot: String
+    let rotations: [String: SIMD4<Double>]
+}
+
+struct BoardModelTransform: Hashable {
+    enum Reflection: String, Hashable {
+        case x
+    }
+
+    let translation: [Double]
+    let rotation: SIMD4<Double>
+    let reflection: Reflection?
+}
+
+struct BoardModelInstance: Hashable {
+    let equipmentObjectID: String
+    let baseTransform: BoardModelTransform
+    let contactIDsBySlotID: [String: String]
+    let suspension: BoardModelSuspension?
+    let positionTransforms: [String: BoardModelTransform]?
+}
+
+struct BoardModelMedia: Hashable {
+    let assetPath: String
+    let descriptorPath: String
+    let descriptor: BoardModelDescriptor
+    let display: BoardModelDisplay
+    let suspension: BoardModelSuspension?
+    let orientation: BoardModelOrientation?
+    let instances: [BoardModelInstance]?
+    let physicsDescriptorPath: String?
+
+    init(
+        assetPath: String,
+        descriptorPath: String,
+        descriptor: BoardModelDescriptor,
+        display: BoardModelDisplay,
+        suspension: BoardModelSuspension? = nil,
+        orientation: BoardModelOrientation? = nil,
+        instances: [BoardModelInstance]? = nil,
+        physicsDescriptorPath: String? = nil
+    ) {
+        self.assetPath = assetPath
+        self.descriptorPath = descriptorPath
+        self.descriptor = descriptor
+        self.display = display
+        self.suspension = suspension
+        self.orientation = orientation
+        self.instances = instances
+        self.physicsDescriptorPath = physicsDescriptorPath
+    }
+}
+
+extension BoardModelMedia {
+    /// Canonical slots remain model-local; map callers need the physical pair's frame.
+    func resolvedContactFrame(_ contactID: String, presentationID: String) -> HoldFrame? {
+        guard let contact = descriptor.contacts[contactID] else { return nil }
+        guard let instances, !instances.isEmpty,
+              instances.allSatisfy({ $0.suspension == nil }),
+              let owner = instances.first(where: { $0.contactIDsBySlotID.values.contains(contactID) }) else {
+            return contact.facePlaneAABB.contactFrame
+        }
+        let minimum = SIMD3<Double>(descriptor.modelBounds.minimum)
+        let maximum = SIMD3<Double>(descriptor.modelBounds.maximum)
+        let center = (minimum + maximum) / 2
+        func apply(_ transform: BoardModelTransform, to point: SIMD3<Double>, pivot: SIMD3<Double>) -> SIMD3<Double> {
+            var offset = point - pivot
+            if transform.reflection == .x { offset.x = -offset.x }
+            return simd_quatd(vector: transform.rotation).act(offset) + pivot
+                + SIMD3<Double>(transform.translation)
+        }
+        func placed(_ point: SIMD3<Double>, instance: BoardModelInstance) -> SIMD3<Double> {
+            let base = apply(instance.baseTransform, to: point, pivot: center)
+            // Use this presentation's implicit position, or its first authored
+            // canonical position (e.g. Pivot p1), for nominal map/resolver frames.
+            let positionID = instance.positionTransforms?[presentationID] != nil
+                ? presentationID : instance.positionTransforms?.keys.sorted().first
+            guard let positionID, let pose = instance.positionTransforms?[positionID] else { return base }
+            return apply(pose, to: base, pivot: center + SIMD3<Double>(instance.baseTransform.translation))
+        }
+        let boundsCorners = [minimum.x, maximum.x].flatMap { x in
+            [minimum.y, maximum.y].flatMap { y in
+                [minimum.z, maximum.z].map { SIMD3<Double>(x, y, $0) }
+            }
+        }
+        let pairPoints = instances.flatMap { instance in boundsCorners.map { placed($0, instance: instance) } }
+        let pairMinX = pairPoints.map(\.x).min()!, pairMaxX = pairPoints.map(\.x).max()!
+        let pairMinY = pairPoints.map(\.y).min()!, pairMaxY = pairPoints.map(\.y).max()!
+        let width = pairMaxX - pairMinX, height = pairMaxY - pairMinY
+        guard width > 0, height > 0 else { return nil }
+        let local = contact.facePlaneAABB
+        let points = [local.minimum[0], local.maximum[0]].flatMap { x in
+            [local.minimum[1], local.maximum[1]].map { y in
+                placed(SIMD3(minimum.x + x * (maximum.x - minimum.x),
+                             minimum.y + y * (maximum.y - minimum.y), center.z), instance: owner)
+            }
+        }
+        let minX = points.map(\.x).min()!, maxX = points.map(\.x).max()!
+        let minY = points.map(\.y).min()!, maxY = points.map(\.y).max()!
+        return HoldFrame(
+            x: boardDescriptorRoundedToNinePlaces((minX - pairMinX) / width),
+            y: boardDescriptorRoundedToNinePlaces((minY - pairMinY) / height),
+            width: boardDescriptorRoundedToNinePlaces((maxX - minX) / width),
+            height: boardDescriptorRoundedToNinePlaces((maxY - minY) / height)
+        )
+    }
+}
+
+enum BoardPresentationMedia: Hashable {
+    enum Kind: Hashable {
+        case raster
+        case model
+    }
+
+    case raster(BoardRasterMedia)
+    case model(BoardModelMedia)
+
+    var kind: Kind {
+        switch self {
+        case .raster: .raster
+        case .model: .model
+        }
+    }
+
+}
+
 /// The one path source used for normal contact, highlighting, and hit testing.
-struct BoardHoldPathShape: Shape {
-    let pieces: [BoardHoldPiece]
+struct BoardContactPathShape: Shape {
+    let pieces: [BoardContactPiece]
 
     func path(in rect: CGRect) -> Path {
         pieces.reduce(into: Path()) { path, piece in
             path.addPath(piece.path(in: rect))
         }
     }
+}
+
+enum BoardContactTreatment: Hashable {
+    case recess(BoardRecessProfile)
+    case shelf(BoardShelfProfile)
+    case surface
+}
+
+struct BoardRecessProfile: Hashable {
+    let rimInsetFraction: CGFloat
+    let depth: BoardRecessDepth
+}
+
+enum BoardRecessDepth: Hashable {
+    case deep
+    case shallow
+}
+
+struct BoardShelfProfile: Hashable {
+    let rimInsetFraction: CGFloat
 }
 
 enum BoardShape: Hashable {
@@ -110,6 +663,7 @@ enum HoldKind: String, CaseIterable, Codable, Hashable, Identifiable {
     case pocket
     case pinch
     case sloper
+    case gaston
 
     var id: String { rawValue }
 
@@ -120,6 +674,18 @@ enum HoldKind: String, CaseIterable, Codable, Hashable, Identifiable {
         case .pocket: "Pockets"
         case .pinch: "Pinches"
         case .sloper: "Sloper"
+        case .gaston: "Gastons"
+        }
+    }
+
+    var detailLabel: String {
+        switch self {
+        case .jug: "Jug"
+        case .edge: "Edge"
+        case .pocket: "Pocket"
+        case .pinch: "Pinch"
+        case .sloper: "Sloper"
+        case .gaston: "Gaston"
         }
     }
 
@@ -130,59 +696,173 @@ enum HoldKind: String, CaseIterable, Codable, Hashable, Identifiable {
         case .pocket: .holdPurple
         case .pinch: .holdRed
         case .sloper: .holdTeal
+        case .gaston: .holdGreen
         }
     }
 }
 
-/// Manufacturer routines often name a hold by function instead of by board
-/// ID. Features let a board declare the closest physical match once, keeping
-/// routine content unchanged as more boards are added.
-enum HoldFeature: String, CaseIterable, Codable, Hashable, Identifiable {
-    case jug
-    case roundSloper
-    case largeSlope
-    case largeEdge
-    case mediumEdge
-    case smallEdge
-    case pocket
-    case twoFingerPocket
-    case threeFingerPocket
-    case fourFingerPocket
-    case fourFingerFlatEdge
-    case fourFingerIncutEdge
-    case largeOpenHandRail
-    case deepTwoFingerPocket
-    case thinCrimp
-    case shallowThreeFingerSlot
-    case widePinch
-    case mediumPinch
-    case smallPinch
+enum HoldShape: String, Codable, Hashable, CaseIterable, Identifiable {
+    case flat
+    case round
+    case incut
+    case slot
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .jug: "Jug"
-        case .roundSloper: "Round sloper"
-        case .largeSlope: "Large sloper"
-        case .largeEdge: "Large edge"
-        case .mediumEdge: "Medium edge"
-        case .smallEdge: "Small edge"
-        case .pocket: "Pocket"
-        case .twoFingerPocket: "Two-finger pocket"
-        case .threeFingerPocket: "Three-finger pocket"
-        case .fourFingerPocket: "Four-finger pocket"
-        case .fourFingerFlatEdge: "Four-finger flat edge"
-        case .fourFingerIncutEdge: "Four-finger incut edge"
-        case .largeOpenHandRail: "Large open-hand rail"
-        case .deepTwoFingerPocket: "Deep two-finger pocket"
-        case .thinCrimp: "Thin crimp"
-        case .shallowThreeFingerSlot: "Shallow three-finger slot"
-        case .widePinch: "Wide pinch"
-        case .mediumPinch: "Medium pinch"
-        case .smallPinch: "Small pinch"
+        case .flat: "Flat"
+        case .round: "Round"
+        case .incut: "Incut"
+        case .slot: "Slot"
         }
     }
+}
+
+enum HoldSize: String, Codable, Hashable, CaseIterable, Identifiable {
+    case tiny
+    case small
+    case medium
+    case large
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .tiny: "Tiny"
+        case .small: "Small"
+        case .medium: "Medium"
+        case .large: "Large"
+        }
+    }
+}
+
+struct MillimeterRange: Codable, Hashable {
+    let minimum: Double
+    let maximum: Double
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case minimum, maximum
+    }
+
+    init(minimum: Double, maximum: Double) {
+        precondition(Self.isValid(minimum: minimum, maximum: maximum))
+        self.minimum = minimum
+        self.maximum = maximum
+    }
+
+    init(from decoder: Decoder) throws {
+        let rawContainer = try decoder.container(keyedBy: HoldDepthCodingKey.self)
+        let allowedKeys = Set(CodingKeys.allCases.map(\.rawValue))
+        let unsupportedKeys = rawContainer.allKeys
+            .filter { !allowedKeys.contains($0.stringValue) }
+            .sorted { $0.stringValue < $1.stringValue }
+        if let unknownKey = unsupportedKeys.first {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknownKey,
+                in: rawContainer,
+                debugDescription: "Unsupported millimeter range field \(unknownKey.stringValue)."
+            )
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        minimum = try container.decode(Double.self, forKey: .minimum)
+        maximum = try container.decode(Double.self, forKey: .maximum)
+        guard Self.isValid(minimum: minimum, maximum: maximum) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .maximum,
+                in: container,
+                debugDescription: "A millimeter range must be finite, non-negative, and ordered."
+            )
+        }
+    }
+
+    private static func isValid(minimum: Double, maximum: Double) -> Bool {
+        minimum.isFinite && maximum.isFinite && minimum >= 0 && minimum <= maximum
+    }
+}
+
+enum HoldDepth: Codable, Hashable {
+    case category(HoldSize)
+    case range(MillimeterRange)
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case category, range
+    }
+
+    init(from decoder: Decoder) throws {
+        let rawContainer = try decoder.container(keyedBy: HoldDepthCodingKey.self)
+        let allowedKeys = Set(CodingKeys.allCases.map(\.rawValue))
+        let unsupportedKeys = rawContainer.allKeys
+            .filter { !allowedKeys.contains($0.stringValue) }
+            .sorted { $0.stringValue < $1.stringValue }
+        if let unknownKey = unsupportedKeys.first {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknownKey,
+                in: rawContainer,
+                debugDescription: "Unsupported hold depth field \(unknownKey.stringValue)."
+            )
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let hasCategory = container.contains(.category)
+        let hasRange = container.contains(.range)
+        guard hasCategory != hasRange else {
+            throw DecodingError.dataCorruptedError(
+                forKey: hasCategory ? .range : .category,
+                in: container,
+                debugDescription: "A hold depth must contain exactly one of category or range."
+            )
+        }
+        if hasCategory {
+            self = .category(try container.decode(HoldSize.self, forKey: .category))
+        } else {
+            self = .range(try container.decode(MillimeterRange.self, forKey: .range))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case let .category(size):
+            try container.encode(size, forKey: .category)
+        case let .range(range):
+            try container.encode(range, forKey: .range)
+        }
+    }
+
+    /// Whether a requirement represented by this depth has enough evidence to match a contact depth.
+    func matches(_ contactDepth: HoldDepth?) -> Bool {
+        guard let contactDepth else { return false }
+        return switch (self, contactDepth) {
+        case let (.category(required), .category(actual)):
+            required == actual
+        case let (.range(required), .range(actual)):
+            required.minimum <= actual.maximum && required.maximum >= actual.minimum
+        case (.category, .range), (.range, .category):
+            false
+        }
+    }
+}
+
+private struct HoldDepthCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        intValue = nil
+    }
+
+    init?(intValue: Int) {
+        stringValue = String(intValue)
+        self.intValue = intValue
+    }
+}
+
+enum ContactSide: String, Codable, Hashable {
+    case left
+    case right
 }
 
 enum FingerSlot: String, CaseIterable, Codable, Hashable, Identifiable {
@@ -205,13 +885,23 @@ enum FingerSlot: String, CaseIterable, Codable, Hashable, Identifiable {
 
 struct FingerConfiguration: Codable, Hashable {
     let engagedFingers: Set<FingerSlot>
+    private let unspecifiedFingerCount: Int?
 
     init?(engagedFingers: Set<FingerSlot>) {
         guard !engagedFingers.isEmpty else { return nil }
         self.engagedFingers = engagedFingers
+        unspecifiedFingerCount = nil
     }
 
-    var count: Int { engagedFingers.count }
+    init?(count: Int) {
+        guard (1...4).contains(count) else { return nil }
+        engagedFingers = []
+        unspecifiedFingerCount = count
+    }
+
+    var count: Int { unspecifiedFingerCount ?? engagedFingers.count }
+
+    var hasExactFingers: Bool { !engagedFingers.isEmpty }
 
     var orderedFingers: [FingerSlot] {
         FingerSlot.allCases.filter(engagedFingers.contains)
@@ -219,10 +909,32 @@ struct FingerConfiguration: Codable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case engagedFingers
+        case count
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let hasFingerIdentities = container.contains(.engagedFingers)
+        let hasCount = container.contains(.count)
+        guard hasFingerIdentities != hasCount else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .count,
+                in: container,
+                debugDescription: "Finger configuration must define either exact fingers or a count."
+            )
+        }
+        if hasCount {
+            let count = try container.decode(Int.self, forKey: .count)
+            guard let configuration = Self(count: count) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .count,
+                    in: container,
+                    debugDescription: "Finger count must be from 1 to 4."
+                )
+            }
+            self = configuration
+            return
+        }
         let decodedFingers = try container.decode([FingerSlot].self, forKey: .engagedFingers)
         guard !decodedFingers.isEmpty else {
             throw DecodingError.dataCorruptedError(
@@ -249,6 +961,11 @@ struct FingerConfiguration: Codable, Hashable {
     }
 
     func encode(to encoder: Encoder) throws {
+        if let unspecifiedFingerCount {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(unspecifiedFingerCount, forKey: .count)
+            return
+        }
         guard !engagedFingers.isEmpty else {
             let container = encoder.container(keyedBy: CodingKeys.self)
             throw EncodingError.invalidValue(
@@ -288,21 +1005,6 @@ enum GripType: String, CaseIterable, Codable, Hashable, Identifiable {
         }
     }
 
-    var activeFingers: Set<FingerSlot> {
-        switch self {
-        case .openHand, .halfCrimp, .fullCrimp, .fourFingerPocket, .sloper:
-            Set(FingerSlot.allCases)
-        case .threeFingerPocket:
-            [.index, .middle, .ring]
-        case .twoFingerPocket:
-            [.middle, .ring]
-        }
-    }
-
-    var thumbEngaged: Bool {
-        self == .fullCrimp
-    }
-
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let rawValue = try container.decode(String.self)
@@ -321,106 +1023,225 @@ enum GripType: String, CaseIterable, Codable, Hashable, Identifiable {
     }
 }
 
-struct BoardHold: Identifiable, Hashable {
+struct EquipmentObject: Codable, Hashable, Identifiable {
     let id: String
+
+    init(id: String) {
+        self.id = id
+    }
+}
+
+struct PhysicalContact: Identifiable, Hashable {
+    let id: String
+    let equipmentObjectID: String
     let name: String
     let kind: HoldKind
-    let geometry: [BoardHoldPiece]
-    let gripType: GripType?
+    let shape: HoldShape?
+    // Catalog packages require a count; synthetic contacts and older activity
+    // snapshots can still have an unknown capacity.
     let fingerCapacity: Int?
-    let frame: HoldFrame
-    let sizeMillimeters: Int?
-    let depthRangeMillimeters: ClosedRange<Int>?
-    let features: Set<HoldFeature>?
+    let handCapacity: Int?
+    let depth: HoldDepth?
+    let gripTypes: Set<GripType>
+    let side: ContactSide?
+    let pairedContactID: String?
 
     static let validFingerCapacityRange = 1...4
+    static let validHandCapacityRange = 1...2
 
     init(
         id: String,
+        equipmentObjectID: String = "primary",
         name: String,
         kind: HoldKind,
-        geometry: [BoardHoldPiece],
-        sizeMillimeters: Int? = nil,
-        gripType: GripType? = nil,
+        shape: HoldShape? = nil,
         fingerCapacity: Int? = nil,
-        depthRangeMillimeters: ClosedRange<Int>? = nil,
-        features: Set<HoldFeature>? = nil
+        handCapacity: Int? = nil,
+        depth: HoldDepth? = nil,
+        gripTypes: Set<GripType> = [],
+        side: ContactSide? = nil,
+        pairedContactID: String? = nil
     ) {
-        precondition(!geometry.isEmpty, "BoardHold geometry must include at least one piece.")
         if let fingerCapacity {
             precondition(
                 Self.validFingerCapacityRange.contains(fingerCapacity),
-                "BoardHold fingerCapacity must be in \(Self.validFingerCapacityRange)."
+                "PhysicalContact fingerCapacity must be in \(Self.validFingerCapacityRange)."
+            )
+        }
+        if let handCapacity {
+            precondition(
+                Self.validHandCapacityRange.contains(handCapacity),
+                "PhysicalContact handCapacity must be in \(Self.validHandCapacityRange)."
             )
         }
 
         self.id = id
+        self.equipmentObjectID = equipmentObjectID
         self.name = name
         self.kind = kind
-        self.geometry = geometry
-        self.gripType = gripType
+        self.shape = shape
         self.fingerCapacity = fingerCapacity
-        let firstFrame = geometry[0].frame
-        let union = geometry.dropFirst().reduce(firstFrame) { $0.union($1.frame) }
-        self.frame = HoldFrame(
-            x: union.minX,
-            y: union.minY,
-            width: union.width,
-            height: union.height
-        )
-        self.sizeMillimeters = sizeMillimeters
-        self.depthRangeMillimeters = depthRangeMillimeters
-        self.features = features
+        self.handCapacity = handCapacity
+        self.depth = depth
+        self.gripTypes = gripTypes
+        self.side = side
+        self.pairedContactID = pairedContactID
     }
 
-    /// Narrow source compatibility for hand-built workout and test fixtures.
-    /// Package decoding uses the geometry initializer above and never reaches
-    /// this frame-only path or its retired presentation arguments.
-    init(
-        id: String,
-        name: String,
-        shortLabel _: String,
-        detail _: String,
-        kind: HoldKind,
-        frame: HoldFrame,
-        sizeMillimeters: Int? = nil,
-        gripType: GripType? = nil,
-        fingerCapacity: Int? = nil,
-        depthRangeMillimeters: ClosedRange<Int>? = nil,
-        features: Set<HoldFeature>? = nil
-    ) {
-        self.init(
-            id: id,
-            name: name,
-            kind: kind,
-            geometry: [
-                BoardHoldPiece(
-                    id: "\(id)-geometry-0",
-                    holdID: id,
-                    frame: frame.rect,
-                    shape: .roundedRect(cornerRadiusFraction: 0)
-                )
-            ],
-            sizeMillimeters: sizeMillimeters,
-            gripType: gripType,
-            fingerCapacity: fingerCapacity,
-            depthRangeMillimeters: depthRangeMillimeters,
-            features: features
-        )
+    func resolvedFrame(in presentation: BoardPresentation) -> HoldFrame? {
+        switch presentation.media {
+        case .raster(let media):
+            guard let pieces = media.contactGeometry[id],
+                  let first = pieces.first else { return nil }
+            let union = pieces.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+            return HoldFrame(
+                x: union.minX,
+                y: union.minY,
+                width: boardDescriptorRoundedToNinePlaces(union.width),
+                height: boardDescriptorRoundedToNinePlaces(union.height)
+            )
+        case .model(let media):
+            return media.resolvedContactFrame(id, presentationID: presentation.id)
+        }
     }
 }
 
-struct TrainingBoard: Identifiable, Hashable {
+struct BoardPresentation: Identifiable, Hashable {
+    static let primaryID = "primary"
+
     let id: String
+    let name: String
+    let aspectRatio: CGFloat
+    let isDefault: Bool
+    /// A presentation may show an existing physical surface in a different
+    /// mounting orientation, without duplicating the board's hold inventory.
+    let sourcePresentationID: String?
+    let isInverted: Bool
+    let media: BoardPresentationMedia
+
+    init(
+        id: String,
+        name: String,
+        aspectRatio: CGFloat,
+        isDefault: Bool,
+        sourcePresentationID: String? = nil,
+        isInverted: Bool = false,
+        media: BoardPresentationMedia = .raster(
+            BoardRasterMedia(assetPath: "", contactGeometry: [:])
+        )
+    ) {
+        self.id = id
+        self.name = name
+        self.aspectRatio = aspectRatio
+        self.isDefault = isDefault
+        self.sourcePresentationID = sourcePresentationID
+        self.isInverted = isInverted
+        self.media = media
+    }
+
+    var contactIDs: Set<String> {
+        switch media {
+        case .raster(let media): Set(media.contactGeometry.keys)
+        case .model(let media): Set(media.descriptor.contacts.keys)
+        }
+    }
+
+    func containsContact(id: String) -> Bool {
+        contactIDs.contains(id)
+    }
+}
+
+enum BoardPositionTransitionKind: String, Codable, Hashable {
+    case seamless
+    case setupRequired
+    case unsupported
+}
+
+enum ResolvedBoardPositionTransitionKind: Hashable {
+    case same
+    case seamless
+    case setupRequired
+    case unsupported
+}
+
+struct BoardPosition: Identifiable, Codable, Hashable {
+    let id: String
+    let presentationID: String
+    let contactIDs: [String]
+    /// Retained internally so model packages can distinguish omitted membership
+    /// (which materializes) from an authored empty array (invalid).
+    let contactIDsWereExplicitlyAuthored: Bool
+    let effectiveDepths: [String: HoldDepth]
+
+    init(id: String, presentationID: String, contactIDs: [String], effectiveDepths: [String: HoldDepth] = [:]) {
+        self.id = id
+        self.presentationID = presentationID
+        self.contactIDs = contactIDs
+        self.contactIDsWereExplicitlyAuthored = true
+        self.effectiveDepths = effectiveDepths
+    }
+
+    init(id: String, presentationID: String, effectiveDepths: [String: HoldDepth] = [:]) {
+        self.id = id
+        self.presentationID = presentationID
+        self.contactIDs = []
+        self.contactIDsWereExplicitlyAuthored = false
+        self.effectiveDepths = effectiveDepths
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, presentationID, contactIDs, effectiveDepths }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        presentationID = try container.decode(String.self, forKey: .presentationID)
+        contactIDsWereExplicitlyAuthored = container.contains(.contactIDs)
+        contactIDs = contactIDsWereExplicitlyAuthored
+            ? try container.decode([String].self, forKey: .contactIDs)
+            : []
+        effectiveDepths = try container.decodeIfPresent([String: HoldDepth].self, forKey: .effectiveDepths) ?? [:]
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(presentationID, forKey: .presentationID)
+        if contactIDsWereExplicitlyAuthored {
+            try container.encode(contactIDs, forKey: .contactIDs)
+        }
+        if !effectiveDepths.isEmpty { try container.encode(effectiveDepths, forKey: .effectiveDepths) }
+    }
+}
+
+struct BoardPositionTransition: Codable, Hashable {
+    let fromPositionID: String
+    let toPositionID: String
+    let kind: BoardPositionTransitionKind
+}
+
+/// Package-owned policy for mapping athlete hand choice onto neutral contacts.
+/// This controls app resolution only and does not describe a physical board fact.
+enum UnilateralHandResolution: String, Codable, Hashable {
+    case athleteRelative
+}
+
+struct BoardRevision: Identifiable, Hashable {
+    let id: String
+    let revisionID: String
     let manufacturer: String
     let name: String
     let subtitle: String
-    let dimensions: String
+    let dimensions: String?
     let aspectRatio: CGFloat
-    let holds: [BoardHold]
-    /// Board-owned semantic targets loaded alongside the physical hold data.
-    /// The empty default preserves hand-built board fixtures and catalog entries.
-    let semanticHolds: [String: SemanticHoldMappingDefinition]
+    /// Package-authored simultaneous hand capacity for the board (`1...2`).
+    /// Omitted in `board.json` decodes as `2` (conventional two-handed).
+    let handCapacity: Int
+    let unilateralHandResolution: UnilateralHandResolution?
+    let equipmentObjects: [EquipmentObject]
+    let contacts: [PhysicalContact]
+    let presentations: [BoardPresentation]
+    let positions: [BoardPosition]
+    let positionTransitions: [BoardPositionTransition]
     let productURL: URL
     /// Optional board-specific reference art. Boards without a photo use the
     /// vector fallback, so adding another board does not require an image.
@@ -428,88 +1249,141 @@ struct TrainingBoard: Identifiable, Hashable {
 
     init(
         id: String,
+        revisionID: String,
         manufacturer: String,
         name: String,
         subtitle: String,
-        dimensions: String,
+        dimensions: String?,
         aspectRatio: CGFloat,
-        holds: [BoardHold],
-        semanticHolds: [String: SemanticHoldMappingDefinition] = [:],
+        handCapacity: Int = 2,
+        unilateralHandResolution: UnilateralHandResolution? = nil,
+        equipmentObjects: [EquipmentObject] = [.init(id: "primary")],
+        contacts: [PhysicalContact],
         productURL: URL,
-        photoAssetName: String?
+        photoAssetName: String?,
+        presentations: [BoardPresentation] = [],
+        positions: [BoardPosition]? = nil,
+        positionTransitions: [BoardPositionTransition] = []
     ) {
+        precondition(
+            PhysicalContact.validHandCapacityRange.contains(handCapacity),
+            "BoardRevision handCapacity must be in \(PhysicalContact.validHandCapacityRange)."
+        )
         self.id = id
+        self.revisionID = revisionID
         self.manufacturer = manufacturer
         self.name = name
         self.subtitle = subtitle
         self.dimensions = dimensions
         self.aspectRatio = aspectRatio
-        self.holds = holds
-        self.semanticHolds = semanticHolds
+        self.handCapacity = handCapacity
+        self.unilateralHandResolution = unilateralHandResolution
+        self.equipmentObjects = equipmentObjects
+        self.contacts = contacts
+        let resolvedPresentations = presentations.isEmpty
+            ? [
+                BoardPresentation(
+                    id: BoardPresentation.primaryID,
+                    name: "Primary",
+                    aspectRatio: aspectRatio,
+                    isDefault: true
+                )
+            ]
+            : presentations
+        self.presentations = resolvedPresentations
+        self.positions = positions ?? resolvedPresentations.map {
+            BoardPosition(id: $0.id, presentationID: $0.id)
+        }
+        self.positionTransitions = positionTransitions
         self.productURL = productURL
         self.photoAssetName = photoAssetName
     }
 
-    var displayName: String {
-        "\(manufacturer) \(name)"
-    }
-}
-
-struct HoldTarget: Hashable {
-    let holdIDs: [String]
-    let kind: HoldKind?
-    let feature: HoldFeature?
-    let fallbackFeatures: [HoldFeature]
-    var prescription: HoldPrescription? = nil
-
-    static func prescribed(_ value: HoldPrescription) -> HoldTarget {
-        HoldTarget(holdIDs: [], kind: value.kind, feature: value.feature, fallbackFeatures: [], prescription: value)
+    var defaultPresentation: BoardPresentation {
+        presentations.first(where: \.isDefault) ?? presentations[0]
     }
 
-    static func ids(_ holdIDs: String...) -> HoldTarget {
-        HoldTarget(holdIDs: holdIDs, kind: nil, feature: nil, fallbackFeatures: [])
+    /// True when the package authors this board as one-handed (`handCapacity == 1`).
+    /// Not inferred from contact inventory or spatial pairing.
+    var isOneHanded: Bool {
+        handCapacity == 1
     }
 
-    static func ids(_ holdIDs: [String]) -> HoldTarget {
-        HoldTarget(holdIDs: holdIDs, kind: nil, feature: nil, fallbackFeatures: [])
+    func presentation(id: String?) -> BoardPresentation? {
+        guard let id else { return nil }
+        return presentations.first { $0.id == id }
     }
 
-    static func kind(_ kind: HoldKind) -> HoldTarget {
-        HoldTarget(holdIDs: [], kind: kind, feature: nil, fallbackFeatures: [])
+    /// Returns the authored position without silently substituting another
+    /// position or presentation. This is the single position lookup used by
+    /// model selection and hold-membership resolution.
+    func position(id: String?) -> BoardPosition? {
+        guard let id else { return nil }
+        return positions.first { $0.id == id }
     }
 
-    static func feature(
-        _ feature: HoldFeature,
-        fallback fallbackFeatures: HoldFeature...
-    ) -> HoldTarget {
-        HoldTarget(
-            holdIDs: [],
-            kind: nil,
-            feature: feature,
-            fallbackFeatures: fallbackFeatures
-        )
+    func position(presentationID: String, containingContactID contactID: String? = nil) -> BoardPosition? {
+        positions.first { position in
+            guard position.presentationID == presentationID else { return false }
+            guard let contactID else { return true }
+            return contactIDs(inPosition: position.id).contains(contactID)
+        }
     }
-}
 
-struct HoldPrescription: Codable, Hashable {
-    enum Hand: String, Codable, Hashable { case left, right }
-    enum DepthPreference: String, Codable, Hashable { case deep, medium }
-
-    let label: String
-    let kind: HoldKind?
-    let feature: HoldFeature?
-    let depth: ClosedRange<Int>?
-    let hand: Hand?
-    let depthPreference: DepthPreference?
-
-    init(label: String, kind: HoldKind? = nil, feature: HoldFeature? = nil, depth: ClosedRange<Int>? = nil, hand: Hand? = nil, depthPreference: DepthPreference? = nil) {
-        self.label = label
-        self.kind = kind
-        self.feature = feature
-        self.depth = depth
-        self.hand = hand
-        self.depthPreference = depthPreference
+    /// Physical contacts that have display-derived matching geometry in this
+    /// exact presentation. A missing media mapping is unavailable, rather
+    /// than a reason to borrow geometry from another presentation.
+    func contacts(in presentation: BoardPresentation) -> [PhysicalContact] {
+        contacts.filter { $0.resolvedFrame(in: presentation) != nil }
     }
+
+    func contactIDs(inPosition positionID: String) -> [String] {
+        guard let position = position(id: positionID),
+              let presentation = presentation(id: position.presentationID) else {
+            return []
+        }
+        let presentedIDs: Set<String>
+        switch presentation.media {
+        case .model: presentedIDs = Set(position.contactIDs)
+        case .raster(let media): presentedIDs = Set(media.contactGeometry.keys)
+        }
+        return contacts.compactMap { presentedIDs.contains($0.id) ? $0.id : nil }
+    }
+
+    func contacts(inPosition positionID: String) -> [PhysicalContact] {
+        guard let position = position(id: positionID) else { return [] }
+        let identifiers = Set(contactIDs(inPosition: positionID))
+        return contacts.filter { identifiers.contains($0.id) }.map { contact in
+            guard let depth = position.effectiveDepths[contact.id] else { return contact }
+            return PhysicalContact(id: contact.id, equipmentObjectID: contact.equipmentObjectID,
+                                   name: contact.name, kind: contact.kind, shape: contact.shape,
+                                   fingerCapacity: contact.fingerCapacity, handCapacity: contact.handCapacity,
+                                   depth: depth, gripTypes: contact.gripTypes, side: contact.side,
+                                   pairedContactID: contact.pairedContactID)
+        }
+    }
+
+    func transitionKind(
+        from fromPositionID: String,
+        to toPositionID: String
+    ) -> ResolvedBoardPositionTransitionKind {
+        guard positions.contains(where: { $0.id == fromPositionID }),
+              positions.contains(where: { $0.id == toPositionID }) else {
+            return .unsupported
+        }
+        guard fromPositionID != toPositionID else { return .same }
+        guard let transition = positionTransitions.first(where: {
+            $0.fromPositionID == fromPositionID && $0.toPositionID == toPositionID
+        }) else {
+            return .setupRequired
+        }
+        switch transition.kind {
+        case .seamless: return .seamless
+        case .setupRequired: return .setupRequired
+        case .unsupported: return .unsupported
+        }
+    }
+
 }
 
 enum WorkoutSegmentKind: String, Codable, Hashable {
@@ -533,37 +1407,190 @@ enum WorkoutSegmentTiming: String, CaseIterable, Codable, Hashable, Identifiable
     }
 }
 
+/// Prescription for a work segment: athlete-chosen holds, or one or more
+/// concrete contact requirements. Rest segments never carry a target.
+enum WorkoutSegmentTarget: Codable, Hashable {
+    case selfSelected
+    case requirements([ContactRequirement])
+    case tasks([[PlanHandTarget]])
+
+    /// Maps a legacy empty-array self-selected prescription or a non-empty
+    /// requirement list. Empty arrays become `.selfSelected`.
+    static func fromLegacyTargets(_ targets: [ContactRequirement]) -> WorkoutSegmentTarget {
+        targets.isEmpty ? .selfSelected : .requirements(targets)
+    }
+
+    var contactRequirements: [ContactRequirement] {
+        switch self {
+        case .selfSelected:
+            []
+        case .requirements(let requirements):
+            requirements
+        case .tasks(let tasks):
+            tasks.flatMap { $0.map { $0.target?.legacyRequirement ?? ContactRequirement() } }
+        }
+    }
+
+    var planTasks: [[PlanHandTarget]]? {
+        if case .tasks(let tasks) = self { return tasks }
+        return nil
+    }
+
+    var isSelfSelected: Bool {
+        switch self {
+        case .selfSelected: true
+        case .requirements: false
+        case .tasks(let tasks):
+            !tasks.isEmpty && tasks.allSatisfy { task in
+                task.allSatisfy { $0.target == nil }
+            }
+        }
+    }
+
+    private enum Kind: String, Codable {
+        case selfSelected
+        case requirements
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case kind
+        case requirements
+        case tasks
+    }
+
+    private struct DynamicCodingKey: CodingKey {
+        var stringValue: String
+        init?(stringValue: String) { self.stringValue = stringValue }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { return nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let rawContainer = try decoder.container(keyedBy: DynamicCodingKey.self)
+        let allowedKeys = Set(CodingKeys.allCases.map(\.rawValue))
+        if let unknownKey = rawContainer.allKeys.first(where: {
+            !allowedKeys.contains($0.stringValue)
+        }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknownKey,
+                in: rawContainer,
+                debugDescription: "Unsupported workout segment target field \(unknownKey.stringValue)."
+            )
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.tasks) {
+            guard !container.contains(.kind), !container.contains(.requirements) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .tasks, in: container,
+                    debugDescription: "Task targets cannot contain legacy target fields."
+                )
+            }
+            let tasks = try container.decode([[PlanHandTarget]].self, forKey: .tasks)
+            guard !tasks.isEmpty, tasks.allSatisfy({ (1...2).contains($0.count) }) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .tasks, in: container,
+                    debugDescription: "Each task must contain one or two hand targets."
+                )
+            }
+            self = .tasks(tasks)
+            return
+        }
+        switch try container.decode(Kind.self, forKey: .kind) {
+        case .selfSelected:
+            guard !container.contains(.requirements) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .requirements,
+                    in: container,
+                    debugDescription: "Self-selected segment targets cannot contain requirements."
+                )
+            }
+            self = .selfSelected
+        case .requirements:
+            let requirements = try container.decode([ContactRequirement].self, forKey: .requirements)
+            guard !requirements.isEmpty else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .requirements,
+                    in: container,
+                    debugDescription: "Segment requirement targets must be non-empty."
+                )
+            }
+            self = .requirements(requirements)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .selfSelected:
+            try container.encode(Kind.selfSelected, forKey: .kind)
+        case .requirements(let requirements):
+            guard !requirements.isEmpty else {
+                throw EncodingError.invalidValue(
+                    requirements,
+                    EncodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.requirements],
+                        debugDescription: "Segment requirement targets must be non-empty."
+                    )
+                )
+            }
+            try container.encode(Kind.requirements, forKey: .kind)
+            try container.encode(requirements, forKey: .requirements)
+        case .tasks(let tasks):
+            guard !tasks.isEmpty, tasks.allSatisfy({ (1...2).contains($0.count) }) else {
+                throw EncodingError.invalidValue(
+                    tasks,
+                    EncodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.tasks],
+                        debugDescription: "Each task must contain one or two hand targets."
+                    )
+                )
+            }
+            try container.encode(tasks, forKey: .tasks)
+        }
+    }
+}
+
 struct WorkoutSegment: Hashable {
     let kind: WorkoutSegmentKind
-    let targets: [HoldTarget]
-    var target: HoldTarget? { targets.first }
+    /// Required for work; must be nil for rest.
+    let target: WorkoutSegmentTarget?
     let timing: WorkoutSegmentTiming
     let duration: TimeInterval?
 
     init(
         kind: WorkoutSegmentKind,
-        target: HoldTarget?,
-        timing: WorkoutSegmentTiming,
-        duration: TimeInterval?
-    ) {
-        self.init(
-            kind: kind,
-            targets: target.map { [$0] } ?? [],
-            timing: timing,
-            duration: duration
-        )
-    }
-
-    init(
-        kind: WorkoutSegmentKind,
-        targets: [HoldTarget],
+        target: WorkoutSegmentTarget?,
         timing: WorkoutSegmentTiming,
         duration: TimeInterval?
     ) {
         self.kind = kind
-        self.targets = targets
+        self.target = target
         self.timing = timing
         self.duration = duration
+    }
+
+    var contactRequirements: [ContactRequirement] {
+        target?.contactRequirements ?? []
+    }
+
+    func mappingRequirements(_ transform: (ContactRequirement) -> ContactRequirement) -> WorkoutSegment {
+        guard let target else {
+            return self
+        }
+        switch target {
+        case .selfSelected:
+            return self
+        case .requirements(let requirements):
+            return WorkoutSegment(
+                kind: kind,
+                target: .fromLegacyTargets(requirements.map(transform)),
+                timing: timing,
+                duration: duration
+            )
+        case .tasks:
+            return self
+        }
     }
 }
 
@@ -613,6 +1640,154 @@ enum WorkoutPhase: String, CaseIterable, Codable, Hashable, Identifiable {
     }
 }
 
+enum WorkoutHandUse: String, Codable, CaseIterable, Hashable {
+    /// The prescription can be performed with one hand, selected when the
+    /// session begins. Definitions retain `.both` until that selection is
+    /// resolved for recording.
+    case either
+    case single
+    case double
+}
+
+enum WorkoutSide: String, Codable, CaseIterable, Hashable {
+    case left
+    case right
+    case both
+}
+
+/// Athlete start-of-session hand preference. Does not add `WorkoutHandUse` cases;
+/// it only drives materialization / alternate expansion before the session runs.
+enum WorkoutSessionHandPreference: Equatable {
+    case left
+    case right
+    case alternate
+    case both
+
+    /// Left/right map to a concrete side for gradual migration; alternate and both
+    /// require the dedicated session-step path instead.
+    var selectedHandSide: WorkoutSide? {
+        switch self {
+        case .left: return .left
+        case .right: return .right
+        case .alternate, .both: return nil
+        }
+    }
+}
+
+extension WorkoutSessionHandPreference {
+    /// Start-of-session default derived from the selected board's hand capacity.
+    /// A board that fits one hand at a time defaults to alternating sides; a
+    /// board that fits both hands defaults to a simultaneous both-hands set.
+    static func defaultPreference(boardHandCapacity: Int) -> WorkoutSessionHandPreference {
+        boardHandCapacity <= 1 ? .alternate : .both
+    }
+}
+
+/// User-facing wording for the start-of-session hand choice. Only a one-handed
+/// board ever asks the athlete to set up two boards.
+enum HandChoiceCopy {
+    static func bothHandsTitle(boardIsOneHanded: Bool) -> String {
+        boardIsOneHanded ? "Both hands (two boards)" : "Both hands"
+    }
+
+    static func bothHandsHint(boardIsOneHanded: Bool) -> String {
+        boardIsOneHanded
+            ? "Both hands simultaneously on two boards."
+            : "Both hands simultaneously on this board."
+    }
+}
+
+enum WorkoutAction: String, Codable, CaseIterable, Hashable {
+    case hang
+    case isometricPull
+    case loadedLift
+}
+
+/// A counted task's source prescription. Missing bounds mean that the source
+/// specifies the movement but leaves its repetition count to the athlete.
+struct WorkoutRepTarget: Codable, Hashable, Identifiable {
+    let id: String
+    let title: String
+    let minimum: Int?
+    let maximum: Int?
+    var isOptional: Bool = false
+
+    init(id: String, title: String, minimum: Int? = nil, maximum: Int? = nil, isOptional: Bool = false) {
+        self.id = id
+        self.title = title
+        self.minimum = minimum
+        self.maximum = maximum
+        self.isOptional = isOptional
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, minimum, maximum, isOptional }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        title = try values.decode(String.self, forKey: .title)
+        minimum = try values.decodeIfPresent(Int.self, forKey: .minimum)
+        maximum = try values.decodeIfPresent(Int.self, forKey: .maximum)
+        isOptional = try values.decodeIfPresent(Bool.self, forKey: .isOptional) ?? false
+    }
+
+    var isValid: Bool {
+        !id.isEmpty && !title.isEmpty && (minimum.map { $0 > 0 } ?? (maximum == nil))
+            && (maximum.map { $0 >= (minimum ?? 1) } ?? true)
+    }
+
+    var targetLabel: String? {
+        guard let minimum else { return nil }
+        if let maximum, maximum != minimum { return "\(minimum)–\(maximum)" }
+        return "\(minimum)"
+    }
+}
+
+struct WorkoutRepResult: Codable, Hashable, Identifiable {
+    let target: WorkoutRepTarget
+    let completed: Int
+    var id: String { target.id }
+}
+
+enum WorkoutStepSemantics {
+    static func hasValidHandUseAndSide(_ handUse: WorkoutHandUse, _ side: WorkoutSide) -> Bool {
+        switch handUse {
+        case .single:
+            side == .left || side == .right
+        case .double:
+            side == .both
+        case .either:
+            side == .both
+        }
+    }
+
+    static func hasValidHandUse(
+        _ handUse: WorkoutHandUse,
+        phase: WorkoutPhase,
+        action: WorkoutAction
+    ) -> Bool {
+        handUse != .either || (
+            phase != .rest &&
+                phase != .pull &&
+                action != .isometricPull
+        )
+    }
+
+    static func hasValidActionAndRepetitions(_ action: WorkoutAction, _ repetitions: Int?) -> Bool {
+        switch action {
+        case .loadedLift:
+            guard let repetitions else { return false }
+            return repetitions > 0
+        case .hang, .isometricPull:
+            return repetitions == nil
+        }
+    }
+
+    static func hasValidExternalLoad(_ externalLoadKGF: Double?) -> Bool {
+        externalLoadKGF?.isFinite ?? true
+    }
+}
+
 struct WorkoutStep: Identifiable, Hashable {
     let id: String
     let number: Int
@@ -621,14 +1796,21 @@ struct WorkoutStep: Identifiable, Hashable {
     let accessory: String
     let duration: TimeInterval
     let phase: WorkoutPhase
-    let targets: [HoldTarget]
     let segments: [WorkoutSegment]
     let gripType: GripType?
     let fingerConfiguration: FingerConfiguration?
+    let handUse: WorkoutHandUse
+    let side: WorkoutSide
+    let action: WorkoutAction
+    let repetitions: Int?
+    let externalLoadKGF: Double?
     /// When set, the app splits the minute into timed work and timed rest.
     /// Manufacturer task cycles leave this nil because the athlete completes
     /// the listed reps/hangs, then rests for whatever remains in the minute.
     let timedWorkDuration: TimeInterval?
+    let repTargets: [WorkoutRepTarget]
+    /// Complete the source work manually, then rest until this cycle expires.
+    let restsAfterCompletion: Bool
 
     init(
         id: String,
@@ -638,11 +1820,17 @@ struct WorkoutStep: Identifiable, Hashable {
         accessory: String,
         duration: TimeInterval,
         phase: WorkoutPhase,
-        targets: [HoldTarget],
         segments: [WorkoutSegment] = [],
         gripType: GripType? = nil,
         fingerConfiguration: FingerConfiguration? = nil,
-        timedWorkDuration: TimeInterval? = nil
+        handUse: WorkoutHandUse = .double,
+        side: WorkoutSide = .both,
+        action: WorkoutAction = .hang,
+        repetitions: Int? = nil,
+        externalLoadKGF: Double? = nil,
+        timedWorkDuration: TimeInterval? = nil,
+        repTargets: [WorkoutRepTarget] = [],
+        restsAfterCompletion: Bool = false
     ) {
         self.id = id
         self.number = number
@@ -651,15 +1839,49 @@ struct WorkoutStep: Identifiable, Hashable {
         self.accessory = accessory
         self.duration = duration
         self.phase = phase
-        self.targets = targets
         self.segments = segments
         self.gripType = gripType
         self.fingerConfiguration = fingerConfiguration
+        self.handUse = handUse
+        self.side = side
+        self.action = action
+        self.repetitions = repetitions
+        self.externalLoadKGF = externalLoadKGF
         self.timedWorkDuration = timedWorkDuration
+        self.repTargets = repTargets
+        self.restsAfterCompletion = restsAfterCompletion
+    }
+
+    /// Contact requirements prescribed by work segments. Self-selected work
+    /// contributes nothing; rest segments are ignored.
+    var workRequirements: [ContactRequirement] {
+        segments.flatMap(\.contactRequirements)
     }
 
     var activeDuration: TimeInterval {
         return min(timedWorkDuration ?? duration, duration)
+    }
+
+    /// Zero means there is no enclosing timer. A positive source cycle may
+    /// still contain unspecified work (for example, tasks within a minute).
+    var requiresManualAdvance: Bool {
+        duration == 0 && ((phase == .conditioning && segments.isEmpty) ||
+            (segments.count == 1 && segments[0].timing != .fixed))
+    }
+
+    var isGeneralActivity: Bool {
+        phase == .conditioning && workRequirements.isEmpty
+            && segments.allSatisfy { $0.target == nil || $0.target?.isSelfSelected == true }
+    }
+
+    /// A navigation coordinate, never a prescribed or recorded duration.
+    /// Untimed steps need distinct locations so seeking and mixed plans work.
+    var timelineDuration: TimeInterval { requiresManualAdvance ? 1 : duration }
+
+    var displayedRepTargets: [WorkoutRepTarget] {
+        if !repTargets.isEmpty { return repTargets }
+        guard action == .loadedLift, let repetitions else { return [] }
+        return [.init(id: "lifts", title: "Lifts", minimum: repetitions)]
     }
 
     var isRestStep: Bool {
@@ -670,11 +1892,8 @@ struct WorkoutStep: Identifiable, Hashable {
         duration > activeDuration
     }
 
-    var restDuration: TimeInterval {
-        max(0, duration - activeDuration)
-    }
-
     var durationLabel: String {
+        if requiresManualAdvance { return "Self-paced" }
         let seconds = Int(duration)
         let minutes = seconds / 60
         let remainder = seconds % 60
@@ -688,6 +1907,10 @@ struct WorkoutStep: Identifiable, Hashable {
         return "\(remainder)s"
     }
 
+    var restDuration: TimeInterval {
+        max(0, duration - activeDuration)
+    }
+
     func withNumber(_ number: Int) -> WorkoutStep {
         WorkoutStep(
             id: id,
@@ -697,46 +1920,43 @@ struct WorkoutStep: Identifiable, Hashable {
             accessory: accessory,
             duration: duration,
             phase: phase,
-            targets: targets,
             segments: segments,
             gripType: gripType,
             fingerConfiguration: fingerConfiguration,
-            timedWorkDuration: timedWorkDuration
+            handUse: handUse,
+            side: side,
+            action: action,
+            repetitions: repetitions,
+            externalLoadKGF: externalLoadKGF,
+            timedWorkDuration: timedWorkDuration,
+            repTargets: repTargets, restsAfterCompletion: restsAfterCompletion
         )
     }
-}
 
-struct MetoliusTaskDefinition: Hashable {
-    let title: String
-    let instruction: String
-    let accessory: String
-    let duration: TimeInterval
-    let phase: WorkoutPhase
-    let targets: [HoldTarget]
-    let gripType: GripType?
-    let fingerConfiguration: FingerConfiguration?
-    let timing: WorkoutSegmentTiming
-
-    init(
-        title: String,
-        instruction: String,
-        accessory: String,
-        duration: TimeInterval,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil,
-        timing: WorkoutSegmentTiming = .fixed
-    ) {
-        self.title = title
-        self.instruction = instruction
-        self.accessory = accessory
-        self.duration = duration
-        self.phase = phase
-        self.targets = targets
-        self.gripType = gripType
-        self.fingerConfiguration = fingerConfiguration
-        self.timing = timing
+    /// Materializes an athlete's start-of-session hand choice for downstream
+    /// board resolution, highlighting, and activity recording.
+    ///
+    /// `boardIsOneHanded` forces this resolution for `.double` steps too:
+    /// a board where every contact only fits one hand can never actually
+    /// perform a bilateral prescription, regardless of how the step was
+    /// authored.
+    func resolvingEitherHand(selectedHandSide: WorkoutSide?, boardIsOneHanded: Bool = false) -> WorkoutStep? {
+        guard handUse == .either || (handUse == .double && boardIsOneHanded) else { return self }
+        guard let side = selectedHandSide, side == .left || side == .right else {
+            return nil
+        }
+        let singleHandedSegments = segments.map { segment in
+            segment.mappingRequirements(\.singleHandSelection)
+        }
+        return WorkoutStep(
+            id: id, number: number, title: title, instruction: instruction,
+            accessory: accessory, duration: duration, phase: phase,
+            segments: singleHandedSegments, gripType: gripType,
+            fingerConfiguration: fingerConfiguration, handUse: .single,
+            side: side, action: action, repetitions: repetitions,
+            externalLoadKGF: externalLoadKGF, timedWorkDuration: timedWorkDuration,
+            repTargets: repTargets, restsAfterCompletion: restsAfterCompletion
+        )
     }
 }
 
@@ -753,16 +1973,21 @@ enum RoutineProvenance: String, Codable, Hashable {
         }
     }
 
-    var detail: String {
-        switch self {
-        case .official:
-            "Task order, repetitions, and prescribed times match the linked manufacturer routine."
-        case .adapted:
-            "This app version changes or supplements the source for guided timing, safety, or board fit."
-        case .custom:
-            "Created in Hang Ten."
-        }
+}
+
+/// An authored repetition over the plan's expanded runtime intervals.
+struct WorkoutStepRepeat: Hashable {
+    let stepRange: Range<Int>
+    let repeatCount: Int
+    let patternTitles: [String]
+
+    init(stepRange: Range<Int>, repeatCount: Int, patternTitles: [String] = []) {
+        self.stepRange = stepRange
+        self.repeatCount = repeatCount
+        self.patternTitles = patternTitles
     }
+
+    var patternStepCount: Int { repeatCount > 0 ? stepRange.count / repeatCount : 0 }
 }
 
 struct TrainingPlan: Identifiable, Hashable {
@@ -775,21 +2000,21 @@ struct TrainingPlan: Identifiable, Hashable {
     let provenance: RoutineProvenance
     let boardID: String?
     let steps: [WorkoutStep]
+    var stepRepeats: [WorkoutStepRepeat] = []
+    var isFreeWorkout: Bool = false
 
     var duration: TimeInterval {
         steps.reduce(0) { $0 + $1.duration }
     }
 
-    var isReference: Bool {
-        !steps.isEmpty && steps.allSatisfy {
-            $0.duration == 0 && $0.phase == .conditioning && $0.segments.isEmpty &&
-            $0.targets.isEmpty && $0.gripType == nil && $0.fingerConfiguration == nil &&
-            $0.timedWorkDuration == nil
-        }
-    }
-
     var durationLabel: String {
-        if isReference { return "Reference guide" }
+        if steps.contains(where: \.requiresManualAdvance) {
+            if duration == 0 { return "Self-paced" }
+            let minutes = Int(duration) / 60
+            let seconds = Int(duration) % 60
+            let timed = seconds == 0 ? "\(minutes) min" : "\(minutes)m \(seconds)s"
+            return "\(timed) + self-paced"
+        }
         let minutes = Int(duration) / 60
         let seconds = Int(duration) % 60
         if seconds == 0 {
@@ -799,11 +2024,88 @@ struct TrainingPlan: Identifiable, Hashable {
     }
 }
 
+/// Athlete-selected edge size for source-backed training-edge sessions. The bundled
+/// plan retains its semantic target; the session narrows it without changing the
+/// catalog or recording a different hold from the one shown in the preview.
+enum TrainingEdgeSelection {
+    static func requiresDepthChoice(for plan: TrainingPlan) -> Bool {
+        [
+            "warmup.entralpi.max-hang-ramp",
+            "research.eva-int-hangs",
+            "method.intermediate-hangboarding.repeaters"
+        ].contains(plan.id)
+    }
+
+    static func shouldRequestDepthChoice(for plan: TrainingPlan, hasMeasuredDepths: Bool) -> Bool {
+        requiresDepthChoice(for: plan) && (hasMeasuredDepths || plan.id == "warmup.entralpi.max-hang-ramp")
+    }
+
+    static func supports(_ plan: TrainingPlan) -> Bool {
+        plan.id == "research.max-hangs" || requiresDepthChoice(for: plan)
+    }
+
+    /// Resolve each eligible edge once so plan views can retain these snapshots.
+    static func resolvedPlans(for plan: TrainingPlan, on board: BoardRevision) -> [Double: TrainingPlan] {
+        guard supports(plan) else { return [:] }
+        let contacts = board.contacts + board.positions.flatMap { board.contacts(inPosition: $0.id) }
+        let depths = Set(contacts.compactMap { contact -> Double? in
+            guard contact.kind == .edge,
+                  case .range(let depth) = contact.depth,
+                  depth.minimum == depth.maximum,
+                  depth.minimum > 0 else { return nil }
+            return depth.minimum
+        })
+        return depths.reduce(into: [:]) { resolved, depth in
+            resolved[depth] = selecting(depth, in: plan, on: board)
+        }
+    }
+
+    static func availableDepths(for plan: TrainingPlan, on board: BoardRevision) -> [Double] {
+        resolvedPlans(for: plan, on: board).keys.sorted(by: >)
+    }
+
+    static func selecting(_ depth: Double, in plan: TrainingPlan, on board: BoardRevision) -> TrainingPlan? {
+        guard supports(plan), depth.isFinite, depth > 0,
+              plan.id != "research.max-hangs" || (8...20).contains(depth) else { return nil }
+        let predicate = PlanContactPredicate(kind: .edge, depth: .measured(.init(minimum: depth, maximum: depth)))
+        let target = WorkoutSegmentTarget.tasks([[PlanHandTarget(target: predicate), PlanHandTarget(target: predicate)]])
+        let steps = plan.steps.map { step in
+            WorkoutStep(
+                id: step.id, number: step.number, title: step.title,
+                instruction: step.instruction, accessory: step.accessory,
+                duration: step.duration, phase: step.phase,
+                segments: step.segments.map { segment in
+                    guard segment.kind == .work else { return segment }
+                    return WorkoutSegment(kind: .work, target: target, timing: segment.timing, duration: segment.duration)
+                },
+                gripType: step.gripType, fingerConfiguration: step.fingerConfiguration,
+                handUse: step.handUse, side: step.side, action: step.action,
+                repetitions: step.repetitions, externalLoadKGF: step.externalLoadKGF,
+                timedWorkDuration: step.timedWorkDuration,
+            repTargets: step.repTargets, restsAfterCompletion: step.restsAfterCompletion
+            )
+        }
+        // Offer a size only when its resolved physical contacts have that
+        // exact measured point depth rather than an overlapping depth range.
+        guard steps.filter({ !$0.isRestStep }).allSatisfy({ step in
+            guard let contacts = try? ContactResolver.resolve(target, step: step, board: board).first,
+                  contacts.count == 2 else { return false }
+            return contacts.allSatisfy { $0.depth == .range(.init(minimum: depth, maximum: depth)) }
+        }) else { return nil }
+        return TrainingPlan(
+            id: plan.id, title: plan.title, subtitle: plan.subtitle, level: plan.level,
+            sourceLabel: plan.sourceLabel, sourceURL: plan.sourceURL,
+            provenance: plan.provenance, boardID: plan.boardID, steps: steps,
+            stepRepeats: plan.stepRepeats, isFreeWorkout: plan.isFreeWorkout
+        )
+    }
+}
+
 enum BoardCatalog {
 
     static let packageStore: BoardPackageStore = {
         do {
-            return try BoardPackageStore()
+            return try BoardPackageStore(modelAssetMode: .onDemand)
         } catch {
             fatalError("Bundled board packages could not be loaded: \(error.localizedDescription)")
         }
@@ -811,1497 +2113,19 @@ enum BoardCatalog {
 
     static let all = packageStore.boards
 
-    static let defaultBoard: TrainingBoard = {
-        guard let board = all.first else {
-            fatalError("The bundled board library contains no completed boards.")
+    /// The initial catalog selection remains stable while plan requirements
+    /// resolve independently against whichever board the athlete selects.
+    static let defaultBoard: BoardRevision = {
+        let boardID = "metolius.wood-grips-compact-ii"
+        guard let board = packageStore.board(id: boardID) else {
+            fatalError("The bundled board catalog is missing the default board '\(boardID)'.")
         }
         return board
     }()
 
-    static func board(for id: String?) -> TrainingBoard {
+    static func board(for id: String?) -> BoardRevision {
         guard let id else { return defaultBoard }
         return packageStore.board(id: id) ?? defaultBoard
     }
 
-}
-
-enum MetoliusCycleBuilder {
-    static let cycleDuration: TimeInterval = 60
-    static let pullUpDuration: TimeInterval = 5
-    static let repetitionDuration: TimeInterval = 1
-
-    enum Error: Swift.Error, Equatable, LocalizedError {
-        case overfullCycle(total: TimeInterval, cycleDuration: TimeInterval)
-
-        var errorDescription: String? {
-            switch self {
-            case let .overfullCycle(total, cycleDuration):
-                "Metolius minute totals \(Int(total)) seconds, exceeding its \(Int(cycleDuration))-second cycle."
-            }
-        }
-    }
-
-    private static func fixedRest(_ duration: TimeInterval) -> WorkoutSegment {
-        WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: duration)
-    }
-
-    static func pullUps(
-        count: Int,
-        title: String,
-        instruction: String,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
-    ) -> MetoliusTaskDefinition {
-        task(
-            title: title,
-            instruction: instruction,
-            accessory: count == 1 ? "1 pull-up" : "\(count) pull-ups",
-            duration: TimeInterval(count) * pullUpDuration,
-            phase: phase,
-            targets: targets,
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration
-        )
-    }
-
-    static func repetitions(
-        count: Int,
-        title: String,
-        instruction: String,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
-    ) -> MetoliusTaskDefinition {
-        task(
-            title: title,
-            instruction: instruction,
-            accessory: count == 1 ? "1 rep" : "\(count) reps",
-            duration: TimeInterval(count) * repetitionDuration,
-            phase: phase,
-            targets: targets,
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration
-        )
-    }
-
-    static func fixed(
-        title: String,
-        instruction: String,
-        duration: TimeInterval,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
-    ) -> MetoliusTaskDefinition {
-        task(
-            title: title,
-            instruction: instruction,
-            accessory: "\(Int(duration))s \(phase.label.lowercased())",
-            duration: duration,
-            phase: phase,
-            targets: targets,
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration
-        )
-    }
-
-    static func choice(
-        title: String,
-        instruction: String,
-        accessory: String,
-        duration: TimeInterval,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
-    ) -> MetoliusTaskDefinition {
-        task(
-            title: title,
-            instruction: instruction,
-            accessory: accessory,
-            duration: duration,
-            phase: phase,
-            targets: targets,
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration,
-            timing: .undefined
-        )
-    }
-
-    static func maxEffort(
-        title: String,
-        instruction: String,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
-    ) -> MetoliusTaskDefinition {
-        task(
-            title: title,
-            instruction: instruction,
-            accessory: "Maximum effort",
-            duration: cycleDuration,
-            phase: phase,
-            targets: targets,
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration,
-            timing: .stopwatch
-        )
-    }
-
-    static func expand(
-        planID: String,
-        minute: Int,
-        tasks: [MetoliusTaskDefinition]
-    ) throws -> [WorkoutStep] {
-        let total = tasks.reduce(0) { $0 + $1.duration }
-        guard total <= cycleDuration else {
-            throw Error.overfullCycle(total: total, cycleDuration: cycleDuration)
-        }
-
-        var steps = tasks.enumerated().map { index, task in
-            WorkoutStep(
-                id: "\(planID).minute-\(minute).task-\(index + 1)",
-                number: index + 1,
-                title: task.title,
-                instruction: task.instruction,
-                accessory: task.accessory,
-                duration: task.duration,
-                phase: task.phase,
-                targets: task.targets,
-                segments: task.targets.isEmpty ? [] : [
-                    WorkoutSegment(
-                        kind: .work,
-                        targets: task.targets,
-                        timing: task.timing,
-                        duration: task.timing == .fixed ? task.duration : nil
-                    )
-                ],
-                gripType: task.gripType,
-                fingerConfiguration: task.fingerConfiguration,
-                timedWorkDuration: task.timing == .fixed && task.phase != .conditioning ? task.duration : nil
-            )
-        }
-
-        let remaining = cycleDuration - total
-        if remaining > 0 {
-            steps.append(
-                WorkoutStep(
-                    id: "\(planID).minute-\(minute).rest",
-                    number: tasks.count + 1,
-                    title: "Minute \(minute) rest",
-                    instruction: "Rest for the remainder of the minute.",
-                    accessory: "App timer · \(Int(remaining))s rest",
-                    duration: remaining,
-                    phase: .rest,
-                    targets: [],
-                    segments: [fixedRest(remaining)]
-                )
-            )
-        }
-
-        return steps
-    }
-
-    private static func task(
-        title: String,
-        instruction: String,
-        accessory: String,
-        duration: TimeInterval,
-        phase: WorkoutPhase,
-        targets: [HoldTarget],
-        gripType: GripType?,
-        fingerConfiguration: FingerConfiguration?,
-        timing: WorkoutSegmentTiming = .fixed
-    ) -> MetoliusTaskDefinition {
-        MetoliusTaskDefinition(
-            title: title,
-            instruction: instruction,
-            accessory: accessory,
-            duration: duration,
-            phase: phase,
-            targets: targets,
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration,
-            timing: timing
-        )
-    }
-}
-
-/// Board-specific target vocabulary retained by the plan migration seed.
-/// Physical board packages intentionally contain no training-plan semantics.
-extension BoardMappingDefinition {
-    func unknownHoldIDs(on board: TrainingBoard) -> Set<String> {
-        let boardHoldIDs = Set(board.holds.map(\.id))
-        let mappedHoldIDs = Set(semanticHolds.values.flatMap(\.holdIDs))
-        return mappedHoldIDs.subtracting(boardHoldIDs)
-    }
-}
-
-enum LegacyPlanSeedBoardMappings {
-    static let all = [
-        BoardMappingDefinition(
-            boardID: "metolius.wood-grips-compact-ii",
-            semanticHolds: [
-                "edge-19": SemanticHoldMappingDefinition(
-                    holdIDs: ["edge-19-left", "edge-19-right"]
-                ),
-                "edge-29": SemanticHoldMappingDefinition(
-                    holdIDs: ["edge-29-left", "edge-29-right"]
-                ),
-                "flat-slopers": SemanticHoldMappingDefinition(
-                    holdIDs: ["sloper-flat-left", "sloper-flat-right"]
-                ),
-                "outer-jugs": SemanticHoldMappingDefinition(
-                    holdIDs: ["jug-left", "jug-right"]
-                ),
-                "pocket-19-four": SemanticHoldMappingDefinition(
-                    holdIDs: ["pocket-19-four-center"]
-                ),
-                "pocket-19-three": SemanticHoldMappingDefinition(
-                    holdIDs: ["pocket-19-three-left", "pocket-19-three-right"]
-                ),
-                "pocket-19-two": SemanticHoldMappingDefinition(
-                    holdIDs: ["pocket-19-two-left", "pocket-19-two-right"]
-                ),
-                "pocket-29-four": SemanticHoldMappingDefinition(
-                    holdIDs: ["pocket-29-four-center"]
-                ),
-                "pocket-29-three": SemanticHoldMappingDefinition(
-                    holdIDs: ["pocket-29-three-left", "pocket-29-three-right"]
-                ),
-                "pocket-29-two": SemanticHoldMappingDefinition(
-                    holdIDs: ["pocket-29-two-left", "pocket-29-two-right"]
-                ),
-                "round-sloper": SemanticHoldMappingDefinition(
-                    holdIDs: ["sloper-round-center"]
-                )
-            ]
-        )
-    ]
-
-    static func required(containingSemantic semanticID: String) -> BoardMappingDefinition {
-        let matches = all.filter { $0.semanticHolds[semanticID] != nil }
-        precondition(
-            matches.count == 1,
-            "Expected exactly one plan mapping with \(semanticID) semantics."
-        )
-        return matches[0]
-    }
-}
-
-enum LegacyPlanSeedCatalog {
-    static let repeaterStepIDPrefix = "repeaters-grip-"
-
-    private static let exactTargetMapping = LegacyPlanSeedBoardMappings.required(
-        containingSemantic: "edge-19"
-    )
-    private static let exactTargetBoard = requiredBoard(id: exactTargetMapping.boardID)
-
-    private static func requiredBoard(id boardID: String) -> TrainingBoard {
-        let matches = BoardCatalog.all.filter { $0.id == boardID }
-        precondition(
-            matches.count == 1,
-            "Expected exactly one discovered board with ID \(boardID)."
-        )
-        let board = matches[0]
-        let missingHoldIDs = exactTargetMapping.unknownHoldIDs(on: board)
-        precondition(
-            missingHoldIDs.isEmpty,
-            "Plan mapping for board \(boardID) references unknown hold IDs: \(missingHoldIDs.sorted())."
-        )
-        return board
-    }
-
-    private static func exactTarget(
-        _ semanticID: String,
-        holdIndex: Int? = nil
-    ) -> HoldTarget {
-        guard let holdIDs = exactTargetMapping.semanticHolds[semanticID]?.holdIDs else {
-            preconditionFailure(
-                "The plan seed mapping is missing \(semanticID) semantics."
-            )
-        }
-        if let holdIndex {
-            precondition(holdIDs.indices.contains(holdIndex))
-            return .ids([holdIDs[holdIndex]])
-        }
-        return .ids(holdIDs)
-    }
-
-    private static let sourceURL = URL(
-        string: "https://www.metoliusclimbing.com/pages/10-minute-sequences-hangboard-training-guide"
-    )!
-
-    private static let sourceLabel = "Metolius 10 Minute Sequences — Hangboard Training Guide"
-
-    private static let adaptationNote =
-        "Source sequence with guided task timing; pull-ups default to 5 seconds each and other counted repetitions to 1 second each."
-
-    private static func expanded(
-        planID: String,
-        _ minutes: [[MetoliusTaskDefinition]]
-    ) -> [WorkoutStep] {
-        var steps: [WorkoutStep] = []
-        for (index, tasks) in minutes.enumerated() {
-            do {
-                steps += try MetoliusCycleBuilder.expand(
-                    planID: planID,
-                    minute: index + 1,
-                    tasks: tasks
-                )
-            } catch {
-                preconditionFailure("Invalid Metolius plan \(planID) minute \(index + 1): \(error)")
-            }
-        }
-        return steps.enumerated().map { index, step in
-            step.withNumber(index + 1)
-        }
-    }
-
-    static let metoliusEntry = TrainingPlan(
-        id: "metolius.generic-ten-minute.entry",
-        title: "Metolius 10-minute · Entry",
-        subtitle: adaptationNote,
-        level: "Entry",
-        sourceLabel: sourceLabel,
-        sourceURL: sourceURL,
-        provenance: .adapted,
-        boardID: nil,
-        steps: expanded(planID: "entry", [
-            [MetoliusCycleBuilder.fixed(title: "Jug hang", instruction: "Hang from the jugs for 15 seconds.", duration: 15, phase: .hang, targets: [.feature(.jug)])],
-            [MetoliusCycleBuilder.pullUps(count: 1, title: "Round sloper pull-up", instruction: "Do 1 pull-up on a round sloper.", phase: .pull, targets: [.feature(.roundSloper)])],
-            [MetoliusCycleBuilder.fixed(title: "Medium-edge hang", instruction: "Hang from a medium edge for 10 seconds.", duration: 10, phase: .hang, targets: [.feature(.mediumEdge)])],
-            [MetoliusCycleBuilder.fixed(title: "Pocket hang + shrugs", instruction: "Hang from a pocket for 15 seconds and include 3 shrugs.", duration: 15, phase: .hang, targets: [.feature(.pocket)])],
-            [MetoliusCycleBuilder.fixed(title: "Large edge + pull-ups", instruction: "Hang from a large edge for 20 seconds and include 2 pull-ups.", duration: 20, phase: .hang, targets: [.feature(.largeEdge)])],
-            [
-                MetoliusCycleBuilder.fixed(title: "Round-sloper hang", instruction: "Hang from a round sloper for 10 seconds.", duration: 10, phase: .hang, targets: [.feature(.roundSloper)]),
-                MetoliusCycleBuilder.repetitions(count: 5, title: "Pocket knee raises", instruction: "Do 5 knee raises on a pocket.", phase: .pull, targets: [.feature(.pocket)])
-            ],
-            [MetoliusCycleBuilder.pullUps(count: 4, title: "Large-edge pull-ups", instruction: "Do 4 pull-ups on a large edge.", phase: .pull, targets: [.feature(.largeEdge)])],
-            [MetoliusCycleBuilder.fixed(title: "Medium-edge hang", instruction: "Hang from a medium edge for 10 seconds.", duration: 10, phase: .hang, targets: [.feature(.mediumEdge)])],
-            [MetoliusCycleBuilder.pullUps(count: 3, title: "Jug pull-ups", instruction: "Do 3 pull-ups on the jugs.", phase: .pull, targets: [.feature(.jug)])],
-            [MetoliusCycleBuilder.maxEffort(title: "Maximum sloper hang", instruction: "Hang from a round sloper for as long as you can.", phase: .hang, targets: [.feature(.roundSloper)])]
-        ])
-    )
-
-    static let metoliusIntermediate = TrainingPlan(
-        id: "metolius.generic-ten-minute.intermediate",
-        title: "Metolius 10-minute · Intermediate",
-        subtitle: adaptationNote,
-        level: "Intermediate",
-        sourceLabel: sourceLabel,
-        sourceURL: sourceURL,
-        provenance: .adapted,
-        boardID: nil,
-        steps: expanded(planID: "intermediate", [
-            [
-                MetoliusCycleBuilder.fixed(title: "Large-edge hang", instruction: "Hang from a large edge for 15 seconds.", duration: 15, phase: .hang, targets: [.feature(.largeEdge)]),
-                MetoliusCycleBuilder.pullUps(count: 3, title: "Large-edge pull-ups", instruction: "Do 3 pull-ups on the large edge.", phase: .pull, targets: [.feature(.largeEdge)])
-            ],
-            [
-                MetoliusCycleBuilder.pullUps(count: 2, title: "Round sloper pull-ups", instruction: "Do 2 pull-ups on a round sloper.", phase: .pull, targets: [.feature(.roundSloper)]),
-                MetoliusCycleBuilder.fixed(title: "Medium-edge hang", instruction: "Hang from a medium edge for 20 seconds.", duration: 20, phase: .hang, targets: [.feature(.mediumEdge)])
-            ],
-            [
-                MetoliusCycleBuilder.fixed(title: "Small-edge hang", instruction: "Hang from a small edge for 20 seconds.", duration: 20, phase: .hang, targets: [.feature(.smallEdge)]),
-                MetoliusCycleBuilder.fixed(title: "Bent-arm pocket hang", instruction: "Hold a pocket at a 90° bent arm for 15 seconds.", duration: 15, phase: .hang, targets: [.feature(.pocket)])
-            ],
-            [MetoliusCycleBuilder.fixed(title: "Round-sloper hang", instruction: "Hang from a round sloper for 30 seconds.", duration: 30, phase: .hang, targets: [.feature(.roundSloper)])],
-            [
-                MetoliusCycleBuilder.fixed(title: "Large-edge hang", instruction: "Hang from a large edge for 20 seconds.", duration: 20, phase: .hang, targets: [.feature(.largeEdge)]),
-                MetoliusCycleBuilder.pullUps(count: 4, title: "Pocket pull-ups", instruction: "Do 4 pull-ups on a pocket.", phase: .pull, targets: [.feature(.pocket)])
-            ],
-            [
-                MetoliusCycleBuilder.pullUps(count: 3, title: "Offset pulls", instruction: "App orientation: jug high on the left and small edge low on the right. Do 3 offset pulls.", phase: .pull, targets: [.prescribed(.init(label: "High offset jug", feature: .jug, hand: .left)), .prescribed(.init(label: "Low offset edge", feature: .smallEdge, hand: .right))]),
-                MetoliusCycleBuilder.pullUps(count: 3, title: "Offset pulls · other side", instruction: "Switch sides: app orientation has the jug high on the right and small edge low on the left. Repeat 3 offset pulls.", phase: .pull, targets: [.prescribed(.init(label: "High offset jug", feature: .jug, hand: .right)), .prescribed(.init(label: "Low offset edge", feature: .smallEdge, hand: .left))])
-            ],
-            [
-                MetoliusCycleBuilder.repetitions(count: 15, title: "Jug knee raises", instruction: "Do 15 knee raises on the jugs.", phase: .pull, targets: [.feature(.jug)]),
-                MetoliusCycleBuilder.fixed(title: "Medium-edge hang", instruction: "Hang from a medium edge for 15 seconds.", duration: 15, phase: .hang, targets: [.feature(.mediumEdge)])
-            ],
-            [MetoliusCycleBuilder.fixed(title: "Medium-edge hang", instruction: "Hang from a medium edge for 25 seconds.", duration: 25, phase: .hang, targets: [.feature(.mediumEdge)])],
-            [
-                MetoliusCycleBuilder.fixed(title: "Slope hang", instruction: "Hang from a slope for 15 seconds.", duration: 15, phase: .hang, targets: [.kind(.sloper)]),
-                MetoliusCycleBuilder.pullUps(count: 3, title: "Jug pull-ups", instruction: "Do 3 pull-ups on the jugs.", phase: .pull, targets: [.feature(.jug)])
-            ],
-            [MetoliusCycleBuilder.maxEffort(title: "Maximum sloper hang", instruction: "Hang from a round sloper for as long as you can.", phase: .hang, targets: [.feature(.roundSloper)])]
-        ])
-    )
-
-    static let metoliusAdvanced = TrainingPlan(
-        id: "metolius.generic-ten-minute.advanced",
-        title: "Metolius 10-minute · Advanced",
-        subtitle: adaptationNote,
-        level: "Advanced",
-        sourceLabel: sourceLabel,
-        sourceURL: sourceURL,
-        provenance: .adapted,
-        boardID: nil,
-        steps: expanded(planID: "advanced", [
-            [
-                MetoliusCycleBuilder.fixed(
-                    title: "Large-slope hang",
-                    instruction: "Hold a straight-arm hang on a large slope for 20 seconds.",
-                    duration: 20,
-                    phase: .hang,
-                    targets: [.feature(.largeSlope)],
-                    gripType: nil
-                ),
-                MetoliusCycleBuilder.pullUps(
-                    count: 3,
-                    title: "Four-finger flat-edge pull-ups",
-                    instruction: "Do 3 pull-ups on a four-finger flat edge.",
-                    phase: .pull,
-                    targets: [.feature(.fourFingerFlatEdge, fallback: .largeEdge)]
-                )
-            ],
-            [
-                MetoliusCycleBuilder.fixed(
-                    title: "Bent-arm large-slope hang",
-                    instruction: "Hold a slightly bent-arm hang on a large slope for 20 seconds.",
-                    duration: 20,
-                    phase: .hang,
-                    targets: [.feature(.largeSlope)],
-                    gripType: nil
-                ),
-                MetoliusCycleBuilder.fixed(
-                    title: "L-sit or hanging knee curls",
-                    instruction: "Stay on for a 20-second L-sit or 20 hanging knee curls.",
-                    duration: 20,
-                    phase: .hang,
-                    targets: [.feature(.largeSlope)],
-                    gripType: nil
-                )
-            ],
-            [
-                MetoliusCycleBuilder.pullUps(
-                    count: 5,
-                    title: "Three-finger-pocket pull-ups",
-                    instruction: "Do 5 pull-ups on a three-finger pocket.",
-                    phase: .pull,
-                    targets: [.feature(.threeFingerPocket)],
-                    gripType: nil
-                ),
-                MetoliusCycleBuilder.fixed(
-                    title: "Straight-arm three-finger-pocket hang",
-                    instruction: "Stay on for a 25-second straight-arm hang on the same three-finger pocket.",
-                    duration: 25,
-                    phase: .hang,
-                    targets: [.feature(.threeFingerPocket)],
-                    gripType: nil
-                )
-            ],
-            [
-                MetoliusCycleBuilder.fixed(
-                    title: "Continuous upward traverse",
-                    instruction: "Start at a three-finger pocket and move upward through the holds, staying on each for 5 seconds without coming off. Finish with a 20-second hang on a large slope. The app uses a 60-second guided cycle; complete the source sequence within it.",
-                    duration: 60,
-                    phase: .conditioning,
-                    targets: [],
-                    gripType: nil
-                )
-            ],
-            [
-                MetoliusCycleBuilder.fixed(
-                    title: "Single-arm flat-edge hang",
-                    instruction: "Hang one-armed from a four-finger flat edge for 20 seconds.",
-                    duration: 20,
-                    phase: .hang,
-                    targets: [.feature(.fourFingerFlatEdge, fallback: .largeEdge)]
-                ),
-                MetoliusCycleBuilder.fixed(
-                    title: "Single-arm flat-edge hang · other hand",
-                    instruction: "Switch hands and repeat the 20-second one-armed hang from a four-finger flat edge.",
-                    duration: 20,
-                    phase: .hang,
-                    targets: [.feature(.fourFingerFlatEdge, fallback: .largeEdge)]
-                )
-            ],
-            [
-                MetoliusCycleBuilder.pullUps(
-                    count: 5,
-                    title: "Offset pull-ups",
-                    instruction: "Do 5 offset pull-ups. App orientation: large slope on left and three-finger pocket on right.",
-                    phase: .pull,
-                    targets: [.prescribed(.init(label: "Offset slope", feature: .largeSlope, hand: .left)), .prescribed(.init(label: "Offset pocket", feature: .threeFingerPocket, hand: .right))]
-                ),
-                MetoliusCycleBuilder.pullUps(
-                    count: 5,
-                    title: "Offset pull-ups · other side",
-                    instruction: "Switch sides: large slope on right and three-finger pocket on left, then repeat 5 offset pull-ups.",
-                    phase: .pull,
-                    targets: [.prescribed(.init(label: "Offset slope", feature: .largeSlope, hand: .right)), .prescribed(.init(label: "Offset pocket", feature: .threeFingerPocket, hand: .left))]
-                )
-            ],
-            [
-                MetoliusCycleBuilder.fixed(
-                    title: "Incut-edge bent-arm hang",
-                    instruction: "Hold a 90° bent-arm hang on a four-finger incut edge for 30 seconds.",
-                    duration: 30,
-                    phase: .hang,
-                    targets: [.feature(.fourFingerIncutEdge, fallback: .largeEdge)]
-                ),
-                MetoliusCycleBuilder.fixed(
-                    title: "Straight-arm three-finger-pocket hang",
-                    instruction: "Then hold a straight-arm three-finger-pocket hang for 15 seconds.",
-                    duration: 15,
-                    phase: .hang,
-                    targets: [.feature(.threeFingerPocket)],
-                    gripType: nil
-                )
-            ],
-            [
-                MetoliusCycleBuilder.pullUps(
-                    count: 3,
-                    title: "L-sit pull-ups",
-                    instruction: "Do 3 L-sit pull-ups, bending your knees if needed.",
-                    phase: .pull,
-                    targets: [.feature(.largeSlope)]
-                ),
-                MetoliusCycleBuilder.choice(
-                    title: "Choose one: front lever or straight-arm hang",
-                    instruction: "Choose one: hold a 5-second front lever or 15-second straight-arm hang on a large slope. If choosing the front lever, finish at 5 seconds; do not perform both.",
-                    accessory: "Choose one · 5 seconds front lever OR 15 seconds straight-arm large-slope hang",
-                    duration: 15,
-                    phase: .hang,
-                    targets: [.feature(.largeSlope)],
-                    gripType: nil
-                )
-            ],
-            [
-                MetoliusCycleBuilder.fixed(
-                    title: "Two-finger three-finger-pocket hang",
-                    instruction: "Hang straight-armed for 20 seconds using only 2 fingers in three-finger pockets.",
-                    duration: 20,
-                    phase: .hang,
-                    targets: [.feature(.threeFingerPocket)],
-                    gripType: nil
-                ),
-                MetoliusCycleBuilder.pullUps(
-                    count: 3,
-                    title: "Power pull-ups",
-                    instruction: "Then do 3 power pull-ups with weight or helper resistance.",
-                    phase: .pull,
-                    targets: [.feature(.threeFingerPocket)]
-                )
-            ],
-            [
-                MetoliusCycleBuilder.maxEffort(
-                    title: "Maximum slope hangs",
-                    instruction: "Do a maximum slightly bent-arm hang on a large slope to failure with no rest, then a maximum straight-arm hang on the large slope.",
-                    phase: .hang,
-                    targets: [.feature(.largeSlope)],
-                    gripType: nil
-                )
-            ]
-        ])
-    )
-
-    private static func fixedWork(_ target: HoldTarget, _ duration: TimeInterval) -> WorkoutSegment {
-        WorkoutSegment(kind: .work, target: target, timing: .fixed, duration: duration)
-    }
-
-    private static func fixedRest(_ duration: TimeInterval) -> WorkoutSegment {
-        WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: duration)
-    }
-
-    static let sharedWarmUpDuration: TimeInterval = 60
-    static let sharedCoolDownDuration: TimeInterval = 60
-
-    private static func hangStep(
-        id: String,
-        title: String,
-        instruction: String,
-        accessory: String,
-        active: TimeInterval,
-        rest: TimeInterval,
-        targets: [HoldTarget],
-        gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
-    ) -> WorkoutStep {
-        WorkoutStep(
-            id: id,
-            number: 0,
-            title: title,
-            instruction: instruction,
-            accessory: accessory,
-            duration: active + rest,
-            phase: .hang,
-            targets: targets,
-            segments: [fixedWork(targets[0], active)] + (rest > 0 ? [fixedRest(rest)] : []),
-            gripType: gripType,
-            fingerConfiguration: fingerConfiguration,
-            timedWorkDuration: active
-        )
-    }
-
-    private static func recoveryStep(id: String, title: String, duration: TimeInterval, accessory: String) -> WorkoutStep {
-        WorkoutStep(
-            id: id,
-            number: 0,
-            title: title,
-            instruction: "",
-            accessory: accessory,
-            duration: duration,
-            phase: .rest,
-            targets: [],
-            segments: [fixedRest(duration)]
-        )
-    }
-
-    private static func numbered(_ steps: [WorkoutStep]) -> [WorkoutStep] {
-        steps.enumerated().map { index, step in
-            step.withNumber(index + 1)
-        }
-    }
-
-    static let maxHangs = TrainingPlan(
-        id: "research.max-hangs",
-        title: "Max Hangs",
-        subtitle: "Lattice Half 4 publicly lists 22 minutes. This app preset uses five 7-second near-maximal half-crimp hangs on 20 mm, with 3-minute rests.",
-        level: "Advanced",
-        sourceLabel: "Lattice max hang protocol",
-        sourceURL: URL(string: "https://latticetraining.com/workout/1c4cc25a-ebe8-4930-8541-5b604a831c5f/half-4-hang-max/")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered([
-            hangStep(
-                id: "max-hangs-1",
-                title: "Max hang · set 1",
-                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
-                accessory: "7s hang · app recovery 3m · half crimp",
-                active: 7,
-                rest: 180,
-                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
-                gripType: .halfCrimp
-            ),
-            hangStep(
-                id: "max-hangs-2",
-                title: "Max hang · set 2",
-                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
-                accessory: "7s hang · app recovery 3m · half crimp",
-                active: 7,
-                rest: 180,
-                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
-                gripType: .halfCrimp
-            ),
-            hangStep(
-                id: "max-hangs-3",
-                title: "Max hang · set 3",
-                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
-                accessory: "7s hang · app recovery 3m · half crimp",
-                active: 7,
-                rest: 180,
-                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
-                gripType: .halfCrimp
-            ),
-            hangStep(
-                id: "max-hangs-4",
-                title: "Max hang · set 4",
-                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
-                accessory: "7s hang · app recovery 3m · half crimp",
-                active: 7,
-                rest: 180,
-                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
-                gripType: .halfCrimp
-            ),
-            hangStep(
-                id: "max-hangs-5",
-                title: "Max hang · set 5",
-                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
-                accessory: "7s hang · half crimp",
-                active: 7,
-                rest: 0,
-                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
-                gripType: .halfCrimp
-            ),
-        ])
-    )
-
-    static let forceF80 = TrainingPlan(
-        id: "research.force-feedback-f80",
-        title: "F80 Force Board",
-        subtitle: "12 mm, both hands, 80% MFSi (sum of each hand’s best baseline maximum); use foot assistance or ballast to adjust force. Three sets, 8-minute recoveries. Feedback and the 70% cutoff are manual; final 6s rest is an app convention.",
-        level: "Advanced",
-        sourceLabel: "Frontiers force-feedback hangboard study",
-        sourceURL: URL(string: "https://www.frontiersin.org/journals/sports-and-active-living/articles/10.3389/fspor.2022.862782/full")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            for set in 1...3 {
-                for rep in 1...12 {
-                    steps.append(
-                        hangStep(
-                            id: "f80-set-\(set)-rep-\(rep)",
-                            title: "F80 · set \(set), rep \(rep)",
-                            instruction: "Both hands: 10s at 80% MFSi, then 6s rest. Manually end below 70% MFSi or after 12 cycles.",
-                            accessory: "12 mm · 80% target · manual feedback",
-                            active: 10,
-                            rest: 6,
-                            targets: [.prescribed(.init(label: "12 mm edge", kind: .edge, depth: 12...12))],
-                            gripType: nil
-                        )
-                    )
-                }
-                if set < 3 {
-                    steps.append(
-                        recoveryStep(
-                            id: "f80-set-\(set)-recovery",
-                            title: "Eight-minute set recovery",
-                            duration: 480,
-                            accessory: "8m recovery"
-                        )
-                    )
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let forceF100 = TrainingPlan(
-        id: "research.force-feedback-f100",
-        title: "F100 Force Board",
-        subtitle: "Two sets of six right/left pairs, maximal 6-second hangs on 12 mm, alternating slope and half crimp. Pair order and open-hand illustration are app conventions; pair starts are 180s apart, with 5-minute set recovery.",
-        level: "Expert",
-        sourceLabel: "Frontiers force-feedback hangboard study",
-        sourceURL: URL(string: "https://www.frontiersin.org/journals/sports-and-active-living/articles/10.3389/fspor.2022.862782/full")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            for set in 1...2 {
-                for round in 1...6 {
-                    steps.append(
-                        hangStep(
-                            id: "f100-set-\(set)-round-\(round)-right",
-                            title: "F100 · right · \(round.isMultiple(of: 2) ? "Half crimp" : "Slope grip")",
-                            instruction: "Right hand: maximal 6-second hang on 12 mm.",
-                            accessory: "6s max",
-                            active: 6,
-                            rest: 0,
-                            targets: [.prescribed(.init(label: "12 mm edge", kind: .edge, depth: 12...12, hand: .right))],
-                            gripType: round.isMultiple(of: 2) ? .halfCrimp : .openHand
-                        )
-                    )
-                    steps.append(
-                        hangStep(
-                            id: "f100-set-\(set)-round-\(round)-left",
-                            title: "F100 · left · \(round.isMultiple(of: 2) ? "Half crimp" : "Slope grip")",
-                            instruction: "Left hand: maximal 6-second hang on 12 mm.",
-                            accessory: "6s max",
-                            active: 6,
-                            rest: round == 6 ? (set == 1 ? 300 : 0) : 168,
-                            targets: [.prescribed(.init(label: "12 mm edge", kind: .edge, depth: 12...12, hand: .left))],
-                            gripType: round.isMultiple(of: 2) ? .halfCrimp : .openHand
-                        )
-                    )
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let evaIntHangs = TrainingPlan(
-        id: "research.eva-int-hangs",
-        title: "Eva Intermittent Dead-Hangs",
-        subtitle: "Week 5: 3 sets of 5 half-crimp 10s/5s hangs, with 1-minute rests; adjust the individualized edge to near failure on the last rep of the last set. Prepare with 4–5 progressively smaller 10s hangs, 5s apart. Progress twice weekly through 3/4/5/5 sets across both halves, then 4 and 5 reps in weeks 5–8. App timer preset.",
-        level: "Intermediate+",
-        sourceLabel: "Eva López hangboard comparison",
-        sourceURL: URL(string: "https://johk.pl/wp-content/uploads/2023/03/10078-66-2019-v65-2019-18.pdf")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            for set in 1...3 {
-                for rep in 1...5 {
-                    steps.append(
-                        hangStep(
-                            id: "int-hangs-set-\(set)-rep-\(rep)",
-                            title: "IntHang · set \(set), rep \(rep)",
-                            instruction: "Half crimp: 10s hang, 5s rest. Use an individualized edge, initially about 30s maximum; adjust toward near failure on the last rep of the last set.",
-                            accessory: "Week 5 · 10s/5s app preset",
-                            active: 10,
-                            rest: rep < 5 ? 5 : 0,
-                            targets: [.prescribed(.init(label: "Individualized edge", kind: .edge))],
-                            gripType: .halfCrimp
-                        )
-                    )
-                }
-                if set < 3 {
-                    steps.append(
-                        recoveryStep(
-                            id: "int-hangs-set-\(set)-recovery",
-                            title: "One-minute set recovery",
-                            duration: 60,
-                            accessory: "App recovery"
-                        )
-                    )
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let repeaters = TrainingPlan(
-        id: "research.seven-three-repeaters",
-        title: "7/3 Repeaters",
-        subtitle: "Two identical 7/3 sets with six progressive series; Compact II hold mapping is adapted.",
-        level: "Intermediate",
-        sourceLabel: "Beastmaker 7/3 study protocol",
-        sourceURL: URL(string: "https://www.frontiersin.org/journals/sports-and-active-living/articles/10.3389/fspor.2022.888158/full")!,
-        provenance: .adapted,
-        boardID: exactTargetBoard.id,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            let grips: [(
-                title: String,
-                targets: [HoldTarget],
-                grip: GripType?,
-                fingerConfiguration: FingerConfiguration?
-            )] = [
-                ("29 mm open edge", [exactTarget("edge-29")], .openHand, nil),
-                ("19 mm open edge", [exactTarget("edge-19")], .openHand, nil),
-                ("19 mm half crimp", [exactTarget("edge-19")], .halfCrimp, nil),
-                ("Front-three open edge", [exactTarget("edge-19")], .openHand, FingerConfiguration(engagedFingers: [.index, .middle, .ring])),
-                ("Back-three half crimp", [exactTarget("edge-19")], .halfCrimp, FingerConfiguration(engagedFingers: [.middle, .ring, .pinky])),
-                ("Front-two open edge", [exactTarget("edge-19")], .openHand, FingerConfiguration(engagedFingers: [.index, .middle]))
-            ]
-
-            for set in 1...2 {
-                for (index, grip) in grips.enumerated() {
-                    for rep in 1...7 {
-                        steps.append(
-                            hangStep(
-                                id: "\(repeaterStepIDPrefix)set-\(set)-series-\(index + 1)-rep-\(rep)",
-                                title: "7/3 · set \(set) · \(grip.title) · rep \(rep)",
-                                instruction: "Hang for 7 seconds, then rest for 3 seconds.",
-                                accessory: "7s hang · 3s rest · 7 reps",
-                                active: 7,
-                                rest: rep < 7 ? 3 : 0,
-                                targets: grip.targets,
-                                gripType: grip.grip,
-                                fingerConfiguration: grip.fingerConfiguration
-                            )
-                        )
-                    }
-                    if index < grips.count - 1 {
-                        steps.append(
-                            recoveryStep(
-                                id: "\(repeaterStepIDPrefix)set-\(set)-series-\(index + 1)-recovery",
-                                title: "Series recovery",
-                                duration: 150,
-                                accessory: "2m 30s recovery"
-                            )
-                        )
-                    }
-                }
-                if set < 2 {
-                    steps.append(
-                        recoveryStep(
-                            id: "\(repeaterStepIDPrefix)set-\(set)-recovery",
-                            title: "Set recovery",
-                            duration: 360,
-                            accessory: "6m recovery"
-                        )
-                    )
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let abrahangs = TrainingPlan(
-        id: "research.abrahangs",
-        title: "Abrahangs",
-        subtitle: "Abrahamsson’s original: 10 × 10s/50s with feet down. Percentages are relative to lift-off.",
-        level: "Supplemental",
-        sourceLabel: "Emil Abrahamsson · original Abrahangs description",
-        sourceURL: URL(string: "https://www.youtube.com/watch?v=sBTI9qiH4UE")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            let grips: [(title: String, targets: [HoldTarget], grip: GripType?, fingerConfiguration: FingerConfiguration?, effort: String)] = [
-                ("Four-finger crimp · 14 mm", [.prescribed(.init(label: "14 mm four-finger crimp", kind: .edge, depth: 14...14))], nil, nil, "70–80% of lift-off"),
-                ("Three-finger drag · deep pocket", [.prescribed(.init(label: "Deep three-finger pocket", feature: .threeFingerPocket, depthPreference: .deep))], nil, nil, "70–80% of lift-off"),
-                ("Middle-pair pocket", [.prescribed(.init(label: "Middle-pair pocket", feature: .twoFingerPocket))], .openHand, FingerConfiguration(engagedFingers: [.middle, .ring]), "50–60% of lift-off"),
-                ("Front-pair pocket", [.prescribed(.init(label: "Front-pair pocket", feature: .twoFingerPocket))], .openHand, FingerConfiguration(engagedFingers: [.index, .middle]), "50–60% of lift-off"),
-                ("Middle-two crimp", [.prescribed(.init(label: "Middle-two crimp", kind: .edge))], nil, FingerConfiguration(engagedFingers: [.middle, .ring]), "30–40% of lift-off"),
-                ("Front-two crimp", [.prescribed(.init(label: "Front-two crimp", kind: .edge))], nil, FingerConfiguration(engagedFingers: [.index, .middle]), "30–40% of lift-off")
-            ]
-
-            for (index, grip) in grips.enumerated() {
-                for rep in 1...(index < 2 ? 3 : 1) {
-                steps.append(
-                    hangStep(
-                        id: "abrahangs-grip-\(index + 1)-rep-\(rep)",
-                        title: "Abrahang · \(grip.title)\(index < 2 ? ", rep \(rep)" : "")",
-                        instruction: "Feet down throughout; use \(grip.effort).",
-                        accessory: "App timer · 10s hang · 50s rest",
-                        active: 10,
-                        rest: 50,
-                        targets: grip.targets,
-                        gripType: grip.grip,
-                        fingerConfiguration: grip.fingerConfiguration
-                    )
-                )
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let horst753 = TrainingPlan(
-        id: "coach.horst-seven-fifty-three",
-        title: "7–53 Max Hangs",
-        subtitle: "Half crimp then open crimp, 3 efforts each on a selected 14–20 mm edge. The 7/53 cycle is sourced; 5m between sets is an app choice. Advanced options include 20–30 mm two-finger pockets and optional pinch work, up to five sets.",
-        level: "Advanced",
-        sourceLabel: "Eric Hörst fingerboard protocols",
-        sourceURL: URL(string: "https://trainingforclimbing.com/4-fingerboard-strength-protocols-that-work/")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            let grips: [(title: String, targets: [HoldTarget], grip: GripType?)] = [
-                ("Half crimp · 14–20 mm edge", [.prescribed(.init(label: "Half-crimp edge", kind: .edge, depth: 14...20))], .halfCrimp),
-                ("Open crimp · 14–20 mm edge", [.prescribed(.init(label: "Open-crimp edge", kind: .edge, depth: 14...20))], nil)
-            ]
-
-            for (index, grip) in grips.enumerated() {
-                for rep in 1...3 {
-                    steps.append(
-                        hangStep(
-                            id: "horst-753-grip-\(index + 1)-rep-\(rep)",
-                            title: "7–53 · \(grip.title), rep \(rep)",
-                            instruction: "Choose a hold for a near-10-second maximum. Hang 7 seconds at near maximum.",
-                            accessory: rep < 3 ? "7s hang · 53s rest" : "7s hang · finish set",
-                            active: 7,
-                            rest: rep < 3 ? 53 : 0,
-                            targets: grip.targets,
-                            gripType: grip.grip
-                        )
-                    )
-                }
-                if index == 0 {
-                    steps.append(
-                        recoveryStep(
-                            id: "horst-753-grip-1-recovery",
-                            title: "Five-minute set recovery",
-                            duration: 300,
-                            accessory: "App default · 5m between sets"
-                        )
-                    )
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let ladders = TrainingPlan(
-        id: "coach.bechtel-three-six-nine",
-        title: "3–6–9 Ladders",
-        subtitle: "Week 1: three 3/6/9 ladders per grip, open hand then full crimp then half crimp. Rest 10–60s between hangs and as needed between ladders; app presets are 30s and 3m.",
-        level: "Intermediate+",
-        sourceLabel: "Steve Bechtel 3–6–9 ladder protocol",
-        sourceURL: URL(string: "https://www.climbing.com/skills/hangboard-ladders-for-finger-strength/?scope=anon")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            let grips: [(title: String, grip: GripType)] = [
-                ("Open hand", .openHand),
-                ("Full crimp", .fullCrimp),
-                ("Half crimp", .halfCrimp)
-            ]
-            for (gripIndex, grip) in grips.enumerated() {
-                for round in 1...3 {
-                    for (index, hangSeconds) in [3, 6, 9].enumerated() {
-                        steps.append(
-                            hangStep(
-                                id: "ladders-grip-\(gripIndex + 1)-round-\(round)-\(hangSeconds)",
-                                title: "\(grip.title) · ladder \(round) · \(hangSeconds)s",
-                                instruction: "Choose a load that allows a 10–12 second maximum hold.",
-                                accessory: "App default · \(hangSeconds)s hang · \(index < 2 ? "30s rest" : "no short rest")",
-                                active: TimeInterval(hangSeconds),
-                                rest: index < 2 ? 30 : 0,
-                                targets: [.prescribed(.init(label: "\(grip.title) edge · app preset", kind: .edge))],
-                                gripType: grip.grip
-                            )
-                        )
-                    }
-                    if !(gripIndex == grips.count - 1 && round == 3) {
-                        steps.append(
-                            recoveryStep(
-                                id: "ladders-grip-\(gripIndex + 1)-round-\(round)-recovery",
-                                title: "Three-minute ladder recovery",
-                                duration: 180,
-                                accessory: "App recovery · 3m"
-                            )
-                        )
-                    }
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let densityHangs = TrainingPlan(
-        id: "coach.density-hangs",
-        title: "Density Hangs",
-        subtitle: "StrengthClimbing repeater variation: 2:1 work/rest, 2–3 reps, 2–3 sets per grip, 2–3 selected grips, with 3–5m breaks. App defaults are 30/15 × 3, 2 sets × 2 grips, 3m recovery.",
-        level: "Intermediate+",
-        sourceLabel: "StrengthClimbing · Density Hangs",
-        sourceURL: URL(string: "https://strengthclimbing.com/dr-tyler-nelsons-density-hangs-finger-training-for-rock-climbing/")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            let grips: [(title: String, targets: [HoldTarget], grip: GripType?)] = [
-                ("Selected grip 1", [.prescribed(.init(label: "Selected grip 1"))], nil),
-                ("Selected grip 2", [.prescribed(.init(label: "Selected grip 2"))], nil)
-            ]
-
-            for (holdIndex, grip) in grips.enumerated() {
-                for set in 1...2 {
-                    for rep in 1...3 {
-                        steps.append(
-                        hangStep(
-                            id: "density-hold-\(holdIndex + 1)-set-\(set)-rep-\(rep)",
-                            title: "Density · \(grip.title), set \(set), rep \(rep)",
-                            instruction: rep < 3
-                                ? "Choose a sustainable grip and load. App default: 30 seconds on, 15 seconds off."
-                                : "Choose a sustainable grip and load. App default: 30 seconds on; finish the set after this rep.",
-                            accessory: rep < 3 ? "App default · 30s hang · 15s rest" : "App default · 30s hang · finish set",
-                            active: 30,
-                            rest: rep < 3 ? 15 : 0,
-                            targets: grip.targets,
-                            gripType: nil
-                        )
-                        )
-                    }
-                    if !(holdIndex == grips.count - 1 && set == 2) {
-                        steps.append(
-                        recoveryStep(
-                            id: holdIndex == 0 && set == 1
-                                ? "density-hold-1-recovery"
-                                : "density-hold-\(holdIndex + 1)-set-\(set)-recovery",
-                            title: "Three-minute set recovery",
-                            duration: 180,
-                            accessory: "App recovery · 3m"
-                        )
-                        )
-                    }
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let zlagboardEndurance = TrainingPlan(
-        id: "device.zlagboard-sixty-sixty",
-        title: "Zlagboard 60/60 Endurance",
-        subtitle: "Ten 60s efforts with nine 60s recoveries; use footholds or a chair to support your feet throughout. Choose a sustainable hold pair (20 mm is one example).",
-        level: "Intermediate",
-        sourceLabel: "StrengthClimbing · Zlagboard endurance protocol (secondary account)",
-        sourceURL: URL(string: "https://strengthclimbing.com/zlagboard-forearm-endurance-workout/")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            for interval in 1...10 {
-                steps.append(
-                    hangStep(
-                        id: "zlagboard-interval-\(interval)",
-                        title: "60/60 · interval \(interval)",
-                        instruction: "With feet supported on footholds or a chair, hang on a pair you can sustain for all ten efforts. 20 mm is one example.",
-                        accessory: interval < 10 ? "60s hang · 60s rest" : "60s hang · finish",
-                        active: 60,
-                        rest: interval < 10 ? 60 : 0,
-                        targets: [.prescribed(.init(label: "Sustainable hold pair"))],
-                        gripType: nil
-                    )
-                )
-            }
-            return steps
-        }())
-    )
-
-    // MARK: - Source-linked plans requested by the training-plan import audit
-
-    /// A source task with no prescribed duration is still useful in the app,
-    /// but its timing must remain manual. The 60-second row is an app preview
-    /// default only; the instruction and source audit retain the prescription.
-    private static func guidedTask(
-        id: String,
-        title: String,
-        instruction: String,
-        accessory: String,
-        phase: WorkoutPhase,
-        targets: [HoldTarget] = [],
-        duration: TimeInterval = 60,
-        timing: WorkoutSegmentTiming = .undefined,
-        gripType: GripType? = nil
-    ) -> WorkoutStep {
-        WorkoutStep(
-            id: id,
-            number: 0,
-            title: title,
-            instruction: instruction,
-            accessory: accessory,
-            duration: duration,
-            phase: phase,
-            targets: targets,
-            segments: targets.isEmpty
-                ? []
-                : [WorkoutSegment(
-                    kind: .work,
-                    targets: targets,
-                    timing: timing,
-                    duration: timing == .fixed ? duration : nil
-                )],
-            gripType: gripType
-        )
-    }
-
-    private static func conditioningTask(
-        id: String,
-        title: String,
-        instruction: String,
-        accessory: String = "Coach-guided · source timing not prescribed",
-        duration: TimeInterval = 60
-    ) -> WorkoutStep {
-        guidedTask(
-            id: id,
-            title: title,
-            instruction: instruction,
-            accessory: accessory,
-            phase: .conditioning,
-            duration: duration
-        )
-    }
-
-    private static func emomMinute(
-        id: String,
-        title: String,
-        instruction: String,
-        work: [(target: HoldTarget, duration: TimeInterval, phase: WorkoutPhase, gripType: GripType?)],
-        rest: TimeInterval,
-        additionalTargets: [HoldTarget] = [],
-        followUp: (title: String, instruction: String)? = nil
-    ) -> [WorkoutStep] {
-        var steps = work.enumerated().map { index, item in
-            let taskTitle = index == 0 ? title : "Minute \(id.suffix(1)) · \(followUp?.title ?? "")"
-            let taskInstruction = index == 0 ? instruction : (followUp?.instruction ?? "")
-            let targets = [item.target] + (index == 0 ? additionalTargets : [])
-            return WorkoutStep(
-                id: index == 0 ? id : "\(id)-task-\(index + 1)", number: 0, title: taskTitle,
-                instruction: taskInstruction, accessory: "App-guided task within 60s EMOM",
-                duration: item.duration, phase: item.phase, targets: targets,
-                segments: [WorkoutSegment(kind: .work, targets: targets, timing: .fixed, duration: item.duration)],
-                gripType: item.gripType
-            )
-        }
-        if rest > 0 { steps.append(recoveryStep(id: "\(id)-rest", title: "\(title) · rest", duration: rest, accessory: "Rest for the remainder of the 60s minute")) }
-        return steps
-    }
-
-    static let latticeLiteHomeAdaptations = TrainingPlan(
-        id: "lattice.lite-home-adaptations",
-        title: "Lattice Lite Guide · Home Adaptations",
-        subtitle: "Weekly reference template with source-listed tasks and days.",
-        level: "Intermediate",
-        sourceLabel: "Lattice Training · Lite Guide to Home Adaptations",
-        sourceURL: URL(string: "https://latticetraining.com/app/uploads/2020/03/Lite-Guide-to-home-adaptations.pdf")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered([
-            conditioningTask(id: "lattice-lite-max-hang", title: "Max hang · Mon/Thu", instruction: "The source sample week places max hangs on Monday and Thursday.", accessory: "Weekly frequency · 2×", duration: 0),
-            conditioningTask(id: "lattice-lite-f80-repeaters", title: "80% repeaters · Tue", instruction: "The source sample week places 80% repeaters on Tuesday. When changing grips between sets, do so only when comfortable and adjust the load to suit the grip.", accessory: "Weekly frequency · 1×", duration: 0),
-            conditioningTask(id: "lattice-lite-753-forty", title: "7:3s at 40% · Fri", instruction: "The source sample week places 7:3s at 40% on Friday.", accessory: "Weekly frequency · 1×", duration: 0),
-            conditioningTask(id: "lattice-lite-on-the-minute-pull-ups", title: "On-the-minute pull-ups · Tue/Fri", instruction: "The source lists Tuesday and Friday, totaling 1½ sessions for the week.", accessory: "Weekly frequency · 1½×", duration: 0),
-            conditioningTask(id: "lattice-lite-weighted-pull-ups", title: "Weighted pull-ups · Mon", instruction: "The source sample week places weighted pulls on Monday.", accessory: "Weekly frequency · 1×", duration: 0),
-            conditioningTask(id: "lattice-lite-floor-core", title: "Floor core · Thu", instruction: "The source sample week places floor core on Thursday.", accessory: "Weekly frequency · 1×", duration: 0),
-            conditioningTask(id: "lattice-lite-stabilizer", title: "Stabilizer conditioning · Tue/Fri", instruction: "The source sample week places stabilization on Tuesday and Friday.", accessory: "Weekly frequency · 2×", duration: 0),
-            conditioningTask(id: "lattice-lite-hip-flexibility", title: "Hip flexibility · Mon/Thu", instruction: "The source sample week places hip work on Monday and Thursday.", accessory: "Weekly frequency · 2×", duration: 0),
-            conditioningTask(id: "lattice-lite-upper-body-flexibility", title: "Upper-body flexibility · weekly", instruction: "The source lists upper-body mobility once, without assigning a day.", accessory: "Weekly frequency · 1×", duration: 0)
-        ])
-    )
-
-    static let hoopersBetaIntroductory = TrainingPlan(
-        id: "hoopers-beta.introductory-home-hangboard",
-        title: "Hooper's Beta · Introductory Home Hangboard",
-        subtitle: "Warm up before starting. The timer covers rounds 1–4. Optional round 5 follows the timer.",
-        level: "Intermediate",
-        sourceLabel: "Hooper's Beta · Jason Hooper PT, DPT, OCS, CAFS",
-        sourceURL: URL(string: "https://www.hoopersbeta.com/library/hold-hangboard-introductory-routine")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = [
-                conditioningTask(id: "hoopers-intro-foam-roll", title: "Warm-up · foam rolling", instruction: "Foam roll to mobilize tissue and thoracic mobility before overhead work. The source gives no count or duration; rest as needed during warm-up.", duration: 0),
-                conditioningTask(id: "hoopers-intro-normal-pull-ups", title: "Warm-up · normal pull-ups", instruction: "Perform 10 normal pull-ups on a jug or pull-up bar, or about 75% of your maximum.", accessory: "10 reps or ~75% max", duration: 0),
-                conditioningTask(id: "hoopers-intro-normal-push-ups", title: "Warm-up · normal push-ups", instruction: "Perform 10–20 normal push-ups, or about 75% of your maximum.", accessory: "10–20 reps or ~75% max", duration: 0),
-                conditioningTask(id: "hoopers-intro-wide-pull-ups", title: "Warm-up · wide pull-ups", instruction: "Perform wide pull-ups on the widest large ledge available; do not use a jug. The source prescribes no count.", accessory: "Large ledge · no source count", duration: 0),
-                conditioningTask(id: "hoopers-intro-wide-push-ups", title: "Warm-up · wide push-ups", instruction: "Perform wide push-ups with hands rotated outward as comfortable. Quality and range matter; the source prescribes no count.", accessory: "Wide push-ups · no source count", duration: 0),
-                conditioningTask(id: "hoopers-intro-narrow-pull-ups", title: "Warm-up · narrow pull-ups", instruction: "Perform narrow pull-ups on a large edge. The source prescribes no count.", accessory: "Large edge · no source count", duration: 0),
-                conditioningTask(id: "hoopers-intro-narrow-push-ups", title: "Warm-up · narrow push-ups", instruction: "Perform narrow push-ups, preferably on fists or as diamond push-ups. The source prescribes no count.", accessory: "Narrow push-ups · no source count", duration: 0),
-                hangStep(id: "hoopers-intro-round-1-set-1-hang", title: "Round 1 · submax no-weight hang", instruction: "Hang submaximally with no weight for 30 seconds ±5 seconds on a medium-to-large ledge.", accessory: "30s ±5s · submax · no weight", active: 30, rest: 0, targets: [.prescribed(.init(label: "Medium to large ledge", kind: .edge))], gripType: .openHand),
-                conditioningTask(id: "hoopers-intro-round-1-set-1-taps", title: "Round 1 · plank shoulder taps", instruction: "After the hang, perform 30–40 plank shoulder taps (or thigh taps) during the 60-second interval. Stop if form breaks. Optional: side split.", accessory: "30–40 reps · 60s interval · optional side split", duration: 60),
-                hangStep(id: "hoopers-intro-round-1-set-2-hang", title: "Round 1 · submax no-weight hang", instruction: "Repeat the 30-second submaximal no-weight hang ±5 seconds on a medium-to-large ledge.", accessory: "30s ±5s · set 2 of 2", active: 30, rest: 0, targets: [.prescribed(.init(label: "Medium to large ledge", kind: .edge))], gripType: .openHand),
-                conditioningTask(id: "hoopers-intro-round-1-set-2-taps", title: "Round 1 · plank shoulder taps", instruction: "After the second hang, perform 30–40 plank shoulder taps (or thigh taps) during the 60-second interval. Optional: side split.", accessory: "30–40 reps · 60s interval · optional side split", duration: 60)
-            ]
-
-            for set in 1...3 {
-                for rep in 1...5 {
-                    steps.append(contentsOf: [
-                        hangStep(id: "hoopers-intro-round-2-set-\(set)-rep-\(rep)-left", title: "Round 2 · single-arm recruitment pull", instruction: "With feet down, near-max half-crimp pull on a small edge for 5 seconds with the left hand. Alternate hands in app order.", accessory: "5s left · rep \(rep) of 5", active: 5, rest: 0, targets: [.prescribed(.init(label: "Small edge", kind: .edge, feature: .smallEdge, hand: .left))], gripType: .halfCrimp),
-                        hangStep(id: "hoopers-intro-round-2-set-\(set)-rep-\(rep)-right", title: "Round 2 · single-arm recruitment pull", instruction: "With feet down, near-max half-crimp pull on a small edge for 5 seconds with the right hand. Alternate hands in app order.", accessory: "5s right · rep \(rep) of 5", active: 5, rest: 0, targets: [.prescribed(.init(label: "Small edge", kind: .edge, feature: .smallEdge, hand: .right))], gripType: .halfCrimp)
-                    ])
-                }
-                steps.append(conditioningTask(id: "hoopers-intro-round-2-set-\(set)-kicks", title: "Round 2 · flutter and scissor kicks", instruction: "Perform 20–30 flutter kicks and 20–30 scissor kicks during the 90-second interval; optional runner stretch.", accessory: "20–30 each · 90s interval · optional runner stretch", duration: 90))
-            }
-
-            for set in 1...3 {
-                steps.append(contentsOf: [
-                    hangStep(id: "hoopers-intro-round-3-set-\(set)-hang", title: "Round 3 · submax weighted hang", instruction: "Hang submaximally with weight for 20 seconds ±5 seconds in an open-hand position on a medium-to-large ledge.", accessory: "20s ±5s · submax · weighted", active: 20, rest: 0, targets: [.prescribed(.init(label: "Medium to large ledge", kind: .edge))], gripType: .openHand),
-                    conditioningTask(id: "hoopers-intro-round-3-set-\(set)-side-plank", title: "Round 3 · side plank with hip abduction", instruction: "During the 90-second interval, perform about 10 hip-abduction reps on each side; optional frog stretch.", accessory: "~10 each side · 90s interval · optional frog stretch", duration: 90)
-                ])
-            }
-
-            for set in 1...4 {
-                steps.append(contentsOf: [
-                    hangStep(id: "hoopers-intro-round-4-set-\(set)-hang", title: "Round 4 · minimal-edge hang\(set == 4 ? " (optional set 4)" : "")", instruction: "Start on a medium edge in half crimp with no added load; hold 12 seconds ±3 seconds.\(set == 4 ? " This fourth set is optional; stop after three if that is your choice." : "")", accessory: "12s ±3s · \(set == 4 ? "optional" : "set \(set) of 3–4")", active: 12, rest: 0, targets: [.feature(.mediumEdge)], gripType: .halfCrimp),
-                    conditioningTask(id: "hoopers-intro-round-4-set-\(set)-recovery", title: "Round 4 · bird dog and stretch\(set == 4 ? " (optional set 4)" : "")", instruction: "During the 180-second recovery, do plank bird dog for 45–60 seconds and one stretch: \(["Runner stretch", "Deep squat to hamstring stretch", "Standing straight- and bent-leg side splits", "Frog and child's pose"][set - 1]).", accessory: "45–60s bird dog · 180s recovery", duration: 180)
-                ])
-            }
-
-            for set in 1...4 {
-                steps.append(contentsOf: [
-                    conditioningTask(id: "hoopers-intro-round-5-set-\(set)-pull-ups", title: "Round 5 · hangboard pull-ups (optional set \(set))", instruction: "Optional Round 5: perform open-hand pulls from medium/large ledges. Choose 2–4 paired sets total.", accessory: "Optional · set \(set) of 2–4 paired sets", duration: 0),
-                    conditioningTask(id: "hoopers-intro-round-5-set-\(set)-hollow", title: "Round 5 · hollow rock/hold (paired optional set \(set))", instruction: "Continue the paired set: 10–20 hollow rocks, pause about 10 seconds, then hold. Stop Round 5 after your chosen 2–4 total paired sets.", accessory: "Optional · 10–20 rocks · ~10s pause · hold", duration: 0)
-                ])
-            }
-            return steps
-        }())
-    )
-
-    static let methodRepeaters = TrainingPlan(
-        id: "method.intermediate-hangboarding.repeaters",
-        title: "Method Climbing · Intermediate Repeaters",
-        subtitle: "Five rounds on an edge sustainable for at least 5 seconds; 15 or 20 mm are source examples. App defaults to 7s/7s and 105s midpoint recovery. Round five's final effort finishes the workout without another recovery.",
-        level: "Intermediate",
-        sourceLabel: "Method Climbing · Intermediate Hangboarding",
-        sourceURL: URL(string: "https://methodclimb.com/intermediate-hangboarding/")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = []
-            for round in 1...5 {
-                for rep in 1...5 {
-                    steps.append(
-                        hangStep(
-                            id: "method-repeaters-round-\(round)-rep-\(rep)",
-                            title: "Repeaters · round \(round), rep \(rep)",
-                            instruction: rep < 5 ? "Choose an edge you can hold for at least 5 seconds. Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round. The app defaults to 7s/7s; adjust to the source range with a stopwatch if needed." : (round < 5 ? "Choose an edge you can hold for at least 5 seconds. Hang for 5–7 seconds; this is the fifth and final effort of the round. Then take the source's 90–120 second recovery; the app defaults to 105 seconds." : "Choose an edge you can hold for at least 5 seconds. Hang for 5–7 seconds; this final effort finishes the workout. The app defaults to 7 seconds."),
-                            accessory: rep < 5 ? "App default 7s hang · 7s rest · source range 5–7s" : (round < 5 ? "Final effort · then 90–120s recovery; app midpoint 105s" : "Final effort · workout finish"),
-                            active: 7,
-                            rest: rep < 5 ? 7 : 0,
-                            targets: [.prescribed(.init(label: "Qualifying edge (at least 5 seconds)", kind: .edge))],
-                            gripType: .halfCrimp
-                        )
-                    )
-                }
-                if round < 5 {
-                    steps.append(recoveryStep(id: "method-repeaters-round-\(round)-recovery", title: "Repeaters · round recovery", duration: 105, accessory: "App default 105s · source range 90–120s"))
-                }
-            }
-            return steps
-        }())
-    )
-
-    static let methodEMOM = TrainingPlan(
-        id: "method.intermediate-hangboarding.emom",
-        title: "Method Climbing · Intermediate 10-minute EMOM",
-        subtitle: "Exact ten-minute task order with app defaults for un-timed pull-up/knee-raise work.",
-        level: "Intermediate",
-        sourceLabel: "Method Climbing · Intermediate Hangboarding",
-        sourceURL: URL(string: "https://methodclimb.com/intermediate-hangboarding/")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered([
-            emomMinute(id: "method-emom-minute-1", title: "Minute 1 · 20mm hang", instruction: "Hang for 20 seconds on 20mm, then rest for the remainder of the minute.", work: [(.prescribed(.init(label: "20mm edge", kind: .edge, depth: 20...20)), 20, .hang, .halfCrimp)], rest: 40),
-            emomMinute(id: "method-emom-minute-2", title: "Minute 2 · deep three-finger pocket hang", instruction: "Hang for 15 seconds on deep three-finger pockets.", work: [(.prescribed(.init(label: "Deep three-finger pocket", feature: .threeFingerPocket, depthPreference: .deep)), 15, .hang, .openHand), (.feature(.jug), 15, .pull, nil)], rest: 30, followUp: ("3 jug pull-ups", "Do 3 pull-ups on jugs. App pacing: 5 seconds per pull-up.")),
-            emomMinute(id: "method-emom-minute-3", title: "Minute 3 · 20mm hang", instruction: "Hang for 10 seconds on 20mm.", work: [(.prescribed(.init(label: "20mm edge", kind: .edge, depth: 20...20)), 10, .hang, .halfCrimp), (.feature(.jug), 5, .pull, nil)], rest: 45, followUp: ("5 jug knee raises", "Do 5 knee raises on jugs. App pacing: 1 second per knee raise.")),
-            emomMinute(id: "method-emom-minute-4", title: "Minute 4 · bent-arm 15mm hang", instruction: "Hold a bent-arm hang for 15 seconds on 15mm, then rest for the remainder.", work: [(.prescribed(.init(label: "15mm edge", kind: .edge, depth: 15...15)), 15, .hang, .halfCrimp)], rest: 45),
-            emomMinute(id: "method-emom-minute-5", title: "Minute 5 · sloper hang", instruction: "Hang for 10 seconds on a sloper.", work: [(.feature(.largeSlope, fallback: .roundSloper), 10, .hang, .openHand), (.feature(.jug), 15, .pull, nil)], rest: 35, followUp: ("3 jug pull-ups", "Do 3 pull-ups on jugs. App pacing: 5 seconds per pull-up.")),
-            emomMinute(id: "method-emom-minute-6", title: "Minute 6 · medium three-finger pocket", instruction: "Hang for 10 seconds on medium three-finger pockets, then rest for the remainder.", work: [(.prescribed(.init(label: "Medium three-finger pocket", feature: .threeFingerPocket, depthPreference: .medium)), 10, .hang, .openHand)], rest: 50),
-            emomMinute(id: "method-emom-minute-7", title: "Minute 7 · offset pull-ups", instruction: "Do 3 simultaneous offset pull-ups. App orientation: jug left and small edge right; switch sides if desired. App pacing: 15 seconds.", work: [(.prescribed(.init(label: "Offset jug", feature: .jug, hand: .left)), 15, .pull, nil)], rest: 45, additionalTargets: [.prescribed(.init(label: "Offset edge", feature: .smallEdge, hand: .right))]),
-            emomMinute(id: "method-emom-minute-8", title: "Minute 8 · 15mm hang", instruction: "Hang for 25 seconds on a 15mm edge, then rest for the remainder.", work: [(.prescribed(.init(label: "15mm edge", kind: .edge, depth: 15...15)), 25, .hang, .halfCrimp)], rest: 35),
-            emomMinute(id: "method-emom-minute-9", title: "Minute 9 · 20mm hang", instruction: "Hang for 20 seconds on 20mm.", work: [(.prescribed(.init(label: "20mm edge", kind: .edge, depth: 20...20)), 20, .hang, .halfCrimp), (.feature(.jug), 10, .pull, nil)], rest: 30, followUp: ("10 jug knee raises", "Do 10 knee raises on jugs. App pacing: 1 second per knee raise.")),
-            [guidedTask(id: "method-emom-minute-10", title: "Minute 10 · max sloper", instruction: "Take a max hang on a sloper. The source does not prescribe a duration; use the stopwatch and finish the minute with any remaining rest.", accessory: "Minute 10 · max effort · stopwatch", phase: .hang, targets: [.feature(.largeSlope, fallback: .roundSloper)], duration: 60, timing: .stopwatch, gripType: .openHand)]
-        ].flatMap { $0 })
-    )
-
-    static let latticeBeginnerGuide = TrainingPlan(
-        id: "lattice.beginner-climbers-training-guide",
-        title: "Lattice Beginner Climber's Foundational Guide",
-        subtitle: "A reference for beginner climbers. Prioritize climbing and basic strength. The supported hang is an example.",
-        level: "Beginner",
-        sourceLabel: "Lattice Training · The Beginner Climber's Training Guide",
-        sourceURL: URL(string: "https://latticetraining.com/blog/the-beginners-guide")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered([
-            conditioningTask(id: "lattice-beginner-climb-first", title: "Climb and build wall finger strength", instruction: "Prioritize climbing and varied grip practice on the wall before adding hangboarding. The source gives priorities, not a session count or timer.", duration: 0),
-            conditioningTask(id: "lattice-beginner-assisted-pull-ups", title: "Assisted or banded pull-ups", instruction: "Build upper-body and tendon capacity with good-form pull-ups; use assistance or a band as needed. No source count is prescribed.", duration: 0),
-            conditioningTask(id: "lattice-beginner-press-ups", title: "Press-ups", instruction: "Add good-form press-ups for general upper-body capacity. No source count is prescribed.", duration: 0),
-            conditioningTask(id: "lattice-beginner-spiderman", title: "Floor core · Spider-Man holds", instruction: "Use Spider-Man holds to brace tension between hands and feet. Coach-guided; the source prescribes no count or duration.", duration: 0),
-            conditioningTask(id: "lattice-beginner-dish-tucks", title: "Floor core · dish tucks", instruction: "Use dish tucks for general core conditioning. The source gives no rep scheme.", duration: 0),
-            conditioningTask(id: "lattice-beginner-moving-plank", title: "Floor core · moving plank variations", instruction: "Use moving plank variations for core conditioning and stability. Coach-guided; no source count or duration is supplied.", duration: 0),
-            conditioningTask(id: "lattice-beginner-deadlifts", title: "Deadlifts", instruction: "Use deadlifts for posterior-chain strength and core bracing, learning form from an experienced trainer if needed. No source count is prescribed.", duration: 0),
-            conditioningTask(id: "lattice-beginner-light-hangboard", title: "Later phase · light hangboarding", instruction: "A light 20-second hang with one foot on the floor is a source example only. Keep the support and load comfortable.", accessory: "Example only · comfortable load/support", duration: 0)
-        ])
-    )
-
-    static let reiHangboardSample = TrainingPlan(
-        id: "rei.hangboard-sample-workout",
-        title: "REI · Hangboard Sample Workout",
-        subtitle: "Simple five-grip sample with source alternatives, recovery warning, and pain stop retained.",
-        level: "Intermediate",
-        sourceLabel: "REI Expert Advice · How to Use a Hangboard to Train for Rock Climbing",
-        sourceURL: URL(string: "https://www.rei.com/learn/expert-advice/how-to-use-a-hangboard-to-train-for-rock-climbing.html")!,
-        provenance: .adapted,
-        boardID: nil,
-        steps: numbered({
-            var steps: [WorkoutStep] = [
-                conditioningTask(id: "rei-warmup-wall", title: "Warm-up · easy climbing or traverse", instruction: "Choose 20–30 minutes of easy climbing or light traversing.", accessory: "Source alternative · 20–30 minutes", duration: 0),
-                conditioningTask(id: "rei-warmup-board", title: "Warm-up · big-hold hangs and pull-ups", instruction: "Choose 20- or 30-second dead hangs on the biggest holds, plus several sets of pull-ups.", accessory: "Source alternative · 20s or 30s hangs + several pull-up sets", duration: 0)
-            ]
-            let grips: [(title: String, target: HoldTarget, grip: GripType?)] = [
-                ("Jug", .feature(.jug), .openHand),
-                ("Three-finger pocket", .feature(.threeFingerPocket), .openHand),
-                ("Medium edge", .feature(.mediumEdge), .openHand),
-                ("Medium pinch", .prescribed(.init(label: "Medium pinch", kind: .pinch, feature: .mediumPinch)), nil),
-                ("Large sloper", .feature(.largeSlope, fallback: .roundSloper), .openHand)
-            ]
-            for (index, grip) in grips.enumerated() {
-                for rep in 1...6 {
-                    steps.append(hangStep(id: "rei-sample-\(index + 1)-rep-\(rep)", title: "\(grip.title) · rep \(rep)", instruction: "Hang for 7–10 seconds (app preset: 7 seconds) with elbows slightly bent. \(rep < 6 ? "Rest 5 seconds before the next rep." : (index < grips.count - 1 ? "After this final rep, recover for 3 minutes." : "After this final rep, do light stretching.")) Stop with pain or a twinge.\(index == 3 ? " If your board lacks a pinch, use a pinch block for this grip." : "")", accessory: rep < 6 ? "7s preset · source range 7–10s · 5s before next rep" : "7s preset · source range 7–10s · next: \(index < grips.count - 1 ? "3m recovery" : "light stretching")", active: 7, rest: rep < 6 ? 5 : 0, targets: [grip.target], gripType: grip.grip))
-                }
-                if index < grips.count - 1 {
-                    steps.append(recoveryStep(id: "rei-sample-\(index + 1)-recovery", title: "Three-minute grip recovery", duration: 180, accessory: "3m recovery"))
-                }
-            }
-            steps.append(conditioningTask(id: "rei-sample-recovery", title: "Light stretching and recovery", instruction: "Finish with light stretching and recovery. Rest a full day or two before another hard finger-training session.", accessory: "Recovery guidance · no source duration", duration: 0))
-            return steps
-        }())
-    )
-
-    /// Kept as the stable featured-plan symbol used by navigation fallbacks.
-    static let metoliusTenMinute = metoliusEntry
-
-    static let all: [TrainingPlan] = {
-        let metoliusPlans = [metoliusEntry, metoliusIntermediate, metoliusAdvanced]
-        let adaptedPlans = [
-            maxHangs,
-            forceF80,
-            forceF100,
-            evaIntHangs,
-            repeaters,
-            abrahangs,
-            horst753,
-            ladders,
-            densityHangs,
-            zlagboardEndurance,
-            latticeLiteHomeAdaptations,
-            hoopersBetaIntroductory,
-            methodRepeaters,
-            methodEMOM,
-            latticeBeginnerGuide,
-            reiHangboardSample
-        ]
-
-        #if DEBUG
-        assert(metoliusPlans.count == 3, "The Metolius guide has three routines")
-        for plan in metoliusPlans {
-            assert(plan.provenance == .adapted)
-            assert(plan.sourceURL == sourceURL)
-            assert(plan.subtitle.contains("guided task timing"))
-            assert(plan.duration == 600)
-            assert(plan.steps.count > 10)
-            assert(plan.steps.map(\.number) == Array(1...plan.steps.count))
-            assert(Set(plan.steps.map(\.id)).count == plan.steps.count)
-            assert(
-                plan.steps.allSatisfy { step in
-                    if step.phase == .rest {
-                        return step.targets.isEmpty && step.timedWorkDuration == nil
-                    }
-                    if step.id == "advanced.minute-4.task-1" {
-                        return step.phase == .conditioning
-                            && step.targets.isEmpty
-                            && step.timedWorkDuration == nil
-                            && step.segments.isEmpty
-                    }
-                    let timing = step.segments.first?.timing ?? .fixed
-                    return !step.targets.isEmpty && (
-                        timing == .fixed
-                            ? step.timedWorkDuration == step.duration
-                            : step.timedWorkDuration == nil
-                    )
-                }
-            )
-            for minute in 1...10 {
-                let cycleSteps = plan.steps.filter { $0.id.contains(".minute-\(minute).") }
-                assert(!cycleSteps.isEmpty)
-                assert(cycleSteps.reduce(0) { $0 + $1.duration } <= MetoliusCycleBuilder.cycleDuration)
-                assert(cycleSteps.reduce(0) { $0 + $1.duration } == MetoliusCycleBuilder.cycleDuration)
-            }
-        }
-        assert(adaptedPlans.allSatisfy { $0.provenance == .adapted })
-
-        let plans = metoliusPlans + adaptedPlans
-        func targetResolves(_ target: HoldTarget, on board: TrainingBoard) -> Bool {
-            if !target.holdIDs.isEmpty {
-                let boardHoldIDs = Set(board.holds.map(\.id))
-                return Set(target.holdIDs).isSubset(of: boardHoldIDs)
-            }
-            return !BoardTargetResolver.choices(for: target, on: board).isEmpty
-        }
-
-        assert(Set(plans.map(\.id)).count == plans.count)
-        for plan in plans {
-            assert(Set(plan.steps.map(\.id)).count == plan.steps.count)
-
-            if let boardID = plan.boardID {
-                assert(BoardCatalog.all.contains { $0.id == boardID })
-            } else {
-                assert(
-                    plan.steps.flatMap(\.targets).allSatisfy { $0.holdIDs.isEmpty },
-                    "Board-flexible plans must use semantic targets"
-                )
-            }
-            let candidateBoards = plan.boardID.map { [BoardCatalog.board(for: $0)] }
-                ?? BoardCatalog.all
-            let compatibleBoards = candidateBoards.filter { board in
-                plan.steps.flatMap(\.targets).allSatisfy {
-                    targetResolves($0, on: board)
-                }
-            }
-            assert(!compatibleBoards.isEmpty, "No board can run \(plan.id)")
-
-            for board in compatibleBoards {
-                for target in plan.steps.flatMap(\.targets) {
-                    assert(targetResolves(target, on: board))
-                }
-            }
-        }
-        #endif
-
-        return metoliusPlans + adaptedPlans
-    }()
 }

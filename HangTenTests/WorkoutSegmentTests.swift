@@ -2,18 +2,15 @@ import XCTest
 @testable import HangTen
 
 final class WorkoutSegmentTests: XCTestCase {
-    func testBoardHoldPreservesPhysicalSizeSeparatelyFromDisplayName() {
-        let hold = BoardHold(
+    func testPhysicalContactPreservesDepthSeparatelyFromDisplayName() {
+        let hold = PhysicalContact(
             id: "edge-21",
             name: "Left 21 mm edge",
-            shortLabel: "21E",
-            detail: "Edge",
             kind: .edge,
-            frame: HoldFrame(x: 0, y: 0, width: 1, height: 1),
-            sizeMillimeters: 21
+            depth: .range(.init(minimum: 21, maximum: 21))
         )
 
-        XCTAssertEqual(hold.sizeMillimeters, 21)
+        XCTAssertEqual(hold.depth, .range(.init(minimum: 21, maximum: 21)))
         XCTAssertEqual(hold.kind, .edge)
     }
 
@@ -26,9 +23,8 @@ final class WorkoutSegmentTests: XCTestCase {
             accessory: "20s hang · 10s rest",
             duration: 30,
             phase: .hang,
-            targets: [.kind(.edge)],
             segments: [
-                WorkoutSegment(kind: .work, target: .kind(.edge), timing: .fixed, duration: 20),
+                WorkoutSegment(kind: .work, target: .fromLegacyTargets([.kind(.edge)]), timing: .fixed, duration: 20),
                 WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: 10)
             ]
         )

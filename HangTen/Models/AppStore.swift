@@ -1,118 +1,29 @@
 import Foundation
 import Combine
 
-struct PlanHoldAssignmentGroup: Identifiable {
-    let id: String
-    let sourceLabel: String
-    let choices: [BoardTargetResolver.Choice]
-}
-
-extension TrainingPlan {
-    /// Applies the small set of source-backed choices available for these plans.
-    func configuredForSetup(reiWarmupID: String, hooperRound4Count: Int, hooperRound5Count: Int) -> TrainingPlan {
-        guard id == "rei.hangboard-sample-workout" || id == "hoopers-beta.introductory-home-hangboard" else { return self }
-        let selectedSteps = steps.filter { step in
-            if id == "rei.hangboard-sample-workout",
-               (step.id == "rei-warmup-wall" || step.id == "rei-warmup-board") {
-                return step.id == reiWarmupID
-            }
-            if id == "hoopers-beta.introductory-home-hangboard",
-               step.id.hasPrefix("hoopers-intro-round-4-set-4-") {
-                return hooperRound4Count == 4
-            }
-            if id == "hoopers-beta.introductory-home-hangboard",
-               step.id.hasPrefix("hoopers-intro-round-5-set-") {
-                let parts = step.id.split(separator: "-")
-                guard parts.count > 5, let set = Int(parts[5]) else { return false }
-                return set <= hooperRound5Count
-            }
-            return true
-        }
-        let numberedSteps = selectedSteps.enumerated().map { index, step in step.withNumber(index + 1) }
-        return TrainingPlan(id: id, title: title, subtitle: subtitle, level: level,
-                            sourceLabel: sourceLabel, sourceURL: sourceURL, provenance: provenance,
-                            boardID: boardID, steps: numberedSteps)
-    }
-
-    /// Distinct physical choices required by this plan on the given board.
-    /// Repeated prescriptions share a row, including their left/right variants.
-    func holdAssignmentGroups(on board: TrainingBoard) -> [PlanHoldAssignmentGroup] {
-        guard provenance != .custom && boardID == nil else { return [] }
-        var seen = Set<String>()
-        return steps.flatMap(\.targets).compactMap { target in
-            guard target.holdIDs.isEmpty else { return nil }
-            let key = Self.assignmentKey(for: target)
-            guard seen.insert(key).inserted else { return nil }
-            let choices = BoardTargetResolver.choices(for: target, on: board)
-            guard !choices.isEmpty else { return nil }
-            let label = target.prescription?.label ?? target.feature?.label ?? target.kind?.label ?? "Hold"
-            return PlanHoldAssignmentGroup(id: key, sourceLabel: label, choices: choices)
-        }
-    }
-
-    /// Returns a runnable copy with selected physical IDs applied to step and segment targets.
-    func prepared(on board: TrainingBoard, selections: [String: Int] = [:]) -> TrainingPlan {
-        guard provenance != .custom && boardID == nil else { return self }
-        var choicesByTarget: [HoldTarget: [BoardTargetResolver.Choice]] = [:]
-
-        func selectedChoice(for target: HoldTarget) -> (index: Int, choice: BoardTargetResolver.Choice)? {
-            let choices = choicesByTarget[target] ?? BoardTargetResolver.choices(for: target, on: board)
-            choicesByTarget[target] = choices
-            guard !choices.isEmpty else { return nil }
-            let key = Self.assignmentKey(for: target)
-            let index = min(max(selections[key] ?? 0, 0), choices.count - 1)
-            return (index, choices[index])
-        }
-
-        func preparedTarget(_ target: HoldTarget) -> HoldTarget {
-            guard target.holdIDs.isEmpty else { return target }
-            guard let selected = selectedChoice(for: target) else { return target }
-            let ids = selected.choice.holdIDs
-            guard !ids.isEmpty else { return target }
-            var prepared = HoldTarget.ids(ids)
-            prepared.prescription = target.prescription
-            return prepared
-        }
-
-        let runnableSteps = steps.filter { $0.duration > 0 }.enumerated().map { index, step in
-            let selectedCues = step.targets.compactMap { target -> String? in
-                guard let selected = selectedChoice(for: target) else { return nil }
-                return (selected.choice.isSubstitution || selected.index > 0) ? "Using \(selected.choice.label)" : nil
-            }
-            let uniqueCues = selectedCues.reduce(into: [String]()) { cues, cue in
-                if !cues.contains(cue) { cues.append(cue) }
-            }
-            let accessory = (uniqueCues + [step.accessory]).filter { !$0.isEmpty }.joined(separator: " · ")
-            return WorkoutStep(
-                id: step.id, number: index + 1, title: step.title, instruction: step.instruction,
-                accessory: accessory, duration: step.duration, phase: step.phase,
-                targets: step.targets.map(preparedTarget),
-                segments: step.segments.map { segment in
-                    WorkoutSegment(kind: segment.kind, targets: segment.targets.map(preparedTarget),
-                                   timing: segment.timing, duration: segment.duration)
-                },
-                gripType: step.gripType, fingerConfiguration: step.fingerConfiguration,
-                timedWorkDuration: step.timedWorkDuration
-            )
-        }
-        return TrainingPlan(id: id, title: title, subtitle: subtitle, level: level,
-                            sourceLabel: sourceLabel, sourceURL: sourceURL, provenance: provenance,
-                            boardID: boardID, steps: runnableSteps)
-    }
-
-    private static func assignmentKey(for target: HoldTarget) -> String {
-        if let label = target.prescription?.label { return "prescription:\(label)" }
-        if let feature = target.feature { return "feature:\(feature.rawValue)" }
-        return "kind:\(target.kind?.rawValue ?? "unknown")"
-    }
-}
-
 @MainActor
 final class AppStore: ObservableObject {
     private static let healthAuthorizationRequestedKey = "HangTen.healthAuthorizationRequested.v1"
+    private static let selectedBoardIDKey = "HangTen.selectedBoardID.v1"
     private static let favoritePlanIDsKey = "favoritePlanIDs"
+    private static let favoriteBoardIDsKey = "favoriteBoardIDs"
+    private static let planHoldSelectionsKey = "HangTen.planHoldSelections.v1"
+    private static let trainingEdgeDepthsKey = "HangTen.maxHangsDepths.v1"
 
-    @Published var selectedBoard: TrainingBoard = BoardCatalog.defaultBoard
+    private struct RememberedHoldSubstitution: Codable {
+        let requestID: PlanHoldSubstitutionRequest.ID
+        let optionID: String
+        let target: WorkoutSegmentTarget
+    }
+
+    private struct RememberedTrainingEdgeDepth: Codable {
+        let planID: String
+        let boardID: String
+        let revisionID: String
+        let depth: Double
+    }
+
+    @Published private(set) var selectedBoard: BoardRevision
     @Published private(set) var workoutHistory: WorkoutHistorySnapshot
     @Published var lastSessionTitle: String?
     @Published private(set) var sessionHistory: [WorkoutSessionRecord]
@@ -120,6 +31,7 @@ final class AppStore: ObservableObject {
     @Published private(set) var customPlans: [TrainingPlan]
     @Published private(set) var customRoutinePersistenceError: String?
     @Published private(set) var favoritePlanIDs: Set<String>
+    @Published private(set) var favoriteBoardIDs: Set<String>
     @Published private(set) var healthAuthorizationState: HealthAuthorizationState
     @Published private(set) var healthAuthorizationError: String?
     @Published private(set) var hasRequestedHealthAuthorization: Bool
@@ -127,33 +39,39 @@ final class AppStore: ObservableObject {
     private let defaults: UserDefaults
     private let healthKitService: any WorkoutHealthStore
     private let workoutHistoryService: WorkoutHistoryService
-    private let motherboardBluetoothService: MotherboardBluetoothService
-    private let motherboardSettingsStore: MotherboardSettingsStore
     private let workoutSessionStore: WorkoutSessionStoring
     private let customRoutineStore: CustomRoutineStoring
+    private let workoutAccessStore: WorkoutAccessStore
     private let telemetry: TelemetryDependencies
+    let purchaseManager: PurchaseManager
     private var customDefinitions: [CustomRoutineDefinition]
     private var preservesCompletionError = false
     private var healthAuthorizationErrorKind: HealthErrorKind?
 
     init(
         healthKitService: any WorkoutHealthStore = HealthKitService(),
-        motherboardBluetoothService: MotherboardBluetoothService? = nil,
-        motherboardSettingsStore: MotherboardSettingsStore? = nil,
         workoutSessionStore: WorkoutSessionStoring? = nil,
         workoutHistoryStore: (any WorkoutHistoryPersistence)? = nil,
         customRoutineStore: CustomRoutineStoring? = nil,
         defaults: UserDefaults = .standard,
+        workoutAccessStore: WorkoutAccessStore? = nil,
+        purchaseManager: PurchaseManager? = nil,
         telemetry: TelemetryDependencies = .noOp()
     ) {
         self.defaults = defaults
+        CustomRoutineStore.removeLegacyPersistence(from: defaults)
+        self.workoutAccessStore = workoutAccessStore ?? WorkoutAccessStore(defaults: defaults)
+        self.purchaseManager = purchaseManager ?? PurchaseManager()
+        let persistedBoardID = defaults.string(forKey: Self.selectedBoardIDKey)
+        selectedBoard = BoardCatalog.all.first { $0.id == persistedBoardID }
+            ?? BoardCatalog.defaultBoard
+        #if DEBUG
+        if let reviewBoardID = ProcessInfo.processInfo.environment["HANGTEN_REVIEW_BOARD_ID"],
+           let reviewBoard = BoardCatalog.all.first(where: { $0.id == reviewBoardID }) {
+            selectedBoard = reviewBoard
+        }
+        #endif
         self.healthKitService = healthKitService
-        self.motherboardBluetoothService = motherboardBluetoothService ?? MotherboardBluetoothService(
-            transport: CoreBluetoothMotherboardTransport()
-        )
-        self.motherboardSettingsStore = motherboardSettingsStore ?? MotherboardSettingsStore(
-            defaults: defaults
-        )
         self.telemetry = telemetry
 
         let resolvedCustomRoutineStore = customRoutineStore ?? CustomRoutineStore(defaults: defaults)
@@ -169,6 +87,7 @@ final class AppStore: ObservableObject {
         sessionPersistenceError = resolvedSessionStore.persistenceError
 
         favoritePlanIDs = Set(defaults.stringArray(forKey: Self.favoritePlanIDsKey) ?? [])
+        favoriteBoardIDs = Set(defaults.stringArray(forKey: Self.favoriteBoardIDsKey) ?? [])
         let hasRequestedHealthAuthorization = defaults.bool(
             forKey: Self.healthAuthorizationRequestedKey
         )
@@ -193,6 +112,18 @@ final class AppStore: ObservableObject {
             }
         }
         reloadCustomRoutines()
+    }
+
+    var workoutLaunchDecision: WorkoutLaunchDecision {
+        workoutAccessStore.launchDecision(
+            hasLifetimeEntitlement: purchaseManager.hasLifetimeEntitlement
+        )
+    }
+
+    func recordSavedWorkoutAccess() {
+        workoutAccessStore.recordSavedFreeWorkout(
+            hasLifetimeEntitlement: purchaseManager.hasLifetimeEntitlement
+        )
     }
 
     deinit {}
@@ -221,28 +152,6 @@ final class AppStore: ObservableObject {
         )
     }
 
-    convenience init(
-        healthKitService: any HealthWorkoutSaving,
-        userDefaults: UserDefaults
-    ) {
-        self.init(
-            healthKitService: HealthWorkoutStoreAdapter(healthKitService),
-            defaults: userDefaults
-        )
-    }
-
-    convenience init(
-        healthKitService: any HealthWorkoutSaving,
-        workoutSessionStore: any WorkoutSessionStoring,
-        userDefaults: UserDefaults
-    ) {
-        self.init(
-            healthKitService: HealthWorkoutStoreAdapter(healthKitService),
-            workoutSessionStore: workoutSessionStore,
-            defaults: userDefaults
-        )
-    }
-
     convenience init(userDefaults: UserDefaults) {
         self.init(defaults: userDefaults)
     }
@@ -260,9 +169,21 @@ final class AppStore: ObservableObject {
         healthAuthorizationState == .notDetermined
     }
 
+    var mostRecentSavedLoadAdjustmentKGF: Double {
+        sessionHistory.max { lhs, rhs in
+            lhs.recordedAt < rhs.recordedAt
+        }?.loadAdjustmentKGF ?? 0
+    }
+
+    var mostRecentSavedLoadAdjustmentDisplayUnit: WorkoutLoadAdjustmentDisplayUnit {
+        sessionHistory.max { lhs, rhs in
+            lhs.recordedAt < rhs.recordedAt
+        }?.loadAdjustmentDisplayUnit ?? .kilograms
+    }
+
     var plans: [TrainingPlan] {
         (PlanCatalog.all + customPlans).filter { plan in
-            isCompatible(plan, with: selectedBoard)
+            plan.boardID == nil || plan.boardID == selectedBoard.id
         }
     }
 
@@ -280,10 +201,105 @@ final class AppStore: ObservableObject {
         customDefinition(for: plan.id) != nil
     }
 
-    func selectBoard(_ board: TrainingBoard) {
+    func selectBoard(_ board: BoardRevision) {
         selectedBoard = board
+        defaults.set(board.id, forKey: Self.selectedBoardIDKey)
         guard let family = telemetryBoardFamily(for: board) else { return }
         telemetry.tracking.track(.boardSelected(family: family))
+    }
+
+    func rememberedHoldSubstitutions(
+        for prepared: PlanHoldSubstitutions.PreparedRequests
+    ) -> [PlanHoldSubstitutionRequest.ID: String] {
+        let records = loadRememberedHoldSubstitutions()
+        var selections: [PlanHoldSubstitutionRequest.ID: String] = [:]
+        for request in prepared.requests {
+            if let record = records.last(where: { record in
+                record.requestID == request.id && request.options.contains {
+                    $0.id == record.optionID && $0.target == record.target
+                }
+            }) {
+                selections[request.id] = record.optionID
+                continue
+            }
+            let legacyRecords = records.filter {
+                !$0.optionID.hasPrefix("hold:")
+                    && PlanHoldSubstitutions.currentRequestID(for: $0.requestID, in: prepared) == request.id
+            }
+            let restored = legacyRecords.map { record in
+                PlanHoldSubstitutions.legacyOptionID(record.optionID, target: record.target,
+                    requestID: record.requestID, in: prepared)
+            }
+            // Previously independent hand choices may disagree. Ask once
+            // again if any old choice cannot migrate; dropping it could hide
+            // a conflict with the old choices that still fit this board.
+            guard restored.allSatisfy({ $0 != nil }) else { continue }
+            let legacyOptions = Set(restored.compactMap { $0 })
+            if legacyOptions.count == 1 { selections[request.id] = legacyOptions.first }
+        }
+        return selections
+    }
+
+    /// Replaces only the current requests so clearing a choice is remembered
+    /// while choices for another board, plan, or prescription remain available.
+    func rememberHoldSubstitutions(
+        _ selections: [PlanHoldSubstitutionRequest.ID: String],
+        for prepared: PlanHoldSubstitutions.PreparedRequests
+    ) {
+        let requestIDs = Set(prepared.requests.map(\.id))
+        var records = loadRememberedHoldSubstitutions().filter {
+            guard let id = PlanHoldSubstitutions.currentRequestID(for: $0.requestID, in: prepared) else { return true }
+            return !requestIDs.contains(id)
+        }
+        for request in prepared.requests {
+            guard let optionID = selections[request.id],
+                  let option = request.options.first(where: { $0.id == optionID }) else { continue }
+            records.append(RememberedHoldSubstitution(requestID: request.id, optionID: option.id,
+                                                      target: option.target))
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        defaults.set(data, forKey: Self.planHoldSelectionsKey)
+    }
+
+    private func loadRememberedHoldSubstitutions() -> [RememberedHoldSubstitution] {
+        guard let data = defaults.data(forKey: Self.planHoldSelectionsKey) else { return [] }
+        return (try? JSONDecoder().decode([RememberedHoldSubstitution].self, from: data)) ?? []
+    }
+
+    func rememberedTrainingEdgeDepth(
+        for plan: TrainingPlan, on board: BoardRevision, availableDepths: [Double]
+    ) -> Double? {
+        loadRememberedTrainingEdgeDepths().last {
+            $0.planID == plan.id && $0.boardID == board.id && $0.revisionID == board.revisionID
+                && $0.depth.isFinite && availableDepths.contains($0.depth)
+        }?.depth
+    }
+
+    func rememberTrainingEdgeDepth(
+        _ depth: Double?, for plan: TrainingPlan, on board: BoardRevision, availableDepths: [Double]
+    ) {
+        if let depth {
+            guard depth.isFinite, availableDepths.contains(depth) else { return }
+        }
+        var records = loadRememberedTrainingEdgeDepths().filter {
+            $0.planID != plan.id || $0.boardID != board.id || $0.revisionID != board.revisionID
+        }
+        if let depth {
+            records.append(RememberedTrainingEdgeDepth(planID: plan.id, boardID: board.id,
+                                                       revisionID: board.revisionID, depth: depth))
+        }
+        guard let data = try? JSONEncoder().encode(records) else { return }
+        defaults.set(data, forKey: Self.trainingEdgeDepthsKey)
+    }
+
+    private func loadRememberedTrainingEdgeDepths() -> [RememberedTrainingEdgeDepth] {
+        guard let data = defaults.data(forKey: Self.trainingEdgeDepthsKey) else { return [] }
+        return (try? JSONDecoder().decode([RememberedTrainingEdgeDepth].self, from: data)) ?? []
+    }
+
+    func submitUserReport(_ report: HangTenUserReport) {
+        guard !report.message.isEmpty else { return }
+        telemetry.userReports.submit(report)
     }
 
     func customDefinition(for id: String) -> CustomRoutineDefinition? {
@@ -315,8 +331,12 @@ final class AppStore: ObservableObject {
     }
 
     func duplicateRoutine(_ plan: TrainingPlan) throws -> CustomRoutineDefinition {
+        if let definition = customDefinition(for: plan.id) {
+            _ = try customRoutineStore.plan(for: definition)
+            return CustomRoutineDraft(duplicate: definition).definition()
+        }
         let metadata = metadata(for: plan)
-        let normalizedSteps = try plan.steps.filter { $0.duration > 0 }.flatMap(WorkoutStepNormalizer.expand)
+        let normalizedSteps = try plan.steps.flatMap(WorkoutStepNormalizer.expand)
         let normalizedPlan = TrainingPlan(
             id: plan.id,
             title: plan.title,
@@ -326,7 +346,8 @@ final class AppStore: ObservableObject {
             sourceURL: plan.sourceURL,
             provenance: plan.provenance,
             boardID: plan.boardID,
-            steps: normalizedSteps
+            steps: normalizedSteps,
+            stepRepeats: plan.stepRepeats
         )
         return try CustomRoutineStore.definition(
             from: normalizedPlan,
@@ -352,6 +373,19 @@ final class AppStore: ObservableObject {
         defaults.set(favoritePlanIDs.sorted(), forKey: Self.favoritePlanIDsKey)
     }
 
+    func isFavorite(_ board: BoardRevision) -> Bool {
+        favoriteBoardIDs.contains(board.id)
+    }
+
+    func toggleFavorite(_ board: BoardRevision) {
+        if favoriteBoardIDs.contains(board.id) {
+            favoriteBoardIDs.remove(board.id)
+        } else {
+            favoriteBoardIDs.insert(board.id)
+        }
+        defaults.set(favoriteBoardIDs.sorted(), forKey: Self.favoriteBoardIDsKey)
+    }
+
     var featuredPlan: TrainingPlan? {
         #if DEBUG
         if let reviewPlanID = ProcessInfo.processInfo.environment["HANGTEN_REVIEW_PLAN_ID"],
@@ -362,30 +396,102 @@ final class AppStore: ObservableObject {
         return plans.first
     }
 
-    func board(for plan: TrainingPlan) -> TrainingBoard {
+    func board(for plan: TrainingPlan) -> BoardRevision {
         BoardCatalog.board(for: plan.boardID ?? selectedBoard.id)
     }
 
-    func holdIDs(for step: WorkoutStep, on board: TrainingBoard) -> Set<String> {
-        let ids = step.targets.flatMap { BoardTargetResolver.resolveHoldIDs(for: $0, on: board) }
-        return Set(ids)
+    func contactIDs(for step: WorkoutStep, on board: BoardRevision) -> Set<String> {
+        let candidates = handResolutionCandidates(for: step, on: board)
+        return Set(candidates.flatMap { candidate in
+            let tasks = candidate.segments.lazy.compactMap { $0.target?.planTasks }.first
+            let firstHand = tasks?.first?.first
+            if tasks?.first?.count == 1, firstHand?.side == nil {
+                // Plan previews have no athlete-selected side yet. Show the
+                // hold that either hand could use for an unsided one-arm task.
+                return [WorkoutSide.left, .right].flatMap { side in
+                    WorkoutHighlightResolver.contactIDs(
+                        for: candidate,
+                        on: board,
+                        selectedHandSide: side
+                    )
+                }
+            }
+            return WorkoutHighlightResolver.contactIDs(for: candidate, on: board)
+        })
     }
 
-    func usesFallbackMapping(_ plan: TrainingPlan, on board: TrainingBoard) -> Bool {
-        plan.steps.flatMap(\.targets).contains { target in
-            guard let feature = target.feature,
-                  !target.fallbackFeatures.isEmpty else { return false }
-            let hasExactMatch = board.holds.contains { $0.features?.contains(feature) == true }
-            return !hasExactMatch && !BoardTargetResolver.resolveHoldIDs(for: target, on: board).isEmpty
+    func isIncompatible(_ plan: TrainingPlan, on board: BoardRevision) -> Bool {
+        plan.steps.contains { step in
+            if WorkoutSessionHandResolver.stepNeedsHandResolution(
+                step,
+                boardIsOneHanded: board.isOneHanded
+            ) {
+                // Alternate / left / right need both unilateral sides independently
+                // resolvable. Both hands is also compatible when its materialization
+                // yields at least one contact (paired holds on a two-hand board, one
+                // hold on a one-hand board).
+                let sidesResolve = [WorkoutSide.left, .right].allSatisfy { side in
+                    guard let resolved = step.resolvingEitherHand(
+                        selectedHandSide: side,
+                        boardIsOneHanded: board.isOneHanded
+                    ) else {
+                        return false
+                    }
+                    return resolved.workRequirements.allSatisfy { target in
+                        (try? ContactResolver.resolve(target, step: resolved, board: board)) != nil
+                    }
+                }
+                let both = WorkoutSessionHandResolver.materialized(
+                    step,
+                    preference: .both,
+                    boardIsOneHanded: board.isOneHanded
+                )
+                let bothResolves = !((try? ContactResolver.resolve(
+                    both.workRequirements,
+                    step: both,
+                    board: board
+                )) ?? []).isEmpty
+                return !(sidesResolve || bothResolves)
+            }
+            return step.segments.contains { segment in
+                guard segment.kind == .work, let target = segment.target else { return false }
+                switch target {
+                case .selfSelected:
+                    return false
+                case .requirements(let requirements):
+                    return requirements.contains {
+                        (try? ContactResolver.resolve($0, step: step, board: board)) == nil
+                    }
+                case .tasks(let tasks):
+                    return (try? ContactResolver.resolve(tasks, step: step, board: board)) == nil
+                }
+            }
         }
     }
 
-    private func isCompatible(_ plan: TrainingPlan, with board: TrainingBoard) -> Bool {
-        guard plan.boardID == nil || plan.boardID == board.id else { return false }
-
-        return plan.steps
-            .flatMap(\.targets)
-            .allSatisfy { !BoardTargetResolver.choices(for: $0, on: board).isEmpty }
+    /// Left/right unilateral materializations plus the both-mode
+    /// materialization (paired holds on two-hand boards, one hold on one-hand
+    /// boards) when the step still needs a start-of-session hand preference on
+    /// this board.
+    private func handResolutionCandidates(
+        for step: WorkoutStep,
+        on board: BoardRevision
+    ) -> [WorkoutStep] {
+        guard WorkoutSessionHandResolver.stepNeedsHandResolution(
+            step,
+            boardIsOneHanded: board.isOneHanded
+        ) else {
+            return [step]
+        }
+        let leftRight = [WorkoutSide.left, .right].compactMap {
+            step.resolvingEitherHand(selectedHandSide: $0, boardIsOneHanded: board.isOneHanded)
+        }
+        let both = WorkoutSessionHandResolver.materialized(
+            step,
+            preference: .both,
+            boardIsOneHanded: board.isOneHanded
+        )
+        return leftRight + [both]
     }
 
     private func reloadCustomRoutines() {
@@ -418,16 +524,27 @@ final class AppStore: ObservableObject {
 
     func markSessionComplete(
         _ plan: TrainingPlan,
-        board: TrainingBoard,
+        board: BoardRevision,
         stopwatchDurations: [WorkoutActivitySegmentKey: TimeInterval],
         startDate: Date,
         endDate: Date,
-        session: WorkoutSessionRecord? = nil
+        selectedHandSide: WorkoutSide? = nil,
+        handPreference: WorkoutSessionHandPreference? = nil,
+        sessionSteps: [WorkoutStep]? = nil,
+        performedTaskIndicesByStepID: [String: Set<Int>]? = nil,
+        selectedTaskSidesByStepID: [String: [Int: WorkoutSide]]? = nil,
+        session: WorkoutSessionRecord? = nil,
+        elapsed: TimeInterval? = nil,
+        activityIntervals: [Range<TimeInterval>]? = nil
     ) {
         if let session {
             workoutSessionStore.append(session) { [weak self] result in
                 Task { @MainActor [weak self] in
-                    self?.recordSessionPersistence(result)
+                    guard let self else { return }
+                    self.recordSessionPersistence(result)
+                    if case .success = result {
+                        self.recordSavedWorkoutAccess()
+                    }
                 }
             }
         }
@@ -443,17 +560,20 @@ final class AppStore: ObservableObject {
                 for: plan,
                 on: board,
                 stopwatchDurations: stopwatchDurations,
-                stepMeasurements: session?.steps ?? []
+                selectedHandSide: selectedHandSide,
+                handPreference: handPreference,
+                sessionSteps: sessionSteps,
+                performedTaskIndicesByStepID: performedTaskIndicesByStepID,
+                selectedTaskSidesByStepID: selectedTaskSidesByStepID,
+                stepMeasurements: session?.steps ?? [],
+                elapsed: elapsed,
+                activityIntervals: activityIntervals
             )
-            if hasRequestedHealthAuthorization {
-                activityContext = PendingWorkoutActivityContext(
-                    boardID: board.id,
-                    boardName: board.name,
-                    activityMetadata: activityMetadata
-                )
-            } else {
-                activityContext = nil
-            }
+            activityContext = PendingWorkoutActivityContext(
+                boardID: board.id,
+                boardName: board.name,
+                activityMetadata: activityMetadata
+            )
             recordingErrorMessage = nil
         } catch {
             activityContext = nil
@@ -485,6 +605,9 @@ final class AppStore: ObservableObject {
         _ plan: TrainingPlan,
         startDate: Date,
         endDate: Date,
+        selectedHandSide: WorkoutSide? = nil,
+        handPreference: WorkoutSessionHandPreference? = nil,
+        sessionSteps: [WorkoutStep]? = nil,
         session: WorkoutSessionRecord? = nil
     ) {
         markSessionComplete(
@@ -493,8 +616,49 @@ final class AppStore: ObservableObject {
             stopwatchDurations: [:],
             startDate: startDate,
             endDate: endDate,
+            selectedHandSide: selectedHandSide,
+            handPreference: handPreference,
+            sessionSteps: sessionSteps,
             session: session
         )
+    }
+
+    /// Saves a scale-only Freeform session through the existing session and
+    /// workout-history stores. No board, hand, grip, or prescription context is
+    /// fabricated for HealthKit.
+    func saveFreeformSession(_ session: WorkoutSessionRecord) {
+        workoutSessionStore.append(session) { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.recordSessionPersistence(result)
+                if case .success = result {
+                    self.recordSavedWorkoutAccess()
+                }
+            }
+        }
+        sessionHistory = workoutSessionStore.sessions
+        lastSessionTitle = session.planTitle
+        setHealthAuthorizationError(nil, kind: nil)
+        preservesCompletionError = false
+
+        if hasRequestedHealthAuthorization {
+            workoutHistory = WorkoutHistorySnapshot(
+                entries: workoutHistory.entries,
+                source: .syncing
+            )
+        }
+        workoutHistoryService.recordCompletion(
+            planTitle: session.planTitle,
+            startDate: session.startDate,
+            endDate: session.endDate,
+            activityContext: nil,
+            shouldUploadToHealthKit: true
+        ) { [weak self] in
+            self?.publishWorkoutHistory(
+                errorContext: .completion,
+                recordingErrorMessage: nil
+            )
+        }
     }
 
     func refreshHealthAuthorization() {
@@ -617,7 +781,7 @@ final class AppStore: ObservableObject {
     }
 
     private func telemetryBoardFamily(
-        for board: TrainingBoard
+        for board: BoardRevision
     ) -> HangTenTelemetryEvent.BoardFamily? {
         let normalizedBoardID = board.id.replacingOccurrences(of: "-", with: "_")
 

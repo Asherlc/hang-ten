@@ -120,10 +120,14 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         let manager = FakeCentralManager()
         let transport = CoreBluetoothMotherboardTransport { _ in manager }
         let peripheral = FakeMotherboardPeripheral(name: "Scale")
-        var discoveredDevices: [MotherboardDiscoveredDevice] = []
+        var receivedAdvertisement: (
+            device: MotherboardDiscoveredDevice,
+            advertisement: ForceSensorAdvertisement,
+            receivedAt: Date
+        )?
         transport.eventHandler = { event in
-            guard case .discovered(let device) = event else { return }
-            discoveredDevices.append(device)
+            guard case .advertisement(let device, let advertisement, let receivedAt) = event else { return }
+            receivedAdvertisement = (device, advertisement, receivedAt)
         }
 
         transport.configure(profile: .whC06)
@@ -132,12 +136,194 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
             peripheral,
             to: transport,
             advertisementData: [
-                CBAdvertisementDataManufacturerDataKey: Data([0x00, 0x01, 0, 1, 2, 3])
+                CBAdvertisementDataManufacturerDataKey: Data([
+                    0x00, 0x01,
+                    0x02, 0x03, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                    0x01, 0x00, 0x00, 0x01, 0xF4, 0x01, 0x9B, 0x92
+                ])
             ]
         )
 
         XCTAssertNil(manager.scannedServiceUUIDs)
-        XCTAssertEqual(try XCTUnwrap(discoveredDevices.first).profile, .whC06)
+        XCTAssertEqual(
+            manager.scannedOptions?[CBCentralManagerScanOptionAllowDuplicatesKey] as? Bool,
+            true
+        )
+        let capturedAdvertisement = try XCTUnwrap(receivedAdvertisement)
+        XCTAssertEqual(capturedAdvertisement.device.id, peripheral.deviceID)
+        XCTAssertEqual(capturedAdvertisement.device.profile, .whC06)
+        XCTAssertEqual(capturedAdvertisement.advertisement.manufacturerData, [
+            ForceSensorManufacturerData(
+                companyIdentifier: 0x0100,
+                payload: Data([
+                    0x02, 0x03, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                    0x01, 0x00, 0x00, 0x01, 0xF4, 0x01, 0x9B, 0x92
+                ])
+            )
+        ])
+    }
+
+    func testServiceSelectsWHC06TransportAndStreamsCapturedAdvertisement() throws {
+        let manager = FakeCentralManager()
+        let transport = CoreBluetoothMotherboardTransport { _ in manager }
+        let service = MotherboardBluetoothService(transport: transport)
+        let peripheral = FakeMotherboardPeripheral(name: nil)
+        defer { service.disconnect() }
+
+        service.connect(profile: .whC06)
+
+        XCTAssertGreaterThan(manager.scanCount, 0)
+        XCTAssertNil(manager.scannedServiceUUIDs)
+        XCTAssertEqual(
+            manager.scannedOptions?[CBCentralManagerScanOptionAllowDuplicatesKey] as? Bool,
+            true
+        )
+
+        // Captured WH-C06 advertisement: little-endian company ID, then its payload.
+        deliverDiscovery(
+            peripheral,
+            to: transport,
+            advertisementData: [CBAdvertisementDataManufacturerDataKey: Data([
+                0x00, 0x01,
+                0x02, 0x03, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                0x01, 0x00, 0x00, 0x01, 0xF4, 0x01, 0x9B, 0x92, 0x00, 0x00
+            ])]
+        )
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(service.connectedDeviceID, peripheral.deviceID)
+        XCTAssertEqual(service.connectedProfile, .whC06)
+        XCTAssertEqual(try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF, 0)
+        XCTAssertTrue(manager.connectedPeripherals.isEmpty)
+    }
+
+    func testExplicitWHC06SelectionStreamsUnitZeroAdvertisementWithoutCapturedFingerprint() throws {
+        let manager = FakeCentralManager()
+        let transport = CoreBluetoothMotherboardTransport { _ in manager }
+        let service = MotherboardBluetoothService(transport: transport)
+        let peripheral = FakeMotherboardPeripheral(name: "Scale")
+        defer { service.disconnect() }
+
+        service.connect(profile: .whC06)
+        deliverDiscovery(
+            peripheral,
+            to: transport,
+            advertisementData: [CBAdvertisementDataManufacturerDataKey: Data([
+                0x00, 0x01,
+                0x99, 0x88, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                0x01, 0x07, 0xD0, 0x01, 0xF4, 0x00
+            ])]
+        )
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(service.connectedDeviceID, peripheral.deviceID)
+        XCTAssertEqual(service.connectedProfile, .whC06)
+        XCTAssertEqual(
+            try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF,
+            9.071_847_4,
+            accuracy: 0.000_000_001
+        )
+        XCTAssertTrue(manager.connectedPeripherals.isEmpty)
+    }
+
+    func testAutomaticScanUsesIFB7LocalNameWhenPeripheralNameIsStale() throws {
+        let manager = FakeCentralManager()
+        let transport = CoreBluetoothMotherboardTransport { _ in manager }
+        let service = MotherboardBluetoothService(transport: transport)
+        let peripheral = FakeMotherboardPeripheral(name: "Stale cached name")
+        defer { service.disconnect() }
+
+        service.connect(profile: .automatic)
+        deliverDiscovery(
+            peripheral,
+            to: transport,
+            advertisementData: [
+                CBAdvertisementDataLocalNameKey: "IF_B7",
+                CBAdvertisementDataManufacturerDataKey: Data([
+                    0x00, 0x01,
+                    0x99, 0x88, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                    0x01, 0x0A, 0x28, 0x01, 0xF4, 0x01
+                ])
+            ]
+        )
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(service.connectedDeviceID, peripheral.deviceID)
+        XCTAssertEqual(service.connectedProfile, .whC06)
+        XCTAssertEqual(try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF, 26, accuracy: 0.000_001)
+        XCTAssertTrue(manager.connectedPeripherals.isEmpty)
+    }
+
+    func testAutomaticScanPrefersCurrentNonWHC06LocalNameOverStaleIFB7PeripheralName() {
+        let manager = FakeCentralManager()
+        let transport = CoreBluetoothMotherboardTransport { _ in manager }
+        let service = MotherboardBluetoothService(transport: transport)
+        let peripheral = FakeMotherboardPeripheral(name: "IF_B7")
+        defer { service.disconnect() }
+
+        service.connect(profile: .automatic)
+        deliverDiscovery(
+            peripheral,
+            to: transport,
+            advertisementData: [
+                CBAdvertisementDataLocalNameKey: "HLK-LD2410B",
+                CBAdvertisementDataManufacturerDataKey: Data([
+                    0x00, 0x01,
+                    0x99, 0x88, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                    0x01, 0x0A, 0x28, 0x01, 0xF4, 0x01
+                ])
+            ]
+        )
+
+        XCTAssertEqual(service.state, .scanning)
+        XCTAssertNil(service.connectedDeviceID)
+        XCTAssertNil(service.connectedProfile)
+        XCTAssertNil(service.latestMeasurement)
+    }
+
+    func testAutomaticScanIgnoresLD2410BThenStreamsTheResolvedWHC06Advertisement() throws {
+        let manager = FakeCentralManager()
+        let transport = CoreBluetoothMotherboardTransport { _ in manager }
+        let service = MotherboardBluetoothService(transport: transport)
+        let radar = FakeMotherboardPeripheral(name: "HLK-LD2410B")
+        let scale = FakeMotherboardPeripheral(name: "Scale")
+        defer { service.disconnect() }
+
+        service.connect(profile: .automatic)
+
+        XCTAssertNil(manager.scannedServiceUUIDs)
+        XCTAssertEqual(
+            manager.scannedOptions?[CBCentralManagerScanOptionAllowDuplicatesKey] as? Bool,
+            true
+        )
+
+        deliverDiscovery(
+            radar,
+            to: transport,
+            advertisementData: [CBAdvertisementDataManufacturerDataKey: Data([
+                0x00, 0x01,
+                0x07, 0x01, 0x16, 0x15, 0x09, 0x22, 0x00, 0xBE, 0x8D, 0xED, 0xEE, 0x56, 0x00
+            ])]
+        )
+
+        XCTAssertEqual(service.state, .scanning)
+        XCTAssertNil(service.connectedProfile)
+
+        deliverDiscovery(
+            scale,
+            to: transport,
+            advertisementData: [CBAdvertisementDataManufacturerDataKey: Data([
+                0x00, 0x01,
+                0x02, 0x03, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A,
+                0x01, 0x00, 0x00, 0x01, 0xF4, 0x01, 0x9B, 0x92, 0x00, 0x00
+            ])]
+        )
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(service.connectedDeviceID, scale.deviceID)
+        XCTAssertEqual(service.connectedProfile, .whC06)
+        XCTAssertEqual(try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF, 0)
+        XCTAssertTrue(manager.connectedPeripherals.isEmpty)
     }
 
     func testConnectCalibratesBeforeStartingThirtyHertzStream() {
@@ -183,27 +369,190 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         XCTAssertEqual(service.connectedProfile, .progressor)
         XCTAssertEqual(transport.commands, [Data([0x65])])
 
+        var batch: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { batch.append($0) }
+        defer { observation.cancel() }
+        let wallDate = Date(timeIntervalSince1970: 1_234)
+        let beforeReception = WorkoutClock.monotonicTime
         transport.emit(.notification(Data([
             0x01, 0x10,
             0x00, 0x00, 0x48, 0x41, 0x40, 0x42, 0x0F, 0x00,
             0x00, 0x00, 0x00, 0x3F, 0xD0, 0x12, 0x13, 0x00
-        ]), Date(timeIntervalSince1970: 1_234)))
+        ]), wallDate))
 
         let measurement = try XCTUnwrap(service.latestMeasurement)
+        XCTAssertEqual(batch.count, 2)
+        let first = try XCTUnwrap(batch.first)
+        XCTAssertGreaterThanOrEqual(first.receivedAtUptime, beforeReception)
+        XCTAssertLessThanOrEqual(first.receivedAtUptime, WorkoutClock.monotonicTime)
+        XCTAssertTrue(batch.allSatisfy { $0.receivedAtUptime == first.receivedAtUptime })
+        XCTAssertTrue(batch.allSatisfy { $0.measurement.timestamp == wallDate })
+        XCTAssertEqual(batch.last?.measurement, measurement)
         XCTAssertEqual(measurement.aggregateLoadKGF, 0.5, accuracy: 0.000_001)
         XCTAssertEqual(measurement.sensorLoadsKGF, [])
         XCTAssertNil(service.batteryValue)
     }
 
-    func testUnsupportedProfileFailsBeforeScanning() {
+    func testWHC06AdvertisementStartsStreamingWithoutGATTAndRoutesEverySample() throws {
         let transport = FakeMotherboardTransport()
         let service = MotherboardBluetoothService(transport: transport)
+        let deviceID = UUID()
 
         service.connect(profile: .whC06)
+        transport.emit(.advertisement(
+            MotherboardDiscoveredDevice(id: deviceID, name: "Scale", profile: .whC06),
+            ForceSensorAdvertisement(
+                name: "Scale",
+                serviceUUIDs: [],
+                manufacturerData: [
+                    ForceSensorManufacturerData(
+                        companyIdentifier: 0x0100,
+                        payload: whC06Payload(loadHundredthsKGF: 0x04D2)
+                    )
+                ]
+            ),
+            Date(timeIntervalSince1970: 1_234)
+        ))
 
-        XCTAssertEqual(service.state, .failed)
-        XCTAssertEqual(service.lastError, "WH-C06 is not available yet.")
-        XCTAssertEqual(transport.startScanCount, 0)
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(service.connectedDeviceID, deviceID)
+        XCTAssertEqual(service.connectedProfile, .whC06)
+        XCTAssertEqual(service.latestMeasurement?.aggregateLoadKGF, 12.34)
+        XCTAssertEqual(service.latestMeasurement?.timestamp, Date(timeIntervalSince1970: 1_234))
+        XCTAssertEqual(service.latestMeasurement?.sampleNumber, 1)
+        XCTAssertEqual(transport.connectCount, 0)
+        XCTAssertFalse(transport.operations.contains("stopScan"))
+
+        transport.emit(.advertisement(
+            MotherboardDiscoveredDevice(id: deviceID, name: "Scale", profile: .whC06),
+            ForceSensorAdvertisement(
+                name: "Scale",
+                serviceUUIDs: [],
+                manufacturerData: [
+                    ForceSensorManufacturerData(
+                        companyIdentifier: 0x0100,
+                        payload: whC06Payload(loadHundredthsKGF: 0x01C8)
+                    )
+                ]
+            ),
+            Date(timeIntervalSince1970: 1_235)
+        ))
+
+        let subsequentMeasurement = try XCTUnwrap(service.latestMeasurement)
+        XCTAssertEqual(subsequentMeasurement.aggregateLoadKGF, 4.56, accuracy: 0.000_001)
+        XCTAssertEqual(subsequentMeasurement.timestamp, Date(timeIntervalSince1970: 1_235))
+        XCTAssertEqual(subsequentMeasurement.sampleNumber, 2)
+    }
+
+    func testWHC06SoftwareTareOffsetsAdvertisementMeasurements() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport, tareSampleCount: 3)
+        let device = MotherboardDiscoveredDevice(id: UUID(), name: "Scale", profile: .whC06)
+
+        service.connect(profile: .whC06)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 1_000)
+
+        service.tare()
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 100)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 200)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 300)
+
+        XCTAssertFalse(service.isTaring)
+        XCTAssertEqual(service.tareCompletionCount, 1)
+
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 500)
+        XCTAssertEqual(try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF, 3, accuracy: 0.000_001)
+
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 100)
+        XCTAssertEqual(try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF, 0, accuracy: 0.000_001)
+    }
+
+    func testWHC06SoftwareRetareReplacesAHigherAdvertisementBaseline() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport, tareSampleCount: 3)
+        let device = MotherboardDiscoveredDevice(id: UUID(), name: "Scale", profile: .whC06)
+
+        service.connect(profile: .whC06)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 1_000)
+
+        service.tare()
+        for _ in 0..<3 {
+            emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 300)
+        }
+
+        service.tare()
+        for _ in 0..<3 {
+            emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 100)
+        }
+
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 200)
+        XCTAssertEqual(try XCTUnwrap(service.latestMeasurement).aggregateLoadKGF, 1, accuracy: 0.000_001)
+    }
+
+    func testWHC06AdvertisementStreamRescansAndResumesAfterLivenessExpiry() async throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(
+            transport: transport,
+            timeouts: .init(scan: 0.01, connect: 1, calibration: 1, streamAcknowledgement: 1),
+            advertisementLivenessTimeout: 0.01
+        )
+        let device = MotherboardDiscoveredDevice(
+            id: UUID(),
+            name: "Scale",
+            profile: .genericWHC06
+        )
+
+        service.connect(profile: .genericWHC06)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 1_000)
+
+        XCTAssertEqual(service.state, .streaming)
+        try await waitForService("WH-C06 advertisement recovery scan") {
+            service.state == .scanning
+        }
+
+        XCTAssertEqual(transport.startScanCount, 2)
+        try await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertEqual(service.state, .scanning)
+        XCTAssertNil(service.connectedDeviceID)
+        XCTAssertNil(service.connectedProfile)
+        XCTAssertNil(service.latestMeasurement)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 200)
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(service.connectedDeviceID, device.id)
+        XCTAssertEqual(service.latestMeasurement?.aggregateLoadKGF, 2)
+        XCTAssertNil(service.lastError)
+    }
+
+    func testWHC06UserDisconnectDuringLivenessRecoveryScanRemainsTerminal() async throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(
+            transport: transport,
+            timeouts: .init(scan: 0.01, connect: 1, calibration: 1, streamAcknowledgement: 1),
+            advertisementLivenessTimeout: 0.01
+        )
+        let device = MotherboardDiscoveredDevice(
+            id: UUID(),
+            name: "Scale",
+            profile: .genericWHC06
+        )
+
+        service.connect(profile: .genericWHC06)
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 1_000)
+        try await waitForService("WH-C06 advertisement recovery scan") {
+            service.state == .scanning
+        }
+
+        service.disconnect()
+        try await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertEqual(service.state, .disconnected)
+        XCTAssertEqual(transport.startScanCount, 2)
+        XCTAssertEqual(Array(transport.operations.suffix(3)), ["stopScan", "notify:off", "disconnect"])
+        emitWHC06Advertisement(on: transport, from: device, loadHundredthsKGF: 200)
+        XCTAssertEqual(service.state, .disconnected)
+        XCTAssertNil(service.latestMeasurement)
     }
 
     func testProgressorTareUsesTheAuditedHardwareCommandWithoutStartingSoftwareTare() {
@@ -1091,6 +1440,35 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         transport.emit(.notificationsReady)
     }
 
+    private func emitWHC06Advertisement(
+        on transport: FakeMotherboardTransport,
+        from device: MotherboardDiscoveredDevice,
+        loadHundredthsKGF: UInt16
+    ) {
+        transport.emit(.advertisement(
+            device,
+            ForceSensorAdvertisement(
+                name: device.name,
+                serviceUUIDs: [],
+                manufacturerData: [
+                    ForceSensorManufacturerData(
+                        companyIdentifier: WHC06ProtocolAdapter.companyIdentifier,
+                        payload: whC06Payload(loadHundredthsKGF: loadHundredthsKGF)
+                    )
+                ]
+            ),
+            Date()
+        ))
+    }
+
+    private func whC06Payload(loadHundredthsKGF: UInt16) -> Data {
+        Data([
+            0x02, 0x03, 0x11, 0x2A, 0xC0, 0x19, 0x11, 0x24, 0x9A, 0x01,
+            UInt8(loadHundredthsKGF >> 8), UInt8(loadHundredthsKGF & 0x00FF),
+            0x01, 0xF4, 0x01, 0x9B, 0x92
+        ])
+    }
+
     private func emitCompleteCalibration(
         on transport: FakeMotherboardTransport,
         massKGF: ((Int, Int) -> String)? = nil
@@ -1250,11 +1628,13 @@ private final class FakeCentralManager: MotherboardCentralManaging {
     var state: CBManagerState = .poweredOn
     var scanCount = 0
     var scannedServiceUUIDs: [CBUUID]?
+    var scannedOptions: [String: Any]?
     var connectedPeripherals: [MotherboardPeripheralManaging] = []
 
     func scanForPeripherals(withServices serviceUUIDs: [CBUUID]?, options: [String: Any]?) {
         scanCount += 1
         scannedServiceUUIDs = serviceUUIDs
+        scannedOptions = options
     }
 
     func stopScan() {}

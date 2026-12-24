@@ -29,6 +29,20 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "AE0000000000000000000009"
+               BuildableName = "HangTenUITests.xctest"
+               BlueprintName = "HangTenUITests"
+               ReferencedContainer = "container:HangTen.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "EE0000000000000000000002"
                BuildableName = "HangTenTests.xctest"
                BlueprintName = "HangTenTests"
@@ -46,12 +60,23 @@
       <Testables>
          <TestableReference
             skipped = "NO"
-            parallelizable = "YES">
+            parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "EE0000000000000000000002"
                BuildableName = "HangTenTests.xctest"
                BlueprintName = "HangTenTests"
+               ReferencedContainer = "container:HangTen.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "AE0000000000000000000009"
+               BuildableName = "HangTenUITests.xctest"
+               BlueprintName = "HangTenUITests"
                ReferencedContainer = "container:HangTen.xcodeproj">
             </BuildableReference>
          </TestableReference>
@@ -65,6 +90,9 @@
             ReferencedContainer = "container:HangTen.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
+      <StoreKitConfigurationFileReference
+         identifier = "../HangTen/Resources/HangTen.storekit">
+      </StoreKitConfigurationFileReference>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -86,6 +114,9 @@
             ReferencedContainer = "container:HangTen.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <StoreKitConfigurationFileReference
+         identifier = "../HangTen/Resources/HangTen.storekit">
+      </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

@@ -1,0 +1,29 @@
+name: Set up Metal compiler
+description: Ensure the installed Metal compiler is selected for Xcode builds
+runs:
+  using: composite
+  steps:
+    - name: Ensure Metal compiler is available
+      shell: bash
+      run: |
+        set -euo pipefail
+        if xcrun metal -v; then
+          exit 0
+        fi
+
+        xcodebuild -downloadComponent MetalToolchain
+        metal_toolchain="$(xcodebuild -showComponent MetalToolchain -json | python3 -c '
+        import json, sys
+        component = json.load(sys.stdin)
+        identifier = component.get("toolchainIdentifier", "")
+        if component.get("status") != "installed" or not identifier.startswith("com.apple.dt.toolchain.Metal."):
+            raise SystemExit("Xcode did not report an installed Metal toolchain identifier")
+        if any(character.isspace() for character in identifier):
+            raise SystemExit("Invalid Metal toolchain identifier")
+        print(identifier)
+        ')"
+        export TOOLCHAINS="$metal_toolchain,com.apple.dt.toolchain.XcodeDefault"
+        xcrun --kill-cache
+        xcrun metal -v
+        xcrun swift --version
+        printf 'XCTEST_TOOLCHAIN=%s\n' "$metal_toolchain" >> "$GITHUB_ENV"

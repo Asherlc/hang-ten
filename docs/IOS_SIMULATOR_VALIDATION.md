@@ -1,55 +1,44 @@
 # Isolated iOS Simulator validation
 
-Conductor can run several agents against the same Mac simultaneously. A device
+Paseo can run several agents against the same Mac simultaneously. A device
 addressed as `booted` is therefore shared mutable state: another agent can
 install a different build under the same bundle ID while a review is in
 progress. Hang Ten validation must use a dedicated device and its explicit
 UUID for every command.
-
-## Workbench handoff boundary
-
-The browser suite's **Validate** tool accepts only an explicit UUID from the
-caller and formats copyable build, install, launch, and screenshot commands.
-It does not create, delete, boot, erase, or archive simulators, and it never
-commits, pushes, or synchronizes remotely. Before entering a UUID in the
-browser, create and record the dedicated simulator under this ownership
-contract. The caller is responsible for booting, reviewing, and cleaning up
-that exact UUID; never substitute `booted` or another workspace's device.
 
 ## Create and identify a dedicated device
 
 Inspect available identifiers:
 
 ```sh
-xcrun simctl list devicetypes
-xcrun simctl list runtimes
+rtk proxy xcrun simctl list devicetypes
+rtk proxy xcrun simctl list runtimes
 ```
 
 Create a uniquely named device using identifiers copied from those lists. The
-name must begin with the exact workspace marker `Hang Ten Conductor
-$CONDUCTOR_WORKSPACE_NAME`, and its UUID must be recorded before any boot or
+name must begin with the exact workspace marker `Hang Ten Paseo
+$workspace_name`, and its UUID must be recorded before any boot or
 build work:
 
 ```zsh
 set -euo pipefail
 
-workspace_path="$PWD"
-workspace_name="$CONDUCTOR_WORKSPACE_NAME"
+workspace_path="${PASEO_WORKTREE_PATH:-$PWD}"
+workspace_name="${workspace_path:t}"
 test -n "$workspace_name"
 mkdir -p "$workspace_path/.context"
-manifest="$workspace_path/.context/conductor-owned-simulators"
-pending_manifest="$workspace_path/.context/conductor-pending-simulators"
-simulator_name="Hang Ten Conductor $workspace_name Review"
-device_type_id="${DEVICE_TYPE_ID:?Set DEVICE_TYPE_ID from xcrun simctl list devicetypes}"
-runtime_id="${RUNTIME_ID:?Set RUNTIME_ID from xcrun simctl list runtimes}"
+manifest="$workspace_path/.context/paseo-owned-simulators"
+pending_manifest="$workspace_path/.context/paseo-pending-simulators"
+simulator_name="Hang Ten Paseo $workspace_name Review"
+device_type_id="${DEVICE_TYPE_ID:?Set DEVICE_TYPE_ID from rtk proxy xcrun simctl list devicetypes}"
+runtime_id="${RUNTIME_ID:?Set RUNTIME_ID from rtk proxy xcrun simctl list runtimes}"
 uuid_regex='^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$'
 pending_simulator_uuid=""
 pending_recorded_simulator_uuid=""
 
 cleanup() {
-  CONDUCTOR_WORKSPACE_PATH="$workspace_path" \
-  CONDUCTOR_WORKSPACE_NAME="$workspace_name" \
-  "$workspace_path/scripts/conductor-resource-cleanup.sh" archive
+  PASEO_WORKTREE_PATH="$workspace_path" \
+  "$workspace_path/scripts/paseo-resource-cleanup.sh" archive
 }
 remove_pending_record() {
   if [[ -z "$pending_recorded_simulator_uuid" || ! -f "$pending_manifest" ]]; then
@@ -76,7 +65,7 @@ cleanup_pending_simulator() {
     return 1
   fi
   local simulator_record simulator_name simulator_state
-  simulator_record="$(xcrun simctl list devices | awk -v uuid="$pending_simulator_uuid" '
+  simulator_record="$(rtk proxy xcrun simctl list devices | awk -v uuid="$pending_simulator_uuid" '
     {
       line = $0
       sub(/^[[:space:]]+/, "", line)
@@ -99,11 +88,11 @@ cleanup_pending_simulator() {
     }
   ')"
   IFS=$'\t' read -r simulator_name simulator_state <<< "$simulator_record"
-  if [[ -z "$simulator_record" || "$simulator_name" != "Hang Ten Conductor $workspace_name "* ]]; then
+  if [[ -z "$simulator_record" || "$simulator_name" != "Hang Ten Paseo $workspace_name "* ]]; then
     printf 'pending simulator %s failed exact UUID/name ownership check\n' "$pending_simulator_uuid" >&2
     return 1
   fi
-  if ! xcrun simctl delete "$pending_simulator_uuid"; then
+  if ! rtk proxy xcrun simctl delete "$pending_simulator_uuid"; then
     printf 'failed to delete pending simulator %s\n' "$pending_simulator_uuid" >&2
     return 1
   fi
@@ -127,9 +116,13 @@ cleanup_on_exit() {
   fi
   artifact_cleanup_status=0
   rm -rf "$workspace_path/.context/DerivedData" \
-    "$workspace_path/.context/HangTenTests.xcresult" \
     "$workspace_path/.context/workout-raw.png" \
     "$workspace_path/.context/workout-landscape.png" || artifact_cleanup_status=$?
+  if [[ -e "$workspace_path/.context/DerivedData" ||
+        -e "$workspace_path/.context/workout-raw.png" ||
+        -e "$workspace_path/.context/workout-landscape.png" ]]; then
+    artifact_cleanup_status=1
+  fi
   if (( cleanup_status == 0 && artifact_cleanup_status != 0 )); then
     cleanup_status=$artifact_cleanup_status
   fi
@@ -146,7 +139,7 @@ trap cleanup_on_exit EXIT
 trap 'signal_exit 130' INT
 trap 'signal_exit 143' TERM
 
-pending_simulator_uuid="$(xcrun simctl create "$simulator_name" "$device_type_id" "$runtime_id")"
+pending_simulator_uuid="$(rtk proxy xcrun simctl create "$simulator_name" "$device_type_id" "$runtime_id")"
 if [[ -z "$pending_simulator_uuid" || ! "$pending_simulator_uuid" =~ $uuid_regex ]]; then
   printf 'simctl create returned invalid simulator UUID: %s\n' "$pending_simulator_uuid" >&2
   exit 1
@@ -175,11 +168,11 @@ names carry this workspace's exact marker. It keeps pending simulator records
 until archive cleanup succeeds.
 
 The trap removes only the exact workspace-local artifacts created by this guide:
-`.context/DerivedData`, `.context/HangTenTests.xcresult`,
-`.context/workout-raw.png`, and `.context/workout-landscape.png`. The trap
-removes those exact artifacts regardless of simulator cleanup status. If
-simulator archive cleanup fails, both simulator manifests remain in place for a
-retry, and the original command status is preserved.
+`.context/DerivedData`, `.context/workout-raw.png`, and
+`.context/workout-landscape.png`. The trap removes those exact artifacts
+regardless of simulator cleanup status. If simulator archive cleanup fails,
+both simulator manifests remain in place for a retry, and the original command
+status is preserved.
 
 ## Boot and wait for real readiness
 
@@ -187,11 +180,11 @@ Fresh simulators can report `Booted` before launch services are ready. Boot the
 exact UUID, then poll a short command with a timeout:
 
 ```sh
-xcrun simctl boot <uuid>
+rtk proxy xcrun simctl boot <uuid>
 
 simulator_ready=0
 for attempt in {1..40}; do
-  if perl -e 'alarm 4; exec @ARGV' \
+  if rtk proxy perl -e 'alarm 4; exec @ARGV' \
     xcrun simctl spawn <uuid> launchctl print system >/dev/null; then
     simulator_ready=1
     break
@@ -205,15 +198,29 @@ if (( simulator_ready == 0 )); then
 fi
 ```
 
-`xcrun simctl bootstatus <uuid> -b` is convenient when it returns normally, but
-the bounded readiness poll proved more reliable on a newly created device.
+`rtk proxy xcrun simctl bootstatus <uuid> -b` is convenient when it returns normally, but
+use the bounded readiness poll when launch services are not responding.
 
 ## Build for that destination
+
+Fetch the retained Git LFS sources and generate the runtime files before Xcode:
+
+```sh
+rtk git lfs pull
+rtk proxy bash scripts/build-runtime-assets.sh
+```
+
+This produces ignored board USDZ/descriptors, optional suspension/physics
+artifacts and grip hand mesh JSON. Each flat
+`Hangboards/<slug>.FCStd` embeds board, cord, and simulation inputs; the hand
+Blender source and checked-in canonical `HangTen/Resources/PlanLibrary.json`
+remain authoritative. CI consumers receive the generated runtime files from the producer
+artifact. See [generated artifacts](GENERATED_ARTIFACTS.md).
 
 Use a workspace-specific Derived Data path and explicit destination:
 
 ```sh
-xcodebuild \
+rtk xcodebuild \
   -project HangTen.xcodeproj \
   -scheme HangTen \
   -configuration Debug \
@@ -221,29 +228,6 @@ xcodebuild \
   -derivedDataPath .context/DerivedData \
   build
 ```
-
-For XCTest on this single owned destination, disable parallel testing
-explicitly. Xcode can otherwise create simulator clones whose storage is not
-represented by the workspace's owned-device manifests:
-
-```sh
-xcodebuild \
-  -project HangTen.xcodeproj \
-  -scheme HangTen \
-  -configuration Debug \
-  -destination 'platform=iOS Simulator,id=<uuid>' \
-  -parallel-testing-enabled NO \
-  -derivedDataPath .context/DerivedData \
-  -resultBundlePath .context/HangTenTests.xcresult \
-  test
-```
-
-Apply `-parallel-testing-enabled NO` to `test-without-building` as well. Keep
-the creation trap installed until the command exits so it deletes the owned
-destination and removes the exact workspace-local Derived Data and result
-bundle. Do not search for and delete generic XCTest clones during cleanup:
-without an exact recorded UUID and workspace-name marker, they may belong to
-another concurrent test run.
 
 `CODE_SIGNING_ALLOWED=NO` is acceptable for a compile-only check. Do not use it
 for HealthKit permission validation: the installed app needs its simulator
@@ -256,11 +240,11 @@ simulator app. Inspect the `*-Simulated.xcent` file for
 ## Install and launch explicitly
 
 ```sh
-xcrun simctl terminate <uuid> com.hangten.training || true
-xcrun simctl install \
+rtk proxy xcrun simctl terminate <uuid> com.hangten.training || true
+rtk proxy xcrun simctl install \
   <uuid> \
   .context/DerivedData/Build/Products/Debug-iphonesimulator/HangTen.app
-xcrun simctl launch <uuid> com.hangten.training
+rtk proxy xcrun simctl launch <uuid> com.hangten.training
 ```
 
 First install or launch on a fresh device can take noticeably longer. Bound a
@@ -271,12 +255,35 @@ Confirm the installed container when builds from several workspaces share a
 bundle ID:
 
 ```sh
-xcrun simctl get_app_container <uuid> com.hangten.training app
+rtk proxy xcrun simctl get_app_container <uuid> com.hangten.training app
 ```
 
-When provenance is in doubt, compare a checksum or identifying strings from
-the built and installed `HangTen` binaries. This caught a shared-device case in
-which an older routine build replaced the app between screenshots.
+When provenance is in doubt, compare the built and installed `HangTen` binary
+hashes before capturing review evidence.
+
+## Workout deep links
+
+Production deep links open a plan’s workout with the same auto-start behavior as
+plan-detail Start routine. Both host forms are accepted:
+
+- `hangten://plan/<TrainingPlan.id>/workout`
+- `hangten:///plan/<id>/workout`
+
+Example:
+
+```sh
+rtk proxy xcrun simctl openurl <uuid> 'hangten://plan/<planID>/workout'
+```
+
+You can combine a deep link with DEBUG review env (below) for step preview or
+orientation after launch:
+
+```sh
+rtk proxy env SIMCTL_CHILD_HANGTEN_REVIEW_STEP=2 \
+SIMCTL_CHILD_HANGTEN_REVIEW_LANDSCAPE=1 \
+xcrun simctl launch <uuid> com.hangten.training
+rtk proxy xcrun simctl openurl <uuid> 'hangten://plan/research.max-hangs/workout'
+```
 
 ## DEBUG review routes
 
@@ -284,13 +291,18 @@ Pass app environment through `simctl` with the `SIMCTL_CHILD_` prefix:
 
 | Variable | Effect |
 | --- | --- |
-| `HANGTEN_REVIEW_PLAN=1` | Open the featured plan detail. |
+| `HANGTEN_REVIEW_PLAN=1` | Open the featured plan detail from Train. |
 | `HANGTEN_REVIEW_PLANS=1` | Select the full Plans tab. |
+| `HANGTEN_REVIEW_CHOOSER_RESULTS=1` | With `HANGTEN_REVIEW_PLANS=1`, open All workouts. |
+| `HANGTEN_REVIEW_CHOOSER_FILTERS=1` | With `HANGTEN_REVIEW_PLANS=1`, open All workouts and its filter sheet. |
+| `HANGTEN_REVIEW_CHOOSER_MY_ROUTINES=1` | With `HANGTEN_REVIEW_PLANS=1`, open My routines. |
+| `HANGTEN_REVIEW_HISTORY=1` | Select the History tab. |
+| `HANGTEN_REVIEW_BOARD_PICKER=1` | Open the full-page board picker from Train. |
+| `HANGTEN_REVIEW_SETTINGS=1` | Open Settings from Train. |
 | `HANGTEN_REVIEW_PLAN_ID=<TrainingPlan.id>` | Make a specific plan the featured plan. |
-| `HANGTEN_REVIEW_WORKOUT=1` | Open the featured workout. |
 | `HANGTEN_REVIEW_STEP=<step number>` | Preview any plan step without waiting. |
-| `HANGTEN_REVIEW_GRIP=<GripType raw value>` | Override the plan-detail grip preview. |
-| `HANGTEN_REVIEW_HEALTH=1` | Select the Progress tab and Health card. |
+| `HANGTEN_REVIEW_HEALTH=1` | Open Settings from Train with the Apple Health card visible. |
+| `HANGTEN_REVIEW_MOTHERBOARD=1` | Open Settings from Train and use the deterministic sensor transport. |
 | `HANGTEN_REVIEW_LANDSCAPE=1` | Request landscape-right scene geometry. |
 | `HANGTEN_REVIEW_PORTRAIT=1` | Request portrait scene geometry. |
 | `HANGTEN_REVIEW_AUTOSTART=1` | Start the three-second countdown on launch. |
@@ -298,20 +310,29 @@ Pass app environment through `simctl` with the `SIMCTL_CHILD_` prefix:
 Example:
 
 ```sh
-SIMCTL_CHILD_HANGTEN_REVIEW_WORKOUT=1 \
-SIMCTL_CHILD_HANGTEN_REVIEW_STEP=2 \
+rtk proxy env SIMCTL_CHILD_HANGTEN_REVIEW_STEP=2 \
 SIMCTL_CHILD_HANGTEN_REVIEW_LANDSCAPE=1 \
 xcrun simctl launch <uuid> com.hangten.training
 ```
 
 These hooks are compiled only in DEBUG and do not affect production launches.
+See [Workout deep links](#workout-deep-links) to open a workout URL after launch.
+
+For primary-navigation review, the Train gear is `train.settings`, its board
+link is `train.changeBoard`, and the compact Plans board link is
+`plans.changeBoard`. Both board links open the full-page picker; each choice is
+`boardPicker.board.<BoardRevision.id>`, selects and persists that board, then
+returns to its originating screen. Settings exposes `settings.sensor`,
+`health.historySource`, and either `health.connect` or `health.settings` when
+that action is available. History is the third root tab and opens directly to
+the chronological saved-session list.
 
 ## Capture and orient screenshots
 
 ```sh
-xcrun simctl io <uuid> screenshot .context/workout-raw.png
-cp .context/workout-raw.png .context/workout-landscape.png
-sips -r 270 .context/workout-landscape.png
+rtk proxy xcrun simctl io <uuid> screenshot .context/workout-raw.png
+rtk proxy cp .context/workout-raw.png .context/workout-landscape.png
+rtk proxy sips -r 270 .context/workout-landscape.png
 ```
 
 On the simulator runtimes used during development, a landscape interface could
@@ -323,136 +344,64 @@ Review portrait and landscape separately. For a board change, capture inactive
 and highlighted surface, shelf, deep-recess, and shallow-recess states. For a
 routine change, preview every distinct hold target and finger cue.
 
-## Validate runtime services
+## Validate changed behavior
 
-- Launch a new workout and confirm it visibly begins at step 1. Before start,
-  and throughout the initial 3-2-1 countdown, confirm the Routine and Skip
-  step controls are disabled.
-- Open Routine and inspect its numbered, labeled step rows. While running,
-  select a later step and confirm that the workout keeps running from that
-  step's start. Pause, select an earlier step, and confirm it stays paused at
-  that step's start. Tap the current row and confirm it is a no-op.
-- Skip during timed work and confirm the next step appears immediately with
-  inactive holds, then observe and hear 5-4-3-2-1 before the next cue starts.
-  Confirm the same behavior after pausing first; the session must be running
-  once the countdown completes.
-- During a skip countdown, confirm Routine and Skip step are disabled. Cancel
-  it and verify the destination remains paused and resumable. Background the
-  app during the countdown and verify it returns paused at that destination.
-- Skip during timed rest and confirm the target still uses the full current
-  step duration, including rest. Skip the final step and confirm completion
-  appears immediately without a five-second countdown.
-- Repeat these checks in portrait and landscape, including board highlights,
-  grip cues, spoken audio, rotation, and the existing completion/logging path.
-- Start a routine and observe 3, 2, 1, task-start, final-three, and completion
-  speech with audio enabled. Repeat with the speaker toggle disabled.
-- Rotate while paused and while running; timer state and selected holds must
-  remain stable.
-- Open a plan containing a stopwatch activity in portrait and landscape. Check
-  the `workout.stopwatch` accessibility element and
-  `workout.stopwatch.toggle`; confirm the visible value is `00:00` before
-  starting, the toggle is labeled “Start stopwatch,” changes to “Stop
-  stopwatch” while running, and shows the observed value after stopping.
-- Use the stopwatch's explicit Start/Stop control, then pause the workout and
-  resume it. Confirm normal pause preserves the accumulated active seconds and
-  does not advance the stopwatch while paused. Background or lock the app and
-  confirm the same pause behavior; returning requires the normal workout
-  resume.
-- Exercise a fixed work/rest step and verify the rest boundary: work is
-  recorded with its prescribed active duration, rest is a following ordered
-  segment with its duration, and rest has no hold metadata. Confirm the UI
-  finalizes an active stopwatch when entering rest, navigating to another
-  step, or skipping the current step.
-- Complete a session through the “Log session” control and confirm the
-  completion handoff uses the selected board, not a default board. Inspect
-  selected-board cues in the workout and verify resolved hold type and explicit
-  physical size where the board supplies one. Confirm a never-started
-  stopwatch and a genuinely untimed work segment have no duration value.
-- Launch with `HANGTEN_REVIEW_HEALTH=1` on a fresh or permission-reset
-  dedicated simulator. This route opens the Progress tab and Health card; it
-  does not request authorization. Leave the visible Connect Apple Health
-  action untouched while triggering a Progress/scene refresh and completing a
-  short routine. Confirm the session remains in local fallback history and no
-  HealthKit workout is saved, imported, or migrated before Connect is tapped.
-- Tap Connect Apple Health to start the user-initiated flow and persist the
-  HealthKit history-sync request flag.
-- Confirm the system permission sheet requests both read and write access to
-  workouts and shows the revised read usage text about restoring progress on a
-  new device. Record the displayed authorization/status copy, including
-  `Not connected`, `Access denied`, `Connected`, and `Open app settings` as
-  applicable.
-- Before granting HealthKit access, complete a short routine and tap Log
-  session. Confirm the session count increases once, the Health card shows
-  `History stored on this device until Apple Health is connected.`, and the
-  session remains after leaving and returning to Progress. Tap End session in
-  a separate check and confirm it does not create a history record.
-- Grant HealthKit access later by tapping Connect Apple Health when it is
-  available, or by enabling Hang Ten's workout access in Settings after a
-  denial. Return to the app and wait for the scene-activation refresh. Confirm
-  the pending local session syncs to HealthKit, the source copy changes to
-  `History synced from Apple Health.`, and the same session is still counted
-  exactly once. If a successful query has no accepted Hang Ten history, treat
-  the empty `.healthKit` result as ambiguous: preserve any local fallback and
-  do not treat the empty result as proof of no history or denied access. Verify
-  that an authorized empty result shows the `Connected` status and no Connect
-  action. When accepted HealthKit history is visible, no action is shown; local
-  fallback maps to Open app settings, while denied and unavailable behavior
-  remains unchanged.
-- Relaunch the app on the same explicit simulator UUID, open Progress, and
-  confirm the HealthKit-backed count and latest plan title persist. Refresh or
-  relaunch again and verify migration does not double-count the session.
-- Open app Settings from the denied/local-fallback state, change Hang Ten's
-  Health permissions, return to the app, and confirm authorization and history
-  refresh automatically without a new permission prompt on appearance.
-- Preserve the signed HealthKit entitlement check. Inspect the installed app
-  and, for simulator builds, the intermediate `HangTen.app-Simulated.xcent`
-  under the workspace-specific Derived Data path; verify
-  `com.apple.developer.healthkit = true` and the generated read/write usage
-  descriptions. Use the exact simulator UUID for every command and never use
-  `booted`. After installing, inspect the embedded app `Info.plist` using the
-  container path established above:
+Use the [runtime-service contract](IOS_RUNTIME_SERVICES.md) to choose the affected
+checks. Common review cases are:
 
-  ```sh
-  app_path="$(xcrun simctl get_app_container <uuid> com.hangten.training app)"
-  /usr/libexec/PlistBuddy -c 'Print :NSHealthShareUsageDescription' "$app_path/Info.plist"
-  /usr/libexec/PlistBuddy -c 'Print :NSHealthUpdateUsageDescription' "$app_path/Info.plist"
-  ```
+- Initial countdown, running/paused step selection, skip countdown cancellation,
+  final-step completion and countdown continuity after returning from Home.
+  On a Dynamic Island simulator, verify the draining ring on Home, the
+  remaining time on the Lock Screen, and dismissal after explicit Pause.
+- Spoken start/final-three/completion cues, speaker disabling and audio ducking.
+- Portrait/landscape rotation with stable clock, grip and contact state.
+- Stopwatch Start/Stop/Resume, pause accumulation and finalization on navigation
+  or rest; never-started work must retain an omitted observed duration.
+- Log session with the selected board and ordered work/rest records; End must
+  offer save/discard, save only performed activity, and discard without logging.
+  Verify that forward selection and final-step Skip omit unperformed steps, while
+  partial attempts and activity recorded before a backward jump remain saved.
+  A paused return to the start must still allow saving earlier activity.
+  Keep training must preserve the prior running or paused state.
+- Health permission requested only by Connect Apple Health, plus authorization,
+  local fallback, source and error states after Settings/scene refresh.
 
-  Both commands must print the non-empty read and write usage descriptions.
-- Simulator validation covers the permission flow, local fallback, migration,
-  and deduplication. It does not prove cross-device HealthKit restoration;
-  repeat that scenario on two physical devices using the same HealthKit
-  account before release.
-- On a signed build, open Progress, tap Connect Apple Health, and inspect the
-  user-triggered HealthKit authorization sheet. After authorization, complete a
-  short session and verify the write path is exercised; the saved metadata
-  must include the board ID/name and versioned activity-segment JSON. The
-  simulator validates wiring and permission flow, but final metadata inspection
-  still requires a physical device.
-- Choose “End session” and confirm the session dismisses without the completion
-  handoff and without logging an Apple Health workout.
-- Launch with `HANGTEN_REVIEW_HEALTH=1`, tap Connect Apple Health, inspect the
-  system permission sheet, and complete a short debug session on a signed
-  build. Simulator behavior does not replace a physical-device HealthKit test
-  before release.
+A local History row is not evidence of a HealthKit save or import. Use
+`WorkoutHistoryServiceTests` and `AppStoreTests` for reconciliation and inspect
+actual HealthKit records on a signed device. Empty readable history is ambiguous;
+preserve pending local records and never infer denied read access from it.
+Simulator sensor fixtures do not validate radio or force accuracy. Cross-device
+Health restoration and physical-scale behavior require device review.
 
-See `docs/IOS_RUNTIME_SERVICES.md` for the implementation contract.
+For HealthKit review, inspect the simulator's effective
+`HangTen.app-Simulated.xcent` in workspace DerivedData and verify
+`com.apple.developer.healthkit = true`. Check the installed usage descriptions:
+
+```sh
+app_path="$(rtk proxy xcrun simctl get_app_container <uuid> com.hangten.training app)"
+rtk proxy /usr/libexec/PlistBuddy -c 'Print :NSHealthShareUsageDescription' "$app_path/Info.plist"
+rtk proxy /usr/libexec/PlistBuddy -c 'Print :NSHealthUpdateUsageDescription' "$app_path/Info.plist"
+```
+
+Both values must be nonempty. Compile-only unsigned builds do not validate this
+permission flow. Keep the exact app revision, review findings and necessary
+screenshots with the change; raw commands/logs belong in workspace `.context`.
 
 ## Cleanup
 
-The creation trap calls `scripts/conductor-resource-cleanup.sh archive`; leave
+The creation trap calls `scripts/paseo-resource-cleanup.sh archive`; leave
 it installed for the whole validation. The created UUID is written to the
 pending manifest before the owned manifest so the archive mode can retry cleanup
 after an interrupted setup. Archive cleanup verifies each pending or owned
-manifest entry against the exact `Hang Ten Conductor $CONDUCTOR_WORKSPACE_NAME `
+manifest entry against the exact `Hang Ten Paseo $workspace_name `
 name prefix, shuts down the matching device if necessary, and runs
-`xcrun simctl delete` on that exact UUID. Pending state is removed only after
+`rtk proxy xcrun simctl delete` on that exact UUID. Pending state is removed only after
 archive cleanup succeeds; the direct delete fallback is limited to a validated
 UUID whose pending record could not be written, and it must re-query that exact
 UUID, parse the exact device-name field, and require the exact
-`Hang Ten Conductor $CONDUCTOR_WORKSPACE_NAME ` marker before deleting. If the
+`Hang Ten Paseo $workspace_name ` marker before deleting. If the
 lookup or ownership check fails, it does not delete and returns failure. This is
-immediate workspace cleanup, while the Conductor archive hook is a failsafe for
+immediate workspace cleanup, while the Paseo workspace archive hook is a failsafe for
 an abandoned workspace; both manifests remain available for archive retry.
 
 Do not delete or shut down a shared/unknown simulator. The cleanup script must

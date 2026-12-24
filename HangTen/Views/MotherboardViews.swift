@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -18,36 +19,48 @@ struct MotherboardCard: View {
                     .background(stateTint.opacity(0.13), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack {
-                        Text("Training sensor")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.hangInk)
-                        Spacer()
-                        Pill(title: service.state.label, tint: stateTint, fill: stateTint.opacity(0.12))
-                    }
+                    CardStatusHeading(title: "Training sensor", status: service.state.label, tint: stateTint)
 
-                    Text(service.state.detail)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                    Text(
+                        ForceSensorConnectionCopy.detail(
+                            for: service.state,
+                            profile: service.connectedProfile ?? settings.forceSensorProfile
+                        )
+                    )
+                        .font(.system(.footnote, design: .rounded, weight: .medium))
                         .foregroundStyle(Color.hangMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            MotherboardMeterView(
-                measurement: service.latestMeasurement,
-                peakLoadKGF: nil,
-                actualLoadedTime: 0,
-                plannedActiveDuration: 0,
-                bodyweightKGF: service.bodyweightKGF,
-                unit: settings.forceUnit,
-                state: service.state,
-                thresholdKGF: settings.thresholdKGF
-            )
+            if service.state == .streaming {
+                MotherboardMeterView(
+                    measurement: service.latestMeasurement,
+                    measurementUpdates: service.$latestMeasurement.dropFirst().eraseToAnyPublisher(),
+                    peakLoadKGF: nil,
+                    actualLoadedTime: 0,
+                    plannedActiveDuration: 0,
+                    bodyweightKGF: service.bodyweightKGF,
+                    unit: settings.forceUnit,
+                    state: service.state,
+                    thresholdKGF: settings.thresholdKGF,
+                    showsConnectionStatus: false,
+                    showsBodyweightFeedback: false
+                )
+            }
 
-            HStack {
-                sensorValue(title: "Battery", value: batteryText)
-                Spacer()
-                sensorValue(title: "Last error", value: service.lastError ?? "None", alignment: .trailing)
+            if let batteryValue = service.batteryValue {
+                sensorValue(title: "Battery", value: "\(batteryValue)%")
+            }
+
+            if let lastError = service.lastError, !lastError.isEmpty {
+                sensorValue(
+                    title: "Last error",
+                    value: ForceSensorConnectionCopy.lastError(
+                        lastError,
+                        profile: service.connectedProfile ?? settings.forceSensorProfile
+                    )
+                )
             }
 
             if service.state.requiresAppSettings {
@@ -69,11 +82,6 @@ struct MotherboardCard: View {
         .hangCard()
     }
 
-    private var batteryText: String {
-        guard let batteryValue = service.batteryValue else { return "—" }
-        return "\(batteryValue)%"
-    }
-
     private var connectionActionTitle: String {
         service.state.shouldDisconnect ? "Disconnect sensor" : "Connect sensor"
     }
@@ -93,16 +101,15 @@ struct MotherboardCard: View {
         }
     }
 
-    private func sensorValue(title: String, value: String, alignment: HorizontalAlignment = .leading) -> some View {
-        VStack(alignment: alignment, spacing: 3) {
+    private func sensorValue(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title.uppercased())
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(.caption2, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.hangMuted)
             Text(value)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.system(.footnote, design: .rounded, weight: .semibold))
                 .foregroundStyle(Color.hangInk)
-                .lineLimit(2)
-                .multilineTextAlignment(alignment == .trailing ? .trailing : .leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -136,44 +143,17 @@ struct MotherboardSettingsView: View {
             } header: {
                 Text("Sensor profile")
             } footer: {
-                Text("Only source-audited sensor protocols are available. Disconnect before changing the profile.")
-            }
-
-            Section("Force unit") {
-                Picker("Unit", selection: $settings.forceUnit) {
-                    ForEach(MotherboardForceUnit.allCases) { unit in
-                        Text(unit.label).tag(unit)
-                    }
-                }
-                .pickerStyle(.segmented)
+                Text("Disconnect before changing the profile.")
             }
 
             Section("Detection threshold") {
                 Slider(value: $settings.thresholdKGF, in: 0.1...50, step: 0.1)
+                    .accessibilityLabel("Detection threshold")
+                    .accessibilityValue(settings.thresholdKGF.forceString(in: settings.forceUnit))
 
                 Stepper(value: $settings.thresholdKGF, in: 0.1...50, step: 0.1) {
                     Text("\(settings.thresholdKGF.forceString(in: settings.forceUnit))")
                 }
-
-                LabeledContent("Canonical threshold") {
-                    Text(settings.thresholdKGF.forceString(in: .kgf))
-                }
-
-                LabeledContent("Displayed threshold") {
-                    Text(settings.thresholdKGF.forceString(in: settings.forceUnit))
-                }
-            }
-
-            Section {
-                Stepper(value: bodyweightCaptureDuration, in: 3...10, step: 1) {
-                    Text("Relaxed jug hang: \(bodyweightCaptureDurationText)")
-                }
-                .accessibilityLabel("Relaxed jug hang capture duration")
-                .accessibilityValue(bodyweightCaptureDurationText)
-            } header: {
-                Text("Bodyweight baseline")
-            } footer: {
-                Text("Choose how long to measure your relaxed jug hang before a workout. The board averages this load as your bodyweight baseline.")
             }
 
             Section {
@@ -189,23 +169,10 @@ struct MotherboardSettingsView: View {
                 Text(tareDescription)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Color.hangBackground)
         .navigationTitle("Sensor settings")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var bodyweightCaptureDuration: Binding<TimeInterval> {
-        Binding(
-            get: { min(max(settings.bodyweightCaptureDuration.rounded(), 3), 10) },
-            set: { settings.bodyweightCaptureDuration = min(max($0.rounded(), 3), 10) }
-        )
-    }
-
-    private var bodyweightCaptureDurationText: String {
-        MotherboardUserVisibleFormatting.duration(
-            bodyweightCaptureDuration.wrappedValue,
-            unitStyle: .long,
-            fractionDigits: 0
-        ) ?? "—"
     }
 
     private var tareDescription: String {
@@ -219,6 +186,7 @@ struct MotherboardSettingsView: View {
 
 struct MotherboardMeterView: View {
     let measurement: MotherboardMeasurement?
+    let measurementUpdates: AnyPublisher<MotherboardMeasurement?, Never>
     let peakLoadKGF: Double?
     let actualLoadedTime: TimeInterval
     let plannedActiveDuration: TimeInterval
@@ -226,28 +194,39 @@ struct MotherboardMeterView: View {
     let unit: MotherboardForceUnit
     let state: MotherboardConnectionState
     let thresholdKGF: Double
+    var showsConnectionStatus = true
+    /// For unstructured sessions (no planned duration) show the measured loaded
+    /// total explicitly instead of a generic "Listening" line.
+    var showsTotalLoadedTime = false
+    var showsBodyweightFeedback = true
+
+    @State private var balanceRocker = MotherboardBalanceRocker()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .lastTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("CURRENT FORCE")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .font(.system(.caption2, design: .rounded, weight: .bold))
                         .foregroundStyle(Color.hangMuted)
                     Text(currentForceText)
-                        .font(.system(size: 28, weight: .heavy, design: .rounded))
+                        .font(.system(.title, design: .rounded, weight: .heavy))
                         .foregroundStyle(Color.hangInk)
+                        .monospacedDigit()
                 }
 
                 Spacer()
 
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("PEAK")
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.hangMuted)
-                    Text(peakForceText)
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.hangInk)
+                if let peakForceText {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("PEAK")
+                            .font(.system(.caption2, design: .rounded, weight: .bold))
+                            .foregroundStyle(Color.hangMuted)
+                        Text(peakForceText)
+                            .font(.system(.subheadline, design: .rounded, weight: .bold))
+                            .foregroundStyle(Color.hangInk)
+                            .monospacedDigit()
+                    }
                 }
             }
 
@@ -255,38 +234,67 @@ struct MotherboardMeterView: View {
                 ProgressView(value: min(max(actualLoadedTime / plannedActiveDuration, 0), 1))
                     .tint(Color.hangGreenDark)
                 Text("\(actualLoadedTime.durationText) loaded of \(plannedActiveDuration.durationText) planned")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(Color.hangMuted)
+            } else if showsTotalLoadedTime {
+                Text("\(actualLoadedTime.durationText) total loaded")
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.hangMuted)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("motherboard.totalLoadedTime")
             } else {
                 Text(state == .streaming ? "Listening for load." : "Connect the sensor to see live force.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .font(.system(.caption, design: .rounded, weight: .medium))
                     .foregroundStyle(Color.hangMuted)
             }
 
-            HStack {
-                Label(loadStatus.label, systemImage: loadStatus.icon)
-                    .foregroundStyle(loadStatus.tint)
-                Spacer()
-                if let threshold = formattedForce(thresholdKGF) {
-                    Text("Threshold \(threshold)")
-                        .foregroundStyle(Color.hangMuted)
-                }
+            if let threshold = formattedForce(thresholdKGF) {
+                Text("Threshold \(threshold)")
+                    .foregroundStyle(Color.hangMuted)
+                    .font(.system(.caption2, design: .rounded, weight: .bold))
             }
-            .font(.system(size: 11, weight: .bold, design: .rounded))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("LEFT / RIGHT BALANCE")
+                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangMuted)
+                MotherboardBalanceRockerView(state: balanceRockerState)
+            }
 
             balanceContent
 
-            Text(bodyweightFeedbackText)
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(Color.hangMuted)
-                .accessibilityLabel(bodyweightFeedbackText)
+            if showsBodyweightFeedback {
+                Text(bodyweightFeedbackText)
+                    .font(.system(.caption, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.hangMuted)
+                    .accessibilityLabel(bodyweightFeedbackText)
+                    .monospacedDigit()
+            }
 
-            Label(state.label, systemImage: state == .streaming ? "dot.radiowaves.left.and.right" : "circle.fill")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.hangMuted)
+            if showsConnectionStatus {
+                Label(state.label, systemImage: state == .streaming ? "dot.radiowaves.left.and.right" : "circle.fill")
+                    .font(.system(.caption2, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangMuted)
+            }
         }
         .padding(14)
         .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onAppear {
+            updateBalanceRocker(with: measurement)
+        }
+        .onReceive(measurementUpdates) { newMeasurement in
+            updateBalanceRocker(with: newMeasurement)
+        }
+        .onChange(of: thresholdKGF) { _, _ in
+            balanceRocker.reset()
+            updateBalanceRocker(with: measurement)
+        }
+        .onChange(of: state) { _, _ in
+            balanceRocker.reset()
+        }
+        .onDisappear {
+            balanceRocker.reset()
+        }
     }
 
     private var currentForceText: String {
@@ -297,45 +305,58 @@ struct MotherboardMeterView: View {
         return text
     }
 
-    private var peakForceText: String {
+    private var peakForceText: String? {
         guard let peakLoadKGF,
               let text = formattedForce(peakLoadKGF) else {
-            return "Not measured"
+            return nil
         }
         return text
     }
 
-    private var loadStatus: MotherboardLoadStatus {
-        guard state == .streaming else { return .sensorUnavailable }
-        guard let measurement,
-              measurement.aggregateLoadKGF.isFinite else {
-            return .waitingForLoad
-        }
-        return measurement.aggregateLoadKGF >= max(thresholdKGF, 0) ? .loaded : .unloaded
+    private var balanceRockerState: MotherboardBalanceRocker.State {
+        guard state == .streaming else { return .unavailable }
+        return balanceRocker.displayedState
     }
 
-    @ViewBuilder
+    private func updateBalanceRocker(with measurement: MotherboardMeasurement?) {
+        guard state == .streaming else {
+            balanceRocker.reset()
+            return
+        }
+        balanceRocker.consume(
+            measurement: measurement,
+            thresholdKGF: thresholdKGF,
+            at: ProcessInfo.processInfo.systemUptime
+        )
+    }
+
     private var balanceContent: some View {
-        if let balance = balancePercentages {
+        let balance = balancePercentages
+        let showsBalance = MotherboardBalancePresentation(for: measurement) == .available && balance != nil
+
+        return ZStack(alignment: .leading) {
             HStack {
-                balanceValue(title: "LEFT", value: balance.left)
+                balanceValue(title: "LEFT", value: balance?.left ?? "—")
                 Spacer()
-                balanceValue(title: "RIGHT", value: balance.right)
+                balanceValue(title: "RIGHT", value: balance?.right ?? "—")
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Balance: left \(balance.left), right \(balance.right)")
-        } else {
-            Text("Balance unavailable — waiting for a measured load.")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
+            .accessibilityLabel("Balance: left \(balance?.left ?? "—"), right \(balance?.right ?? "—")")
+            .opacity(showsBalance ? 1 : 0)
+            .accessibilityHidden(!showsBalance)
+
+            Text(MotherboardBalancePresentation(for: measurement).unavailableCopy ?? "Balance unavailable — waiting for a measured load.")
+                .font(.system(.caption, design: .rounded, weight: .medium))
                 .foregroundStyle(Color.hangMuted)
+                .opacity(showsBalance ? 0 : 1)
+                .accessibilityHidden(showsBalance)
         }
     }
 
     private var balancePercentages: (left: String, right: String)? {
-        guard let measurement,
-              let left = formattedPercentage(measurement.leftShare * 100),
-              let right = formattedPercentage(measurement.rightShare * 100),
-              measurement.leftShare > 0 || measurement.rightShare > 0 else {
+        guard case let .available(tiltFraction) = balanceRockerState,
+              let left = formattedPercentage((1 - tiltFraction) * 50),
+              let right = formattedPercentage((1 + tiltFraction) * 50) else {
             return nil
         }
         return (left, right)
@@ -359,11 +380,12 @@ struct MotherboardMeterView: View {
     private func balanceValue(title: String, value: String) -> some View {
         VStack(alignment: title == "LEFT" ? .leading : .trailing, spacing: 2) {
             Text(title)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.system(.caption2, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.hangMuted)
             Text(value)
-                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .font(.system(.subheadline, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.hangInk)
+                .monospacedDigit()
         }
     }
 
@@ -379,31 +401,41 @@ struct MotherboardMeterView: View {
     }
 }
 
-enum MotherboardLoadStatus: Equatable {
-    case sensorUnavailable
-    case waitingForLoad
-    case loaded
-    case unloaded
+private struct MotherboardBalanceRockerView: View {
+    let state: MotherboardBalanceRocker.State
 
-    var label: String {
-        switch self {
-        case .sensorUnavailable: "Sensor unavailable"
-        case .waitingForLoad: "Waiting for load"
-        case .loaded: "Loaded"
-        case .unloaded: "Unloaded"
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(tint)
+                .frame(width: 112, height: 12)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .stroke(Color.hangInk.opacity(0.12), lineWidth: 1)
+                }
+                .rotationEffect(.degrees(state.tiltFraction * 16))
+
+            Circle()
+                .fill(Color.hangCream)
+                .frame(width: 18, height: 18)
+                .overlay {
+                    Circle()
+                        .stroke(Color.hangInk.opacity(0.28), lineWidth: 2)
+                }
         }
+        .frame(maxWidth: .infinity, minHeight: 46)
+        .animation(.spring(response: 0.2, dampingFraction: 0.72), value: state)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(MotherboardBalanceRocker.accessibilityLabel)
+        .accessibilityValue(state.accessibilityValue)
+        .accessibilityIdentifier("motherboard.forceRocker")
     }
 
-    var icon: String {
-        switch self {
-        case .loaded: "figure.climbing"
-        case .unloaded: "hand.raised"
-        case .sensorUnavailable, .waitingForLoad: "questionmark.circle"
+    private var tint: Color {
+        switch state {
+        case .available: .hangGreenDark
+        case .unavailable: .hangMuted
         }
-    }
-
-    var tint: Color {
-        self == .loaded ? .hangGreenDark : .hangMuted
     }
 }
 
@@ -490,6 +522,67 @@ enum MotherboardUserVisibleFormatting {
     }
 }
 
+enum ForceSensorConnectionCopy {
+    static func detail(for state: MotherboardConnectionState, profile: ForceSensorProfile) -> String {
+        let displayProfile = displayProfile(for: profile)
+
+        return switch state {
+        case .bluetoothUnavailable:
+            "Turn on Bluetooth, then check Hang Ten’s Bluetooth access in Settings."
+        case .unauthorized:
+            "Allow Bluetooth access for Hang Ten in Settings to connect \(sensorDescription(for: displayProfile))."
+        case .idle, .disconnected:
+            "Connect \(sensorDescription(for: displayProfile)) to see live force while you train."
+        case .scanning:
+            "Looking nearby for \(sensorDescription(for: displayProfile))."
+        case .connecting:
+            "Connecting to \(sensorDescription(for: displayProfile))."
+        case .calibrating:
+            "Preparing the sensor for live force readings."
+        case .streaming:
+            "Live force readings are ready."
+        case .failed:
+            "Try connecting again. If \(failureSensorDescription(for: displayProfile)) is connected to another app, release it there first, then retry."
+        }
+    }
+
+    static func lastError(_ error: String, profile: ForceSensorProfile) -> String {
+        let displayProfile = displayProfile(for: profile)
+        if !ForceSensorProfile.connectableCases.contains(profile),
+           error.hasSuffix(" is not available yet.") {
+            return "\(errorSensorDescription(for: displayProfile)) is not available yet."
+        }
+
+        return error.replacingOccurrences(
+            of: "Motherboard",
+            with: errorSensorDescription(for: displayProfile)
+        )
+    }
+
+    private static func displayProfile(for profile: ForceSensorProfile) -> ForceSensorProfile {
+        ForceSensorProfile.connectableCases.contains(profile) ? profile : .automatic
+    }
+
+    private static func sensorDescription(for profile: ForceSensorProfile) -> String {
+        profile == .automatic ? "a supported sensor automatically" : "your \(profile.label)"
+    }
+
+    private static func failureSensorDescription(for profile: ForceSensorProfile) -> String {
+        switch profile {
+        case .automatic:
+            "the supported sensor"
+        case .genericProgressor:
+            "the \(profile.label) sensor"
+        default:
+            "the \(profile.label)"
+        }
+    }
+
+    private static func errorSensorDescription(for profile: ForceSensorProfile) -> String {
+        profile == .automatic ? "A supported sensor" : profile.label
+    }
+}
+
 private extension MotherboardConnectionState {
     var label: String {
         switch self {
@@ -502,27 +595,6 @@ private extension MotherboardConnectionState {
         case .streaming: "Streaming"
         case .disconnected: "Disconnected"
         case .failed: "Connection failed"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .bluetoothUnavailable:
-            "Turn on Bluetooth, then check Hang Ten’s Bluetooth access in Settings."
-        case .unauthorized:
-            "Allow Bluetooth access for Hang Ten in Settings to connect your Motherboard."
-        case .idle, .disconnected:
-            "Connect a Motherboard to see live force while you train."
-        case .scanning:
-            "Looking nearby for your Motherboard."
-        case .connecting:
-            "Connecting to your Motherboard."
-        case .calibrating:
-            "Preparing the sensor for live force readings."
-        case .streaming:
-            "Live force readings are ready."
-        case .failed:
-            "Try connecting again. If the Motherboard is connected to another app, release it there first, then retry."
         }
     }
 

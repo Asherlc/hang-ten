@@ -1,17 +1,48 @@
 import Foundation
 
-// MARK: - Versioned plan definitions
+/// A routine's training goal is authored from retained source evidence, not
+/// inferred from its title or the presence of a particular exercise.
+enum WorkoutFocus: String, Codable, CaseIterable, Hashable, Identifiable {
+    case fingerStrength, fingerEndurance, pullingStrength, mixed, warmUp
 
-/// The schema version is part of the persisted document rather than being
-/// inferred from the app version. That lets a future decoder migrate old
-/// training libraries without changing the runtime workout model.
-enum PlanDefinitionSchema {
-    static let currentVersion = 3
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .fingerStrength: "Finger strength"
+        case .fingerEndurance: "Finger endurance"
+        case .pullingStrength: "Pulling strength"
+        case .mixed: "Mixed workouts"
+        case .warmUp: "Warm-ups"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .fingerStrength: "Workouts focused on finger strength"
+        case .fingerEndurance: "Workouts focused on finger endurance"
+        case .pullingStrength: "Workouts focused on pulling strength"
+        case .mixed: "Workouts that combine different exercises"
+        case .warmUp: "Prepare for climbing or hangboard training"
+        }
+    }
+}
+
+private struct PlanLibraryCodingKey: CodingKey {
+    let stringValue: String
+    let intValue: Int?
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+        intValue = nil
+    }
+
+    init?(intValue: Int) {
+        stringValue = String(intValue)
+        self.intValue = intValue
+    }
 }
 
 struct PlanLibraryMetadata: Codable, Hashable {
     let id: String
-    let version: String
     let title: String
     let generatedAt: String
     let defaultPlanID: String?
@@ -19,24 +50,39 @@ struct PlanLibraryMetadata: Codable, Hashable {
 
     init(
         id: String,
-        version: String,
         title: String,
         generatedAt: String,
         defaultPlanID: String? = nil,
         notes: [String] = []
     ) {
         self.id = id
-        self.version = version
         self.title = title
         self.generatedAt = generatedAt
         self.defaultPlanID = defaultPlanID
         self.notes = notes
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case generatedAt
+        case defaultPlanID
+        case notes
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        generatedAt = try container.decode(String.self, forKey: .generatedAt)
+        defaultPlanID = try container.decodeIfPresent(String.self, forKey: .defaultPlanID)
+        notes = try container.decode([String].self, forKey: .notes)
+    }
 }
 
 /// Metadata that travels with a routine. The original source fields remain
-/// first-class, while tags/equipment/notes give imported routines room to
-/// describe themselves without adding more UI-specific fields to `TrainingPlan`.
+/// first-class, while tags and notes give imported routines room to describe
+/// themselves without adding more UI-specific fields to `TrainingPlan`.
 struct PlanMetadata: Codable, Hashable {
     let title: String
     let subtitle: String
@@ -45,9 +91,17 @@ struct PlanMetadata: Codable, Hashable {
     let sourceURL: URL?
     let provenance: RoutineProvenance
     let category: String
+    /// Curated athlete-facing labels. Unlike `tags`, these never expose
+    /// library provenance or runtime requirements in the Plans filter.
+    let workoutLabels: [String]
+    /// Source-audited training goal; absent for unclassified and legacy routines.
+    let focus: WorkoutFocus?
     let tags: [String]
-    let equipment: [String]
     let notes: [String]
+    /// Deprecated fields preserved for round-trip fidelity with old plan
+    /// libraries.  Not used by the app; decoded so they survive a
+    /// load→save cycle without data loss.
+    let equipment: [String]?
     let disclaimer: String?
 
     init(
@@ -58,9 +112,11 @@ struct PlanMetadata: Codable, Hashable {
         sourceURL: URL?,
         provenance: RoutineProvenance,
         category: String = "general",
+        workoutLabels: [String] = [],
+        focus: WorkoutFocus? = nil,
         tags: [String] = [],
-        equipment: [String] = [],
         notes: [String] = [],
+        equipment: [String]? = nil,
         disclaimer: String? = nil
     ) {
         self.title = title
@@ -70,175 +126,428 @@ struct PlanMetadata: Codable, Hashable {
         self.sourceURL = sourceURL
         self.provenance = provenance
         self.category = category
+        self.workoutLabels = workoutLabels
+        self.focus = focus
         self.tags = tags
-        self.equipment = equipment
         self.notes = notes
+        self.equipment = equipment
         self.disclaimer = disclaimer
     }
-}
 
-struct SemanticHoldMappingDefinition: Codable, Hashable {
-    let holdIDs: [String]
-    let kind: HoldKind?
-
-    private enum CodingKeys: String, CodingKey {
-        case holdIDs
-        case kind
+    var athleteFacingLabels: [String] {
+        if provenance == .custom {
+            return tags
+        }
+        return workoutLabels
     }
 
-    init(holdIDs: [String] = [], kind: HoldKind? = nil) {
-        self.holdIDs = holdIDs
-        self.kind = kind
+    private enum CodingKeys: String, CodingKey {
+        case title
+        case subtitle
+        case level
+        case sourceLabel
+        case sourceURL
+        case provenance
+        case category
+        case workoutLabels
+        case focus
+        case tags
+        case notes
+        case equipment
+        case disclaimer
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        holdIDs = try container.decodeIfPresent([String].self, forKey: .holdIDs) ?? []
-        kind = try container.decodeIfPresent(HoldKind.self, forKey: .kind)
-    }
-
-    var isResolvable: Bool {
-        !holdIDs.isEmpty || kind != nil
-    }
-
-    func holdTarget() -> HoldTarget {
-        if !holdIDs.isEmpty {
-            return .ids(holdIDs)
-        }
-        if let kind {
-            return .kind(kind)
-        }
-        return .ids()
-    }
-}
-
-/// A board-specific vocabulary for plan targets. Plans refer to `edge-19`
-/// or `outer-jugs`, never to a physical board's IDs. Adding a new board only
-/// requires another mapping document.
-struct BoardMappingDefinition: Codable, Hashable {
-    let boardID: String
-    let semanticHolds: [String: SemanticHoldMappingDefinition]
-
-    init(boardID: String, semanticHolds: [String: SemanticHoldMappingDefinition]) {
-        self.boardID = boardID
-        self.semanticHolds = semanticHolds
-    }
-}
-
-typealias SemanticBoardMappingDefinition = BoardMappingDefinition
-
-enum WorkoutTargetDefinition: Codable, Hashable {
-    case semantic(String)
-    case semantics([String])
-    case holdIDs([String])
-    case kind(HoldKind)
-    case feature(HoldFeature, fallbacks: [HoldFeature])
-    case prescribed(HoldPrescription)
-
-    private enum CodingKeys: String, CodingKey {
-        case semantic
-        case semantics
-        case holdIDs
-        case kind
-        case feature
-        case fallbackFeatures
-        case prescription
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        if let value = try container.decodeIfPresent(HoldPrescription.self, forKey: .prescription) {
-            self = .prescribed(value)
-            return
-        }
-
-        if let value = try container.decodeIfPresent(String.self, forKey: .semantic) {
-            self = .semantic(value)
-            return
-        }
-        if let value = try container.decodeIfPresent([String].self, forKey: .semantics) {
-            self = .semantics(value)
-            return
-        }
-        if let value = try container.decodeIfPresent([String].self, forKey: .holdIDs) {
-            self = .holdIDs(value)
-            return
-        }
-        if let value = try container.decodeIfPresent(HoldKind.self, forKey: .kind) {
-            self = .kind(value)
-            return
-        }
-        if let value = try container.decodeIfPresent(HoldFeature.self, forKey: .feature) {
-            let fallbacks = try container.decodeIfPresent(
-                [HoldFeature].self,
-                forKey: .fallbackFeatures
-            ) ?? []
-            self = .feature(value, fallbacks: fallbacks)
-            return
-        }
-
-        throw DecodingError.dataCorruptedError(
-            forKey: .semantic,
-            in: container,
-            debugDescription: "A workout target must contain semantic, semantics, holdIDs, or kind."
-        )
+        title = try container.decode(String.self, forKey: .title)
+        subtitle = try container.decode(String.self, forKey: .subtitle)
+        level = try container.decode(String.self, forKey: .level)
+        sourceLabel = try container.decode(String.self, forKey: .sourceLabel)
+        sourceURL = try container.decodeIfPresent(URL.self, forKey: .sourceURL)
+        provenance = try container.decode(RoutineProvenance.self, forKey: .provenance)
+        category = try container.decodeIfPresent(String.self, forKey: .category) ?? "general"
+        workoutLabels = try container.decodeIfPresent([String].self, forKey: .workoutLabels) ?? []
+        focus = try container.decodeIfPresent(WorkoutFocus.self, forKey: .focus)
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        notes = try container.decodeIfPresent([String].self, forKey: .notes) ?? []
+        equipment = try container.decodeIfPresent([String].self, forKey: .equipment)
+        disclaimer = try container.decodeIfPresent(String.self, forKey: .disclaimer)
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
-
-        switch self {
-        case .semantic(let value):
-            try container.encode(value, forKey: .semantic)
-        case .semantics(let values):
-            try container.encode(values, forKey: .semantics)
-        case .holdIDs(let values):
-            try container.encode(values, forKey: .holdIDs)
-        case .kind(let value):
-            try container.encode(value, forKey: .kind)
-        case let .feature(value, fallbacks):
-            try container.encode(value, forKey: .feature)
-            if !fallbacks.isEmpty {
-                try container.encode(fallbacks, forKey: .fallbackFeatures)
-            }
-        case .prescribed(let value):
-            try container.encode(value, forKey: .prescription)
+        try container.encode(title, forKey: .title)
+        try container.encode(subtitle, forKey: .subtitle)
+        try container.encode(level, forKey: .level)
+        try container.encode(sourceLabel, forKey: .sourceLabel)
+        try container.encodeIfPresent(sourceURL, forKey: .sourceURL)
+        try container.encode(provenance, forKey: .provenance)
+        try container.encode(category, forKey: .category)
+        if !workoutLabels.isEmpty {
+            try container.encode(workoutLabels, forKey: .workoutLabels)
         }
+        try container.encodeIfPresent(focus, forKey: .focus)
+        try container.encode(tags, forKey: .tags)
+        try container.encode(notes, forKey: .notes)
+        try container.encodeIfPresent(equipment, forKey: .equipment)
+        try container.encodeIfPresent(disclaimer, forKey: .disclaimer)
+    }
+}
+
+enum ContactSelectionPolicy: String, Codable, Hashable {
+    case single
+    case bilateralPair
+}
+
+/// Plan-only depth wire format. Board metadata continues to use HoldDepth's
+/// existing category/range encoding.
+enum PlanDepth: Codable, Hashable {
+    case category(HoldSize)
+    case measured(MillimeterRange)
+
+    var holdDepth: HoldDepth {
+        switch self {
+        case .category(let size): .category(size)
+        case .measured(let range): .range(range)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case category, minMM, maxMM
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.container(keyedBy: PlanLibraryCodingKey.self)
+        let allowed = Set(CodingKeys.allCases.map(\.rawValue))
+        if let unknown = raw.allKeys.first(where: { !allowed.contains($0.stringValue) }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknown, in: raw,
+                debugDescription: "Unsupported plan depth field \(unknown.stringValue)."
+            )
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.category) {
+            guard !container.contains(.minMM), !container.contains(.maxMM) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .category, in: container,
+                    debugDescription: "A plan depth cannot mix a category and millimeters."
+                )
+            }
+            self = .category(try container.decode(HoldSize.self, forKey: .category))
+        } else {
+            let minimum = try container.decode(Double.self, forKey: .minMM)
+            let maximum = try container.decode(Double.self, forKey: .maxMM)
+            guard minimum.isFinite, maximum.isFinite,
+                  minimum >= 0, minimum <= maximum else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .maxMM, in: container,
+                    debugDescription: "Millimeter bounds must be finite, nonnegative, and ordered."
+                )
+            }
+            self = .measured(MillimeterRange(minimum: minimum, maximum: maximum))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .category(let size):
+            try container.encode(size, forKey: .category)
+        case .measured(let range):
+            try container.encode(range.minimum, forKey: .minMM)
+            try container.encode(range.maximum, forKey: .maxMM)
+        }
+    }
+}
+
+struct PlanContactPredicate: Codable, Hashable {
+    let kind: HoldKind?
+    let shape: HoldShape?
+    let depth: PlanDepth?
+    let fingerCapacity: Int?
+
+    init(kind: HoldKind? = nil, shape: HoldShape? = nil,
+         depth: PlanDepth? = nil, fingerCapacity: Int? = nil) {
+        precondition(kind != nil || shape != nil || depth != nil || fingerCapacity != nil)
+        if let fingerCapacity {
+            precondition(PhysicalContact.validFingerCapacityRange.contains(fingerCapacity))
+        }
+        self.kind = kind
+        self.shape = shape
+        self.depth = depth
+        self.fingerCapacity = fingerCapacity
+    }
+
+    var legacyRequirement: ContactRequirement {
+        ContactRequirement(
+            kind: kind, shape: shape, depth: depth?.holdDepth,
+            fingerCapacity: fingerCapacity
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case kind, shape, depth, fingerCapacity
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.container(keyedBy: PlanLibraryCodingKey.self)
+        let allowed = Set(CodingKeys.allCases.map(\.rawValue))
+        if let unknown = raw.allKeys.first(where: { !allowed.contains($0.stringValue) }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknown, in: raw,
+                debugDescription: "Unsupported plan contact field \(unknown.stringValue)."
+            )
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decodeIfPresent(HoldKind.self, forKey: .kind)
+        shape = try container.decodeIfPresent(HoldShape.self, forKey: .shape)
+        depth = try container.decodeIfPresent(PlanDepth.self, forKey: .depth)
+        fingerCapacity = try container.decodeIfPresent(Int.self, forKey: .fingerCapacity)
+        guard kind != nil || shape != nil || depth != nil || fingerCapacity != nil else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind, in: container,
+                debugDescription: "A plan contact needs at least one predicate."
+            )
+        }
+        if let fingerCapacity,
+           !PhysicalContact.validFingerCapacityRange.contains(fingerCapacity) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .fingerCapacity, in: container,
+                debugDescription: "Finger capacity must be 1 through 4."
+            )
+        }
+    }
+}
+
+struct PlanHandTarget: Codable, Hashable {
+    /// Nil means the source lets the athlete choose any hold for this hand.
+    let target: PlanContactPredicate?
+    let side: WorkoutSide?
+
+    init(target: PlanContactPredicate? = nil, side: WorkoutSide? = nil) {
+        precondition(side != .both)
+        self.target = target
+        self.side = side
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case target, side
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.container(keyedBy: PlanLibraryCodingKey.self)
+        let allowed = Set(CodingKeys.allCases.map(\.rawValue))
+        if let unknown = raw.allKeys.first(where: { !allowed.contains($0.stringValue) }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknown, in: raw,
+                debugDescription: "Unsupported hand target field \(unknown.stringValue)."
+            )
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let token = try? container.decode(String.self, forKey: .target) {
+            guard token == "any" else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .target, in: container,
+                    debugDescription: "The only named hand target is 'any'."
+                )
+            }
+            target = nil
+        } else {
+            target = try container.decode(PlanContactPredicate.self, forKey: .target)
+        }
+        side = try container.decodeIfPresent(WorkoutSide.self, forKey: .side)
+        guard side != .both else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .side, in: container,
+                debugDescription: "A hand target side must be left or right."
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        if let target {
+            try container.encode(target, forKey: .target)
+        } else {
+            try container.encode("any", forKey: .target)
+        }
+        try container.encodeIfPresent(side, forKey: .side)
+    }
+}
+
+struct ContactRequirement: Codable, Hashable {
+    /// An exact board contact selected by an athlete in a board-specific
+    /// custom routine. Catalog requirements intentionally leave this nil so
+    /// they can resolve against compatible boards.
+    let contactID: String?
+    let kind: HoldKind?
+    let shape: HoldShape?
+    let depth: HoldDepth?
+    let fingerCapacity: Int?
+    let handCapacity: Int?
+    let selection: ContactSelectionPolicy
+
+    init(
+        contactID: String? = nil,
+        kind: HoldKind? = nil,
+        shape: HoldShape? = nil,
+        depth: HoldDepth? = nil,
+        fingerCapacity: Int? = nil,
+        handCapacity: Int? = nil,
+        selection: ContactSelectionPolicy = .single
+    ) {
+        if let fingerCapacity {
+            precondition(PhysicalContact.validFingerCapacityRange.contains(fingerCapacity))
+        }
+        if let handCapacity {
+            precondition(PhysicalContact.validHandCapacityRange.contains(handCapacity))
+        }
+        self.contactID = contactID
+        self.kind = kind
+        self.shape = shape
+        self.depth = depth
+        self.fingerCapacity = fingerCapacity
+        self.handCapacity = handCapacity
+        self.selection = selection
+    }
+
+    static func kind(
+        _ kind: HoldKind,
+        fingerCapacity: Int? = nil,
+        selection: ContactSelectionPolicy = .single
+    ) -> ContactRequirement {
+        .init(kind: kind, fingerCapacity: fingerCapacity, selection: selection)
+    }
+
+    static func edge(
+        depth: HoldDepth? = nil,
+        selection: ContactSelectionPolicy = .single
+    ) -> ContactRequirement {
+        .init(kind: .edge, depth: depth, selection: selection)
+    }
+
+    func strippingExactContactID() -> ContactRequirement {
+        ContactRequirement(
+            kind: kind,
+            shape: shape,
+            depth: depth,
+            fingerCapacity: fingerCapacity,
+            handCapacity: handCapacity,
+            selection: selection
+        )
+    }
+
+    /// A copy of this requirement narrowed to a single-hand selection. A
+    /// bilateral prescription resolving down to one hand must drop its
+    /// `.bilateralPair` policy so `ContactResolver` accepts the requirement
+    /// against the single-hand step.
+    var singleHandSelection: ContactRequirement {
+        guard selection != .single else { return self }
+        return ContactRequirement(
+            contactID: contactID,
+            kind: kind,
+            shape: shape,
+            depth: depth,
+            fingerCapacity: fingerCapacity,
+            handCapacity: handCapacity,
+            selection: .single
+        )
+    }
+
+    /// A copy of this requirement widened to a two-hand paired selection. Used
+    /// when a both-hands choice is materialized on a board that fits two hands:
+    /// the step resolves to the board's paired left/right holds. An exact
+    /// contact pin is instead narrowed to a single selection, because a single
+    /// hold cannot form a pair; an already-paired unpinned requirement is
+    /// returned unchanged.
+    var bilateralSelection: ContactRequirement {
+        guard contactID == nil else { return singleHandSelection }
+        guard selection != .bilateralPair else { return self }
+        return ContactRequirement(
+            kind: kind,
+            shape: shape,
+            depth: depth,
+            fingerCapacity: fingerCapacity,
+            handCapacity: handCapacity,
+            selection: .bilateralPair
+        )
+    }
+
+    private enum CodingKeys: String, CodingKey, CaseIterable {
+        case contactID, kind, shape, depth, fingerCapacity, handCapacity, selection
+    }
+
+    init(from decoder: Decoder) throws {
+        let rawContainer = try decoder.container(keyedBy: PlanLibraryCodingKey.self)
+        let allowedKeys = Set(CodingKeys.allCases.map(\.rawValue))
+        if let unknownKey = rawContainer.allKeys.first(where: { !allowedKeys.contains($0.stringValue) }) {
+            throw DecodingError.dataCorruptedError(
+                forKey: unknownKey,
+                in: rawContainer,
+                debugDescription: "Unsupported contact requirement field \(unknownKey.stringValue)."
+            )
+        }
+
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        contactID = try container.decodeIfPresent(String.self, forKey: .contactID)
+        kind = try container.decodeIfPresent(HoldKind.self, forKey: .kind)
+        shape = try container.decodeIfPresent(HoldShape.self, forKey: .shape)
+        depth = try container.decodeIfPresent(HoldDepth.self, forKey: .depth)
+        fingerCapacity = try container.decodeIfPresent(Int.self, forKey: .fingerCapacity)
+        handCapacity = try container.decodeIfPresent(Int.self, forKey: .handCapacity)
+        selection = try container.decode(ContactSelectionPolicy.self, forKey: .selection)
+
+        if let fingerCapacity,
+           !PhysicalContact.validFingerCapacityRange.contains(fingerCapacity) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .fingerCapacity,
+                in: container,
+                debugDescription: "Contact requirement fingerCapacity must be in \(PhysicalContact.validFingerCapacityRange)."
+            )
+        }
+        if let handCapacity,
+           !PhysicalContact.validHandCapacityRange.contains(handCapacity) {
+            throw DecodingError.dataCorruptedError(
+                forKey: .handCapacity,
+                in: container,
+                debugDescription: "Contact requirement handCapacity must be in \(PhysicalContact.validHandCapacityRange)."
+            )
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(contactID, forKey: .contactID)
+        try container.encodeIfPresent(kind, forKey: .kind)
+        try container.encodeIfPresent(shape, forKey: .shape)
+        try container.encodeIfPresent(depth, forKey: .depth)
+        try container.encodeIfPresent(fingerCapacity, forKey: .fingerCapacity)
+        try container.encodeIfPresent(handCapacity, forKey: .handCapacity)
+        try container.encode(selection, forKey: .selection)
     }
 }
 
 struct WorkoutSegmentDefinition: Codable, Hashable {
     let kind: WorkoutSegmentKind
-    let targets: [WorkoutTargetDefinition]
-    var target: WorkoutTargetDefinition? { targets.first }
+    /// Required for work; must be nil for rest.
+    let target: WorkoutSegmentTarget?
     let timing: WorkoutSegmentTiming
     let duration: TimeInterval?
 
     init(
         kind: WorkoutSegmentKind,
-        target: WorkoutTargetDefinition?,
-        timing: WorkoutSegmentTiming,
-        duration: TimeInterval?
-    ) {
-        self.init(
-            kind: kind,
-            targets: target.map { [$0] } ?? [],
-            timing: timing,
-            duration: duration
-        )
-    }
-
-    init(
-        kind: WorkoutSegmentKind,
-        targets: [WorkoutTargetDefinition],
+        target: WorkoutSegmentTarget?,
         timing: WorkoutSegmentTiming,
         duration: TimeInterval?
     ) {
         self.kind = kind
-        self.targets = targets
+        self.target = target
         self.timing = timing
         self.duration = duration
+    }
+
+    var contactRequirements: [ContactRequirement] {
+        target?.contactRequirements ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -252,33 +561,79 @@ struct WorkoutSegmentDefinition: Codable, Hashable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kind = try container.decode(WorkoutSegmentKind.self, forKey: .kind)
-        if let decodedTargets = try container.decodeIfPresent(
-            [WorkoutTargetDefinition].self,
-            forKey: .targets
-        ) {
-            targets = decodedTargets
-        } else if let legacyTarget = try container.decodeIfPresent(
-            WorkoutTargetDefinition.self,
-            forKey: .target
-        ) {
-            targets = [legacyTarget]
-        } else {
-            targets = []
-        }
         timing = try container.decode(WorkoutSegmentTiming.self, forKey: .timing)
         duration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration)
+
+        if container.contains(.target) {
+            let decoded = try container.decode(WorkoutSegmentTarget.self, forKey: .target)
+            switch kind {
+            case .work:
+                target = decoded
+            case .rest:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .target,
+                    in: container,
+                    debugDescription: "Rest segments must not define a target."
+                )
+            }
+        } else if container.contains(.targets) {
+            // Temporary legacy migration: array form → tagged target.
+            let legacy = try container.decode([ContactRequirement].self, forKey: .targets)
+            switch kind {
+            case .work:
+                target = .fromLegacyTargets(legacy)
+            case .rest:
+                guard legacy.isEmpty else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .targets,
+                        in: container,
+                        debugDescription: "Rest segments must not define a target."
+                    )
+                }
+                target = nil
+            }
+        } else {
+            switch kind {
+            case .work:
+                throw DecodingError.dataCorruptedError(
+                    forKey: .target,
+                    in: container,
+                    debugDescription: "Work segments require a target."
+                )
+            case .rest:
+                target = nil
+            }
+        }
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
-        if targets.count == 1 {
-            try container.encode(targets[0], forKey: .target)
-        } else if !targets.isEmpty {
-            try container.encode(targets, forKey: .targets)
-        }
         try container.encode(timing, forKey: .timing)
         try container.encodeIfPresent(duration, forKey: .duration)
+        switch kind {
+        case .work:
+            guard let target else {
+                throw EncodingError.invalidValue(
+                    Optional<WorkoutSegmentTarget>.none as Any,
+                    EncodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.target],
+                        debugDescription: "Work segments require a target."
+                    )
+                )
+            }
+            try container.encode(target, forKey: .target)
+        case .rest:
+            guard target == nil else {
+                throw EncodingError.invalidValue(
+                    target as Any,
+                    EncodingError.Context(
+                        codingPath: container.codingPath + [CodingKeys.target],
+                        debugDescription: "Rest segments must not define a target."
+                    )
+                )
+            }
+        }
     }
 }
 
@@ -289,11 +644,17 @@ struct WorkoutStepDefinition: Codable, Hashable {
     let accessory: String
     let duration: TimeInterval
     let phase: WorkoutPhase
-    let targets: [WorkoutTargetDefinition]
     let segments: [WorkoutSegmentDefinition]
     let gripType: GripType?
     let fingerConfiguration: FingerConfiguration?
     let activeDuration: TimeInterval?
+    let handUse: WorkoutHandUse
+    let side: WorkoutSide
+    let action: WorkoutAction
+    let repetitions: Int?
+    let externalLoadKGF: Double?
+    let repTargets: [WorkoutRepTarget]
+    let restsAfterCompletion: Bool
 
     init(
         id: String,
@@ -302,11 +663,17 @@ struct WorkoutStepDefinition: Codable, Hashable {
         accessory: String,
         duration: TimeInterval,
         phase: WorkoutPhase,
-        targets: [WorkoutTargetDefinition],
         segments: [WorkoutSegmentDefinition] = [],
         gripType: GripType? = nil,
         fingerConfiguration: FingerConfiguration? = nil,
-        activeDuration: TimeInterval? = nil
+        activeDuration: TimeInterval? = nil,
+        handUse: WorkoutHandUse = .double,
+        side: WorkoutSide = .both,
+        action: WorkoutAction = .hang,
+        repetitions: Int? = nil,
+        externalLoadKGF: Double? = nil,
+        repTargets: [WorkoutRepTarget] = [],
+        restsAfterCompletion: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -314,11 +681,22 @@ struct WorkoutStepDefinition: Codable, Hashable {
         self.accessory = accessory
         self.duration = duration
         self.phase = phase
-        self.targets = targets
         self.segments = segments
         self.gripType = gripType
         self.fingerConfiguration = fingerConfiguration
         self.activeDuration = activeDuration
+        self.handUse = handUse
+        self.side = side
+        self.action = action
+        self.repetitions = repetitions
+        self.externalLoadKGF = externalLoadKGF
+        self.repTargets = repTargets
+        self.restsAfterCompletion = restsAfterCompletion
+    }
+
+    /// Contact requirements prescribed by work segments.
+    var workRequirements: [ContactRequirement] {
+        segments.flatMap(\.contactRequirements)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -333,6 +711,24 @@ struct WorkoutStepDefinition: Codable, Hashable {
         case gripType
         case fingerConfiguration
         case activeDuration
+        case handUse
+        case side
+        case action
+        case repetitions
+        case externalLoadKGF
+        case repTargets, restsAfterCompletion
+    }
+
+    private static func derivedHandUse(
+        from segments: [WorkoutSegmentDefinition]
+    ) -> (WorkoutHandUse, WorkoutSide)? {
+        let tasks = segments.flatMap { $0.target?.planTasks ?? [] }
+        guard !tasks.isEmpty else { return nil }
+        guard tasks.allSatisfy({ $0.count == 1 }) else { return (.double, .both) }
+        let sides = tasks.compactMap { $0.first?.side }
+        if sides.count == tasks.count, Set(sides) == [.left] { return (.single, .left) }
+        if sides.count == tasks.count, Set(sides) == [.right] { return (.single, .right) }
+        return (.either, .both)
     }
 
     init(from decoder: Decoder) throws {
@@ -341,13 +737,41 @@ struct WorkoutStepDefinition: Codable, Hashable {
         title = try container.decode(String.self, forKey: .title)
         instruction = try container.decode(String.self, forKey: .instruction)
         accessory = try container.decode(String.self, forKey: .accessory)
-        duration = try container.decode(TimeInterval.self, forKey: .duration)
+        duration = try container.decodeIfPresent(TimeInterval.self, forKey: .duration) ?? 0
         phase = try container.decode(WorkoutPhase.self, forKey: .phase)
-        targets = try container.decode([WorkoutTargetDefinition].self, forKey: .targets)
-        segments = try container.decodeIfPresent(
+        let legacyTargets = try container.decodeIfPresent(
+            [ContactRequirement].self,
+            forKey: .targets
+        ) ?? []
+        var decodedSegments = try container.decodeIfPresent(
             [WorkoutSegmentDefinition].self,
             forKey: .segments
         ) ?? []
+        // Temporary migration: promote legacy step-level targets onto a work
+        // segment when the definition still uses the compact (no segments) form.
+        if decodedSegments.isEmpty, phase != .rest, !legacyTargets.isEmpty {
+            let timing: WorkoutSegmentTiming
+            let segmentDuration: TimeInterval?
+            if let activeDuration = try container.decodeIfPresent(
+                TimeInterval.self,
+                forKey: .activeDuration
+            ) {
+                timing = .fixed
+                segmentDuration = activeDuration
+            } else {
+                timing = .undefined
+                segmentDuration = nil
+            }
+            decodedSegments = [
+                WorkoutSegmentDefinition(
+                    kind: .work,
+                    target: .fromLegacyTargets(legacyTargets),
+                    timing: timing,
+                    duration: segmentDuration
+                )
+            ]
+        }
+        segments = decodedSegments
         gripType = try container.decodeIfPresent(GripType.self, forKey: .gripType)
         fingerConfiguration = try container.decodeIfPresent(
             FingerConfiguration.self,
@@ -357,6 +781,16 @@ struct WorkoutStepDefinition: Codable, Hashable {
             TimeInterval.self,
             forKey: .activeDuration
         )
+        let derived = Self.derivedHandUse(from: decodedSegments)
+        handUse = try container.decodeIfPresent(WorkoutHandUse.self, forKey: .handUse)
+            ?? derived?.0 ?? .double
+        side = try container.decodeIfPresent(WorkoutSide.self, forKey: .side)
+            ?? derived?.1 ?? .both
+        action = try container.decodeIfPresent(WorkoutAction.self, forKey: .action) ?? .hang
+        repetitions = try container.decodeIfPresent(Int.self, forKey: .repetitions)
+        externalLoadKGF = try container.decodeIfPresent(Double.self, forKey: .externalLoadKGF)
+        repTargets = try container.decodeIfPresent([WorkoutRepTarget].self, forKey: .repTargets) ?? []
+        restsAfterCompletion = try container.decodeIfPresent(Bool.self, forKey: .restsAfterCompletion) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -367,33 +801,20 @@ struct WorkoutStepDefinition: Codable, Hashable {
         try container.encode(accessory, forKey: .accessory)
         try container.encode(duration, forKey: .duration)
         try container.encode(phase, forKey: .phase)
-        try container.encode(targets, forKey: .targets)
         try container.encode(segments, forKey: .segments)
         try container.encodeIfPresent(gripType, forKey: .gripType)
         try container.encodeIfPresent(fingerConfiguration, forKey: .fingerConfiguration)
         try container.encodeIfPresent(activeDuration, forKey: .activeDuration)
-    }
-}
-
-extension WorkoutTargetDefinition {
-    /// Converts a resolved runtime target back into a portable definition.
-    /// A caller may supply a semantic ID lookup when it owns reusable board
-    /// mappings; local custom routines intentionally persist direct targets.
-    static func from(
-        _ target: HoldTarget,
-        semanticHoldID: (([String]) -> String?)? = nil
-    ) -> WorkoutTargetDefinition {
-        if let prescription = target.prescription { return .prescribed(prescription) }
-        if let kind = target.kind {
-            return .kind(kind)
+        let workSegments = segments.filter { $0.kind == .work }
+        if workSegments.isEmpty || !workSegments.allSatisfy({ $0.target?.planTasks != nil }) {
+            try container.encode(handUse, forKey: .handUse)
+            try container.encode(side, forKey: .side)
         }
-        if let feature = target.feature {
-            return .feature(feature, fallbacks: target.fallbackFeatures)
-        }
-        if let semanticID = semanticHoldID?(target.holdIDs) {
-            return .semantic(semanticID)
-        }
-        return .holdIDs(target.holdIDs)
+        try container.encode(action, forKey: .action)
+        try container.encodeIfPresent(repetitions, forKey: .repetitions)
+        try container.encodeIfPresent(externalLoadKGF, forKey: .externalLoadKGF)
+        if !repTargets.isEmpty { try container.encode(repTargets, forKey: .repTargets) }
+        if restsAfterCompletion { try container.encode(true, forKey: .restsAfterCompletion) }
     }
 }
 
@@ -403,33 +824,36 @@ extension WorkoutStepDefinition {
     static func from(
         _ step: WorkoutStep,
         id: String? = nil,
-        semanticHoldID: (([String]) -> String?)? = nil
+        title: String? = nil
     ) -> WorkoutStepDefinition {
         WorkoutStepDefinition(
             id: id ?? step.id,
-            title: step.title,
+            title: title ?? step.title,
             instruction: step.instruction,
             accessory: step.accessory,
             duration: step.duration,
             phase: step.phase,
-            targets: step.targets.map { WorkoutTargetDefinition.from($0, semanticHoldID: semanticHoldID) },
             segments: step.segments.map { segment in
                 WorkoutSegmentDefinition(
                     kind: segment.kind,
-                    targets: segment.targets.map {
-                        WorkoutTargetDefinition.from($0, semanticHoldID: semanticHoldID)
-                    },
+                    target: segment.target,
                     timing: segment.timing,
                     duration: segment.duration
                 )
             },
             gripType: step.gripType,
             fingerConfiguration: step.fingerConfiguration,
-            activeDuration: step.timedWorkDuration
+            activeDuration: step.timedWorkDuration,
+            handUse: step.handUse,
+            side: step.side,
+            action: step.action,
+            repetitions: step.repetitions,
+            externalLoadKGF: step.externalLoadKGF,
+            repTargets: step.repTargets, restsAfterCompletion: step.restsAfterCompletion
         )
     }
 
-    func strippingUnsupportedCustomCueFields() -> WorkoutStepDefinition {
+    func strippingExactContactIDs() -> WorkoutStepDefinition {
         WorkoutStepDefinition(
             id: id,
             title: title,
@@ -437,9 +861,36 @@ extension WorkoutStepDefinition {
             accessory: accessory,
             duration: duration,
             phase: phase,
-            targets: targets,
-            segments: segments,
-            activeDuration: activeDuration
+            segments: segments.map { segment in
+                let strippedTarget: WorkoutSegmentTarget?
+                switch segment.target {
+                case .selfSelected:
+                    strippedTarget = .selfSelected
+                case .requirements(let requirements):
+                    strippedTarget = .fromLegacyTargets(
+                        requirements.map { $0.strippingExactContactID() }
+                    )
+                case .tasks(let tasks):
+                    strippedTarget = .tasks(tasks)
+                case nil:
+                    strippedTarget = nil
+                }
+                return WorkoutSegmentDefinition(
+                    kind: segment.kind,
+                    target: strippedTarget,
+                    timing: segment.timing,
+                    duration: segment.duration
+                )
+            },
+            gripType: gripType,
+            fingerConfiguration: fingerConfiguration,
+            activeDuration: activeDuration,
+            handUse: handUse,
+            side: side,
+            action: action,
+            repetitions: repetitions,
+            externalLoadKGF: externalLoadKGF,
+            repTargets: repTargets, restsAfterCompletion: restsAfterCompletion
         )
     }
 }
@@ -462,20 +913,24 @@ struct WorkoutBlockDefinition: Codable, Hashable {
 struct WorkoutBlockReference: Codable, Hashable {
     let blockID: String
     /// Optional IDs let a shared block preserve a routine's historic IDs.
-    /// The count must match the referenced block's step count when supplied.
+    /// One pattern supplies stems; a complete expanded list supplies exact IDs.
     let stepIDs: [String]
     let repeatCount: Int
+    /// Original occurrence labels can vary without duplicating the prescription.
+    let stepTitles: [String]
 
-    init(blockID: String, stepIDs: [String] = [], repeatCount: Int = 1) {
+    init(blockID: String, stepIDs: [String] = [], repeatCount: Int = 1, stepTitles: [String] = []) {
         self.blockID = blockID
         self.stepIDs = stepIDs
         self.repeatCount = repeatCount
+        self.stepTitles = stepTitles
     }
 
     private enum CodingKeys: String, CodingKey {
         case blockID
         case stepIDs
         case repeatCount
+        case stepTitles
     }
 
     init(from decoder: Decoder) throws {
@@ -483,6 +938,7 @@ struct WorkoutBlockReference: Codable, Hashable {
         blockID = try container.decode(String.self, forKey: .blockID)
         stepIDs = try container.decodeIfPresent([String].self, forKey: .stepIDs) ?? []
         repeatCount = try container.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1
+        stepTitles = try container.decodeIfPresent([String].self, forKey: .stepTitles) ?? []
     }
 
     func encode(to encoder: Encoder) throws {
@@ -494,6 +950,22 @@ struct WorkoutBlockReference: Codable, Hashable {
         if repeatCount != 1 {
             try container.encode(repeatCount, forKey: .repeatCount)
         }
+        if !stepTitles.isEmpty {
+            try container.encode(stepTitles, forKey: .stepTitles)
+        }
+    }
+
+    func resolvedStepID(for step: WorkoutStepDefinition, index: Int, repetition: Int, patternCount: Int) -> String {
+        if repeatCount > 1, stepIDs.count == patternCount * repeatCount {
+            return stepIDs[repetition * patternCount + index]
+        }
+        let stem = stepIDs.indices.contains(index) ? stepIDs[index] : step.id
+        return repeatCount > 1 ? "\(stem)-\(repetition + 1)" : stem
+    }
+
+    func resolvedStepTitle(for step: WorkoutStepDefinition, index: Int, repetition: Int, patternCount: Int) -> String {
+        let offset = stepTitles.count == patternCount ? index : repetition * patternCount + index
+        return stepTitles.indices.contains(offset) ? stepTitles[offset] : step.title
     }
 }
 
@@ -517,27 +989,34 @@ struct PlanDefinition: Codable, Hashable, Identifiable {
 }
 
 struct PlanLibraryDefinition: Codable, Hashable {
-    let schemaVersion: Int
     let metadata: PlanLibraryMetadata
-    let boardMappings: [BoardMappingDefinition]
     let blocks: [WorkoutBlockDefinition]
     let plans: [PlanDefinition]
 
     init(
-        schemaVersion: Int = PlanDefinitionSchema.currentVersion,
         metadata: PlanLibraryMetadata,
-        boardMappings: [BoardMappingDefinition],
         blocks: [WorkoutBlockDefinition],
         plans: [PlanDefinition]
     ) {
-        self.schemaVersion = schemaVersion
         self.metadata = metadata
-        self.boardMappings = boardMappings
         self.blocks = blocks
         self.plans = plans
     }
 
-    func validationIssues(availableBoards: [TrainingBoard]) -> [PlanValidationIssue] {
+    private enum CodingKeys: String, CodingKey {
+        case metadata
+        case blocks
+        case plans
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        metadata = try container.decode(PlanLibraryMetadata.self, forKey: .metadata)
+        blocks = try container.decode([WorkoutBlockDefinition].self, forKey: .blocks)
+        plans = try container.decode([PlanDefinition].self, forKey: .plans)
+    }
+
+    func validationIssues(availableBoards: [BoardRevision]) -> [PlanValidationIssue] {
         PlanLibraryValidator.issues(for: self, availableBoards: availableBoards)
     }
 }
@@ -553,37 +1032,22 @@ struct PlanValidationIssue: Codable, Hashable, CustomStringConvertible {
     }
 }
 
-struct PlanValidationReport: Hashable {
-    let issues: [PlanValidationIssue]
-
-    var isValid: Bool { issues.isEmpty }
-}
-
 enum PlanLibraryStoreError: LocalizedError {
     case decoding(Error)
-    case unsupportedSchema(Int)
     case validationFailed([PlanValidationIssue])
     case missingPlan(String)
     case missingBlock(String)
-    case missingBoardMapping(String)
-    case missingSemanticTarget(String)
 
     var errorDescription: String? {
         switch self {
         case .decoding(let error):
             return "The plan library could not be decoded: \(error.localizedDescription)"
-        case .unsupportedSchema(let version):
-            return "The plan library uses unsupported schema version \(version)."
         case .validationFailed(let issues):
             return issues.map(\.description).joined(separator: "\n")
         case .missingPlan(let id):
             return "The plan library does not contain plan \"\(id)\"."
         case .missingBlock(let id):
             return "The plan library does not contain block \"\(id)\"."
-        case .missingBoardMapping(let id):
-            return "The plan library does not contain a board mapping for \"\(id)\"."
-        case .missingSemanticTarget(let id):
-            return "The board mapping does not contain semantic target \"\(id)\"."
         }
     }
 }
@@ -591,67 +1055,19 @@ enum PlanLibraryStoreError: LocalizedError {
 enum PlanLibraryValidator {
     static func issues(
         for library: PlanLibraryDefinition,
-        availableBoards: [TrainingBoard]
+        availableBoards: [BoardRevision]
     ) -> [PlanValidationIssue] {
         var issues: [PlanValidationIssue] = []
         let boardByID = Dictionary(grouping: availableBoards, by: \.id)
-        let boardIDs = Set(boardByID.keys)
-
-        if library.schemaVersion != PlanDefinitionSchema.currentVersion {
-            issues.append(
-                PlanValidationIssue(
-                    path: "schemaVersion",
-                    message: "Expected \(PlanDefinitionSchema.currentVersion), got \(library.schemaVersion)."
-                )
-            )
-        }
 
         validateLibraryMetadata(library.metadata, issues: &issues)
 
-        var planMappingByBoardID: [String: BoardMappingDefinition] = [:]
-        for (index, mapping) in library.boardMappings.enumerated() {
-            let path = "boardMappings[\(index)]"
-            if planMappingByBoardID[mapping.boardID] != nil {
-                issues.append(PlanValidationIssue(path: path, message: "Duplicate board mapping ID \"\(mapping.boardID)\"."))
-            }
-            planMappingByBoardID[mapping.boardID] = mapping
-
-            if !boardIDs.contains(mapping.boardID) {
-                issues.append(PlanValidationIssue(path: path, message: "Unknown board ID \"\(mapping.boardID)\"."))
-            }
-
-            guard let board = boardByID[mapping.boardID]?.first else { continue }
-            let knownHoldIDs = Set(board.holds.map(\.id))
-            for (semanticID, target) in mapping.semanticHolds {
-                let semanticPath = "\(path).semanticHolds.\(semanticID)"
-                if semanticID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    issues.append(PlanValidationIssue(path: semanticPath, message: "Semantic ID cannot be empty."))
-                }
-                if target.holdIDs.isEmpty && target.kind == nil {
-                    issues.append(PlanValidationIssue(path: semanticPath, message: "A semantic mapping needs hold IDs or a hold kind."))
-                }
-                if target.kind != nil && !target.holdIDs.isEmpty {
-                    issues.append(PlanValidationIssue(path: semanticPath, message: "A semantic mapping cannot contain both hold IDs and a hold kind."))
-                }
-                if Set(target.holdIDs).count != target.holdIDs.count {
-                    issues.append(PlanValidationIssue(path: semanticPath, message: "Hold IDs must be unique."))
-                }
-                for holdID in target.holdIDs where !knownHoldIDs.contains(holdID) {
-                    issues.append(PlanValidationIssue(path: semanticPath, message: "Unknown hold ID \"\(holdID)\" for board \"\(mapping.boardID)\"."))
-                }
-                if let kind = target.kind,
-                   !board.holds.contains(where: { $0.kind == kind }) {
-                    issues.append(
-                        PlanValidationIssue(
-                            path: semanticPath,
-                            message: "Hold kind \"\(kind.rawValue)\" has no matching hold on board \"\(mapping.boardID)\"."
-                        )
-                    )
-                }
+        var plansReferencingBlockID: [String: [PlanDefinition]] = [:]
+        for plan in library.plans {
+            for reference in plan.blocks {
+                plansReferencingBlockID[reference.blockID, default: []].append(plan)
             }
         }
-
-        let mappingByBoardID = planMappingByBoardID
 
         var blockByID: [String: WorkoutBlockDefinition] = [:]
         for (index, block) in library.blocks.enumerated() {
@@ -660,7 +1076,12 @@ enum PlanLibraryValidator {
                 issues.append(PlanValidationIssue(path: path, message: "Duplicate block ID \"\(block.id)\"."))
             }
             blockByID[block.id] = block
-            validateBlock(block, path: path, issues: &issues)
+            validateBlock(
+                block,
+                path: path,
+                plansReferencingBlock: plansReferencingBlockID[block.id, default: []],
+                issues: &issues
+            )
         }
 
         var planIDs = Set<String>()
@@ -673,9 +1094,7 @@ enum PlanLibraryValidator {
                 plan,
                 path: path,
                 blockByID: blockByID,
-                mappingByBoardID: mappingByBoardID,
                 boardByID: boardByID,
-                availableBoards: availableBoards,
                 issues: &issues
             )
         }
@@ -695,9 +1114,6 @@ enum PlanLibraryValidator {
         if metadata.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(PlanValidationIssue(path: "metadata.id", message: "Library ID cannot be empty."))
         }
-        if metadata.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            issues.append(PlanValidationIssue(path: "metadata.version", message: "Library version cannot be empty."))
-        }
         if metadata.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(PlanValidationIssue(path: "metadata.title", message: "Library title cannot be empty."))
         }
@@ -706,6 +1122,7 @@ enum PlanLibraryValidator {
     private static func validateBlock(
         _ block: WorkoutBlockDefinition,
         path: String,
+        plansReferencingBlock: [PlanDefinition],
         issues: inout [PlanValidationIssue]
     ) {
         if block.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -721,21 +1138,67 @@ enum PlanLibraryValidator {
             if !stepIDs.insert(step.id).inserted {
                 issues.append(PlanValidationIssue(path: stepPath, message: "Duplicate step ID \"\(step.id)\" in block."))
             }
-            validateStep(step, path: stepPath, issues: &issues)
+            let allowsUntargetedStep = !plansReferencingBlock.isEmpty &&
+                plansReferencingBlock.allSatisfy {
+                    allowsExplicitSelfSelectedWork(step, in: $0)
+                }
+            validateStep(
+                step,
+                path: stepPath,
+                allowsUntargetedStep: allowsUntargetedStep,
+                issues: &issues
+            )
         }
     }
 
     private static func validateStep(
         _ step: WorkoutStepDefinition,
         path: String,
+        allowsUntargetedStep: Bool,
         issues: inout [PlanValidationIssue]
     ) {
         if step.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(PlanValidationIssue(path: "\(path).id", message: "Step ID cannot be empty."))
         }
-        let isUntimedConditioningGuide = step.duration == 0 && step.phase == .conditioning && step.segments.isEmpty && step.targets.isEmpty && step.activeDuration == nil && step.gripType == nil && step.fingerConfiguration == nil
-        if !step.duration.isFinite || (step.duration <= 0 && !isUntimedConditioningGuide) {
+        if !step.repTargets.allSatisfy(\.isValid) ||
+            Set(step.repTargets.map(\.id)).count != step.repTargets.count {
+            issues.append(PlanValidationIssue(path: "\(path).repTargets", message: "Repetition targets must have unique IDs and valid positive source counts."))
+        }
+        if step.restsAfterCompletion && (step.duration <= 0 || step.phase == .rest || step.segments.count > 1 || step.activeDuration != nil) {
+            issues.append(PlanValidationIssue(path: "\(path).restsAfterCompletion", message: "Remaining-time recovery requires one source work cycle with a positive duration."))
+        }
+        if !step.duration.isFinite || step.duration < 0 ||
+            (step.duration == 0 && !step.resolvedStep().requiresManualAdvance) {
             issues.append(PlanValidationIssue(path: "\(path).duration", message: "Duration must be finite and greater than zero."))
+        }
+        if !WorkoutStepSemantics.hasValidHandUseAndSide(step.handUse, step.side) ||
+            !WorkoutStepSemantics.hasValidHandUse(
+                step.handUse,
+                phase: step.phase,
+                action: step.action
+            ) {
+            issues.append(
+                PlanValidationIssue(
+                    path: "\(path).side",
+                    message: "Single-hand steps require a left or right side; either-hand steps require both until session start and cannot be pull work; double-hand steps require both sides."
+                )
+            )
+        }
+        if !WorkoutStepSemantics.hasValidActionAndRepetitions(step.action, step.repetitions) {
+            issues.append(
+                PlanValidationIssue(
+                    path: "\(path).repetitions",
+                    message: "Loaded lifts require positive repetitions; hangs and isometric pulls cannot define repetitions."
+                )
+            )
+        }
+        if !WorkoutStepSemantics.hasValidExternalLoad(step.externalLoadKGF) {
+            issues.append(
+                PlanValidationIssue(
+                    path: "\(path).externalLoadKGF",
+                    message: "External load must be finite."
+                )
+            )
         }
         if let activeDuration = step.activeDuration {
             if !activeDuration.isFinite || activeDuration <= 0 {
@@ -748,23 +1211,54 @@ enum PlanLibraryValidator {
                 issues.append(PlanValidationIssue(path: "\(path).activeDuration", message: "Active duration is only valid for hang or pull steps."))
             }
         }
-        if step.phase != .rest && step.phase != .conditioning && step.targets.isEmpty {
-            issues.append(PlanValidationIssue(path: "\(path).targets", message: "Non-rest steps need at least one target."))
+        if step.phase != .rest,
+           step.phase != .conditioning,
+           step.segments.isEmpty,
+           !allowsUntargetedStep {
+            issues.append(
+                PlanValidationIssue(
+                    path: "\(path).target",
+                    message: "Non-rest steps need at least one target."
+                )
+            )
         }
         let isCompoundStep = step.segments.count > 1
         for (index, segment) in step.segments.enumerated() {
             let targetPath = "\(path).segments[\(index)].target"
             let timingPath = "\(path).segments[\(index)].timing"
             let durationPath = "\(path).segments[\(index)].duration"
-            if segment.kind == .work && segment.targets.isEmpty {
-                issues.append(
-                    PlanValidationIssue(
-                        path: targetPath,
-                        message: "Work segments require a target."
+            if segment.kind == .work {
+                switch segment.target {
+                case .none:
+                    issues.append(
+                        PlanValidationIssue(
+                            path: targetPath,
+                            message: "Work segments require a target."
+                        )
                     )
-                )
+                case .selfSelected:
+                    if !allowsUntargetedStep {
+                        issues.append(
+                            PlanValidationIssue(
+                                path: targetPath,
+                                message: "Work segments require a target."
+                            )
+                        )
+                    }
+                case .requirements:
+                    break
+                case .tasks(let tasks):
+                    if tasks.isEmpty && !allowsUntargetedStep {
+                        issues.append(
+                            PlanValidationIssue(
+                                path: targetPath,
+                                message: "Work segments require a target."
+                            )
+                        )
+                    }
+                }
             }
-            if segment.kind == .rest && !segment.targets.isEmpty {
+            if segment.kind == .rest && segment.target != nil {
                 issues.append(
                     PlanValidationIssue(
                         path: targetPath,
@@ -772,7 +1266,8 @@ enum PlanLibraryValidator {
                     )
                 )
             }
-            if segment.kind == .rest && segment.timing != .fixed {
+            if segment.kind == .rest && segment.timing != .fixed
+                && !(step.duration == 0 && segment.timing == .undefined) {
                 issues.append(
                     PlanValidationIssue(
                         path: timingPath,
@@ -791,7 +1286,7 @@ enum PlanLibraryValidator {
                     )
                 }
             case .stopwatch, .undefined:
-                if segment.kind == .rest && segment.duration == nil {
+                if segment.kind == .rest && segment.duration == nil && step.duration > 0 {
                     issues.append(
                         PlanValidationIssue(
                             path: durationPath,
@@ -858,13 +1353,12 @@ enum PlanLibraryValidator {
         }
     }
 
+    /// Checks plan metadata, board and block references, expanded identities, and the terminal rest policy.
     private static func validatePlan(
         _ plan: PlanDefinition,
         path: String,
         blockByID: [String: WorkoutBlockDefinition],
-        mappingByBoardID: [String: BoardMappingDefinition],
-        boardByID: [String: [TrainingBoard]],
-        availableBoards: [TrainingBoard],
+        boardByID: [String: [BoardRevision]],
         issues: inout [PlanValidationIssue]
     ) {
         let metadataPath = "\(path).metadata"
@@ -907,8 +1401,12 @@ enum PlanLibraryValidator {
             if reference.repeatCount < 1 {
                 issues.append(PlanValidationIssue(path: "\(referencePath).repeatCount", message: "Repeat count must be at least one."))
             }
-            if !reference.stepIDs.isEmpty && reference.stepIDs.count != block.steps.count {
-                issues.append(PlanValidationIssue(path: "\(referencePath).stepIDs", message: "Step ID overrides must match the referenced block's step count."))
+            let expandedCount = block.steps.count * max(0, reference.repeatCount)
+            if !reference.stepIDs.isEmpty && reference.stepIDs.count != block.steps.count && reference.stepIDs.count != expandedCount {
+                issues.append(PlanValidationIssue(path: "\(referencePath).stepIDs", message: "Step ID overrides must match one pattern or the complete expanded block."))
+            }
+            if !reference.stepTitles.isEmpty && reference.stepTitles.count != block.steps.count && reference.stepTitles.count != expandedCount {
+                issues.append(PlanValidationIssue(path: "\(referencePath).stepTitles", message: "Step title overrides must match one pattern or the complete expanded block."))
             }
             if Set(reference.stepIDs).count != reference.stepIDs.count {
                 issues.append(PlanValidationIssue(path: "\(referencePath).stepIDs", message: "Step ID overrides must be unique."))
@@ -917,9 +1415,9 @@ enum PlanLibraryValidator {
             let repetitions = max(0, reference.repeatCount)
             for repetition in 0..<repetitions {
                 for (stepIndex, step) in block.steps.enumerated() {
-                    let sourceID = reference.stepIDs.indices.contains(stepIndex) ? reference.stepIDs[stepIndex] : step.id
-                    let suffix = repetitions > 1 ? "-\(repetition + 1)" : ""
-                    let resolvedID = sourceID + suffix
+                    let resolvedID = reference.resolvedStepID(
+                        for: step, index: stepIndex, repetition: repetition, patternCount: block.steps.count
+                    )
                     for expandedID in expandedIDsEmittedByNormalizer(
                         for: step,
                         resolvedID: resolvedID
@@ -928,30 +1426,160 @@ enum PlanLibraryValidator {
                             issues.append(PlanValidationIssue(path: referencePath, message: "Expanded step ID \"\(expandedID)\" is repeated in the plan."))
                         }
                     }
-                    validateTargets(
-                        step.targets,
-                        planBoardID: plan.boardID,
-                        stepPath: "\(referencePath).steps[\(stepIndex)]",
-                        mappingByBoardID: mappingByBoardID,
-                        boardByID: boardByID,
-                        availableBoards: availableBoards,
-                        issues: &issues
-                    )
                     for (segmentIndex, segment) in step.segments.enumerated() {
-                        guard !segment.targets.isEmpty else { continue }
+                        if case .tasks(let tasks) = segment.target {
+                            validateTasks(
+                                tasks,
+                                planBoardID: plan.boardID,
+                                stepPath: "\(referencePath).steps[\(stepIndex)].segments[\(segmentIndex)]",
+                                boardByID: boardByID,
+                                gripType: step.gripType,
+                                issues: &issues
+                            )
+                            continue
+                        }
+                        let requirements = segment.contactRequirements
+                        guard !requirements.isEmpty else { continue }
                         validateTargets(
-                            segment.targets,
+                            requirements,
                             planBoardID: plan.boardID,
                             stepPath: "\(referencePath).steps[\(stepIndex)].segments[\(segmentIndex)]",
-                            mappingByBoardID: mappingByBoardID,
                             boardByID: boardByID,
-                            availableBoards: availableBoards,
+                            handUse: step.handUse,
+                            side: step.side,
+                            gripType: step.gripType,
                             issues: &issues
                         )
                     }
                 }
             }
         }
+
+        if let index = plan.blocks.indices.last {
+            let reference = plan.blocks[index]
+            if plan.metadata.provenance != .official,
+               reference.repeatCount > 0,
+               let block = blockByID[reference.blockID],
+               let terminalStep = block.steps.last,
+               stepEndsInRestAfterNormalization(terminalStep),
+               !(plan.metadata.provenance == .custom && block.steps.count > 1 &&
+                 block.steps.contains(where: { $0.phase != .rest })),
+               !allowsSourceRequiredTerminalRest(
+                    in: plan, terminalStep: terminalStep,
+                    resolvedID: reference.resolvedStepID(
+                        for: terminalStep, index: block.steps.count - 1,
+                        repetition: reference.repeatCount - 1, patternCount: block.steps.count
+                    )
+               ) {
+                issues.append(
+                    PlanValidationIssue(
+                        path: "\(path).blocks[\(index)].steps[\(block.steps.count - 1)]",
+                        message: "A plan cannot end in a rest step."
+                    )
+                )
+            }
+        }
+    }
+
+    /// Plan IDs whose linked source tells the athlete to choose holds (or
+    /// establishes no hold prescription, so inventing one would be unfaithful).
+    /// Custom athlete-authored plans may also use `.selfSelected`.
+    private static let plansAllowingExplicitSelfSelectedWork: Set<String> = [
+        "rptc.seven-three-repeaters",
+        "coach.bechtel-three-six-nine",
+        "device.zlagboard-sixty-sixty",
+        "beastmaker-max-hangs",
+        "beastmaker-repeaters",
+        "rei-hangboard-training-101",
+        "rock-prodigy.original-beginner",
+        "rock-prodigy.original-advanced",
+        "rock-prodigy.rptc-intermediate",
+        "rock-prodigy.pivot-introductory",
+        "rock-prodigy.pivot-intermediate"
+    ]
+
+    /// Whether catalog validation may accept `.selfSelected` work (or compact
+    /// hang rows that materialize as self-selected). Board-agnostic
+    /// source-linked plans are no longer exempt merely because `boardID` is nil.
+    private static func allowsExplicitSelfSelectedWork(
+        _ step: WorkoutStepDefinition,
+        in plan: PlanDefinition
+    ) -> Bool {
+        guard step.phase != .rest, step.phase != .conditioning else { return false }
+        if plan.metadata.provenance == .custom {
+            return true
+        }
+        return plansAllowingExplicitSelfSelectedWork.contains(plan.id)
+    }
+
+    private static func stepEndsInRestAfterNormalization(_ step: WorkoutStepDefinition) -> Bool {
+        if step.segments.count > 1 {
+            return step.segments.last?.kind == .rest
+        }
+        if step.segments.isEmpty,
+           let activeDuration = step.activeDuration,
+           activeDuration < step.duration {
+            return true
+        }
+        return step.phase == .rest
+    }
+
+    /// Megos retains 3 seconds of recovery after every 7-second effort;
+    /// Abrahangs retains 50 seconds after every 10-second effort. Preserve
+    /// both source-required final rests rather than dropping them to satisfy
+    /// the usual end-on-work-step convention.
+    private static func allowsSourceRequiredTerminalRest(
+        in plan: PlanDefinition,
+        terminalStep: WorkoutStepDefinition,
+        resolvedID: String
+    ) -> Bool {
+        // These source tables explicitly retain recovery on their final cycle.
+        // Limit the exception to the audited terminal identity and duration.
+        let publishedTerminalRests: [String: (id: String, duration: TimeInterval)] = [
+            "beastmaker-repeaters": ("beastmaker-repeaters.grip-rest", 180),
+            "tension-6-and-10": ("tension-6-and-10.set-4.rest-5", 10),
+            "rock-prodigy.pivot-introductory": ("rp-pivot-intro-6-3", 10),
+            "rock-prodigy.pivot-intermediate": ("rp-pivot-intermediate-10-5", 5)
+        ]
+        if let expected = publishedTerminalRests[plan.id],
+           plan.metadata.provenance == .adapted,
+           resolvedID == expected.id,
+           let rest = terminalStep.segments.last,
+           rest.kind == .rest, rest.timing == .fixed,
+           rest.duration == expected.duration {
+            return true
+        }
+        if plan.id == "research.abrahangs",
+           plan.metadata.provenance == .adapted,
+           plan.metadata.sourceURL == URL(string: "https://www.youtube.com/watch?v=sBTI9qiH4UE"),
+           resolvedID == "abrahangs-grip-6-rep-1",
+           terminalStep.duration == 60,
+           terminalStep.activeDuration == 10,
+           terminalStep.segments.count == 2,
+           terminalStep.segments[0].kind == .work,
+           terminalStep.segments[0].timing == .fixed,
+           terminalStep.segments[0].duration == 10,
+           terminalStep.segments[1].kind == .rest,
+           terminalStep.segments[1].timing == .fixed,
+           terminalStep.segments[1].duration == 50 {
+            return true
+        }
+        guard plan.id == "research.megos-one-arm-7-3",
+              plan.metadata.provenance == .adapted,
+              plan.metadata.sourceURL == URL(string: "https://www.youtube.com/watch?v=urTeUObQlsg"),
+              resolvedID == "megos-7-3-set-6-right-rep-4",
+              terminalStep.duration == 10,
+              terminalStep.activeDuration == 7,
+              terminalStep.segments.count == 2,
+              terminalStep.segments[0].kind == .work,
+              terminalStep.segments[0].timing == .fixed,
+              terminalStep.segments[0].duration == 7,
+              terminalStep.segments[1].kind == .rest,
+              terminalStep.segments[1].timing == .fixed,
+              terminalStep.segments[1].duration == 3 else {
+            return false
+        }
+        return true
     }
 
     private static func expandedIDsEmittedByNormalizer(
@@ -982,89 +1610,81 @@ enum PlanLibraryValidator {
     }
 
     private static func validateTargets(
-        _ targets: [WorkoutTargetDefinition],
+        _ targets: [ContactRequirement],
         planBoardID: String?,
         stepPath: String,
-        mappingByBoardID: [String: BoardMappingDefinition],
-        boardByID: [String: [TrainingBoard]],
-        availableBoards: [TrainingBoard],
+        boardByID: [String: [BoardRevision]],
+        handUse: WorkoutHandUse,
+        side: WorkoutSide,
+        gripType: GripType?,
         issues: inout [PlanValidationIssue]
     ) {
-        let boardIDs: [String]
-        if let planBoardID {
-            boardIDs = [planBoardID]
-        } else {
-            boardIDs = availableBoards.map(\.id)
-        }
+        guard let planBoardID else { return }
+        let boards = boardByID[planBoardID] ?? []
 
         for (index, target) in targets.enumerated() {
             let targetPath = "\(stepPath).targets[\(index)]"
-            switch target {
-            case .semantic(let semanticID):
-                validateSemantic(semanticID, boardIDs: boardIDs, targetPath: targetPath, mappingByBoardID: mappingByBoardID, issues: &issues)
-            case .semantics(let semanticIDs):
-                if semanticIDs.isEmpty {
-                    issues.append(PlanValidationIssue(path: targetPath, message: "A semantic target list cannot be empty."))
-                }
-                for semanticID in semanticIDs {
-                    validateSemantic(semanticID, boardIDs: boardIDs, targetPath: targetPath, mappingByBoardID: mappingByBoardID, issues: &issues)
-                }
-            case .holdIDs(let holdIDs):
-                if holdIDs.isEmpty {
-                    issues.append(PlanValidationIssue(path: targetPath, message: "A direct hold target cannot be empty."))
-                }
-                for boardID in boardIDs {
-                    let knownHoldIDs = Set(boardByID[boardID]?.first?.holds.map(\.id) ?? [])
-                    for holdID in holdIDs where !knownHoldIDs.contains(holdID) {
-                        issues.append(PlanValidationIssue(path: targetPath, message: "Unknown hold ID \"\(holdID)\" for board \"\(boardID)\"."))
-                    }
-                }
-            case .kind:
-                break
-            case let .feature(feature, fallbacks):
-                let acceptedFeatures = [feature] + fallbacks
-                let hasCompatibleBoard = boardIDs.contains { boardID in
-                    boardByID[boardID]?.first?.holds.contains { hold in
-                        hold.features?.contains { acceptedFeatures.contains($0) } == true
-                    } == true
-                }
-                if !hasCompatibleBoard {
-                    issues.append(
-                        PlanValidationIssue(
-                            path: targetPath,
-                            message: "No compatible board exposes feature \"\(feature.rawValue)\" or its fallbacks."
-                        )
+            let resolvedHandAssignments: [(WorkoutHandUse, WorkoutSide)] = handUse == .either
+                ? [(.single, .left), (.single, .right)]
+                : [(handUse, side)]
+            let resolvableBoards = boards.filter { board in
+                resolvedHandAssignments.allSatisfy { assignment in
+                    let (assignmentHandUse, assignmentSide) = assignment
+                    let step = WorkoutStep(
+                        id: "validation", number: 0, title: "Validation",
+                        instruction: "", accessory: "", duration: 1, phase: .hang,
+                        segments: [
+                            WorkoutSegment(
+                                kind: .work,
+                                target: .fromLegacyTargets([target]),
+                                timing: .undefined,
+                                duration: nil
+                            )
+                        ],
+                        gripType: gripType,
+                        handUse: assignmentHandUse, side: assignmentSide
                     )
+                    let resolved = assignmentHandUse == .double && board.isOneHanded
+                        ? WorkoutSessionHandResolver.materialized(step, preference: .both, boardIsOneHanded: true)
+                        : step
+                    return (try? ContactResolver.resolve(resolved.workRequirements, step: resolved, board: board)) != nil
                 }
-            case .prescribed(let prescription):
-                if prescription.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    issues.append(PlanValidationIssue(path: targetPath, message: "A prescribed target label cannot be empty."))
-                }
-                if let depth = prescription.depth, depth.lowerBound <= 0 || depth.upperBound <= 0 {
-                    issues.append(PlanValidationIssue(path: targetPath, message: "Prescribed target depths must be positive."))
-                }
+            }
+            let isValid = !boards.isEmpty && resolvableBoards.count == boards.count
+            if !isValid {
+                issues.append(
+                    PlanValidationIssue(
+                        path: targetPath,
+                        message: "The contact requirement cannot resolve on declared board \"\(planBoardID)\"."
+                    )
+                )
             }
         }
     }
 
-    private static func validateSemantic(
-        _ semanticID: String,
-        boardIDs: [String],
-        targetPath: String,
-        mappingByBoardID: [String: BoardMappingDefinition],
+    private static func validateTasks(
+        _ tasks: [[PlanHandTarget]],
+        planBoardID: String?,
+        stepPath: String,
+        boardByID: [String: [BoardRevision]],
+        gripType: GripType?,
         issues: inout [PlanValidationIssue]
     ) {
-        for boardID in boardIDs {
-            guard let mapping = mappingByBoardID[boardID] else {
-                issues.append(PlanValidationIssue(path: targetPath, message: "Missing board mapping for \"\(boardID)\"."))
-                continue
-            }
-            guard let semantic = mapping.semanticHolds[semanticID] else {
-                issues.append(PlanValidationIssue(path: targetPath, message: "Unknown semantic target \"\(semanticID)\" for board \"\(boardID)\"."))
-                continue
-            }
-            if !semantic.isResolvable {
-                issues.append(PlanValidationIssue(path: targetPath, message: "Semantic target \"\(semanticID)\" has no hold mapping."))
+        guard let planBoardID, !tasks.isEmpty else { return }
+        let boards = boardByID[planBoardID] ?? []
+        let step = WorkoutStep(
+            id: "validation", number: 0, title: "Validation",
+            instruction: "", accessory: "", duration: 1, phase: .hang,
+            gripType: gripType
+        )
+        for (index, task) in tasks.enumerated() {
+            if boards.isEmpty || boards.contains(where: {
+                (try? ContactResolver.resolve(task, step: step, board: $0)) == nil
+            }) {
+                issues.append(PlanValidationIssue(
+                    path: "\(stepPath).target.tasks[\(index)]",
+                    message: "The hand targets cannot resolve together on declared board \"\(planBoardID)\"."
+                ))
             }
         }
     }
@@ -1074,21 +1694,16 @@ enum PlanLibraryValidator {
 
 struct PlanDefinitionResolver {
     let library: PlanLibraryDefinition
-    let availableBoards: [TrainingBoard]
 
     init(
         library: PlanLibraryDefinition,
-        availableBoards: [TrainingBoard] = BoardCatalog.all
+        availableBoards: [BoardRevision] = BoardCatalog.all
     ) throws {
         let issues = library.validationIssues(availableBoards: availableBoards)
         guard issues.isEmpty else {
             throw PlanLibraryStoreError.validationFailed(issues)
         }
-        guard library.schemaVersion == PlanDefinitionSchema.currentVersion else {
-            throw PlanLibraryStoreError.unsupportedSchema(library.schemaVersion)
-        }
         self.library = library
-        self.availableBoards = availableBoards
     }
 
     func resolveAll() throws -> [TrainingPlan] {
@@ -1102,47 +1717,42 @@ struct PlanDefinitionResolver {
 
         let blocks = Dictionary(uniqueKeysWithValues: library.blocks.map { ($0.id, $0) })
         var steps: [WorkoutStep] = []
+        var stepRepeats: [WorkoutStepRepeat] = []
         steps.reserveCapacity(definition.blocks.reduce(0) { count, reference in
             count + (blocks[reference.blockID]?.steps.count ?? 0) * max(0, reference.repeatCount)
         })
-
-        let board = availableBoards.first { $0.id == definition.boardID }
-            ?? BoardCatalog.board(for: definition.boardID)
-        let mapping = library.boardMappings.first { $0.boardID == board.id }
 
         for reference in definition.blocks {
             guard let block = blocks[reference.blockID] else {
                 throw PlanLibraryStoreError.missingBlock(reference.blockID)
             }
+            let start = steps.count
+            var patternTitles: [String] = []
             for repetition in 0..<reference.repeatCount {
                 for (stepIndex, stepDefinition) in block.steps.enumerated() {
-                    let sourceID = reference.stepIDs.indices.contains(stepIndex) ? reference.stepIDs[stepIndex] : stepDefinition.id
-                    let resolvedID = reference.repeatCount > 1 ? "\(sourceID)-\(repetition + 1)" : sourceID
-                    let targets = try resolveTargets(stepDefinition.targets, mapping: mapping, board: board)
-                    let segments = try resolveSegments(
-                        stepDefinition,
-                        targets: targets,
-                        mapping: mapping,
-                        board: board
+                    let resolvedID = reference.resolvedStepID(
+                        for: stepDefinition, index: stepIndex, repetition: repetition, patternCount: block.steps.count
                     )
-                    let resolvedStep = WorkoutStep(
-                        id: resolvedID,
-                        number: steps.count + 1,
-                        title: stepDefinition.title,
-                        instruction: stepDefinition.instruction,
-                        accessory: stepDefinition.accessory,
-                        duration: stepDefinition.duration,
-                        phase: stepDefinition.phase,
-                        targets: targets,
-                        segments: segments,
-                        gripType: stepDefinition.gripType,
-                        fingerConfiguration: stepDefinition.fingerConfiguration,
-                        timedWorkDuration: stepDefinition.activeDuration
+                    let title = reference.resolvedStepTitle(
+                        for: stepDefinition, index: stepIndex, repetition: repetition, patternCount: block.steps.count
                     )
-                    for normalizedStep in try WorkoutStepNormalizer.expand(resolvedStep) {
+                    let resolvedStep = stepDefinition.resolvedStep(id: resolvedID, number: steps.count + 1, title: title)
+                    let canonicalStep = WorkoutStepNormalizer.materializingImplicitSegments(resolvedStep)
+                    for normalizedStep in try WorkoutStepNormalizer.expand(canonicalStep) {
                         steps.append(normalizedStep.withNumber(steps.count + 1))
                     }
+                    if repetition == 0 && reference.repeatCount > 1 {
+                        // Preview labels come from the authored template. stepTitles
+                        // preserves numbered occurrence labels for playback/history.
+                        let template = WorkoutStepNormalizer.materializingImplicitSegments(stepDefinition.resolvedStep())
+                        patternTitles += try WorkoutStepNormalizer.expand(template).map(\.title)
+                    }
                 }
+            }
+            if reference.repeatCount > 1 {
+                stepRepeats.append(WorkoutStepRepeat(
+                    stepRange: start..<steps.count, repeatCount: reference.repeatCount, patternTitles: patternTitles
+                ))
             }
         }
 
@@ -1155,157 +1765,60 @@ struct PlanDefinitionResolver {
             sourceURL: definition.metadata.sourceURL,
             provenance: definition.metadata.provenance,
             boardID: definition.boardID,
-            steps: steps
+            steps: steps,
+            stepRepeats: stepRepeats
         )
     }
 
-    private func resolveTargets(
-        _ targets: [WorkoutTargetDefinition],
-        mapping: BoardMappingDefinition?,
-        board: TrainingBoard
-    ) throws -> [HoldTarget] {
-        var resolved: [HoldTarget] = []
+}
 
-        for target in targets {
-            switch target {
-            case .semantic(let semanticID):
-                guard let mapping, let semantic = mapping.semanticHolds[semanticID] else {
-                    throw PlanLibraryStoreError.missingSemanticTarget(semanticID)
-                }
-                resolved.append(semantic.holdTarget())
-            case .semantics(let semanticIDs):
-                for semanticID in semanticIDs {
-                    guard let mapping, let semantic = mapping.semanticHolds[semanticID] else {
-                        throw PlanLibraryStoreError.missingSemanticTarget(semanticID)
-                    }
-                    resolved.append(semantic.holdTarget())
-                }
-            case .holdIDs(let holdIDs):
-                resolved.append(.ids(holdIDs))
-            case .kind(let kind):
-                // Kind targets remain board-independent and retain the
-                // original fallback behavior used by AppStore.holdIDs(for:on:).
-                _ = board
-                resolved.append(.kind(kind))
-            case let .feature(feature, fallbacks):
-                resolved.append(
-                    HoldTarget(
-                        holdIDs: [],
-                        kind: nil,
-                        feature: feature,
-                        fallbackFeatures: fallbacks
-                    )
-                )
-            case .prescribed(let prescription):
-                resolved.append(.prescribed(prescription))
-            }
-        }
-
-        return resolved
-    }
-
-    private func resolveSegments(
-        _ step: WorkoutStepDefinition,
-        targets: [HoldTarget],
-        mapping: BoardMappingDefinition?,
-        board: TrainingBoard
-    ) throws -> [WorkoutSegment] {
-        if step.segments.isEmpty {
-            if step.phase == .rest {
-                return [
-                    WorkoutSegment(
-                        kind: .rest,
-                        target: nil,
-                        timing: .fixed,
-                        duration: step.duration
-                    )
-                ]
-            }
-            if let activeDuration = step.activeDuration {
-                let workSegment = WorkoutSegment(
-                    kind: .work,
-                    targets: targets,
-                    timing: .fixed,
-                    duration: activeDuration
-                )
-                var segments = [workSegment]
-                let restDuration = step.duration - activeDuration
-                if restDuration > 0, restDuration.isFinite {
-                    segments.append(
-                        WorkoutSegment(
-                            kind: .rest,
-                            target: nil,
-                            timing: .fixed,
-                            duration: restDuration
-                        )
-                    )
-                }
-                return segments
-            }
-            if !targets.isEmpty {
-                return [
-                    WorkoutSegment(
-                        kind: .work,
-                        targets: targets,
-                        timing: .undefined,
-                        duration: nil
-                    )
-                ]
-            }
-            return []
-        }
-
-        return try step.segments.map { definition in
-            let segmentTargets = try resolveTargets(
-                definition.targets,
-                mapping: mapping,
-                board: board
-            )
-            return WorkoutSegment(
-                kind: definition.kind,
-                targets: segmentTargets,
-                timing: definition.timing,
-                duration: definition.duration
-            )
-        }
+extension WorkoutStepDefinition {
+    func resolvedStep(id: String? = nil, number: Int = 0, title: String? = nil) -> WorkoutStep {
+        WorkoutStep(
+            id: id ?? self.id,
+            number: number,
+            title: title ?? self.title,
+            instruction: instruction,
+            accessory: accessory,
+            duration: duration,
+            phase: phase,
+            segments: segments.map {
+                WorkoutSegment(kind: $0.kind, target: $0.target, timing: $0.timing, duration: $0.duration)
+            },
+            gripType: gripType,
+            fingerConfiguration: fingerConfiguration,
+            handUse: handUse,
+            side: side,
+            action: action,
+            repetitions: repetitions,
+            externalLoadKGF: externalLoadKGF,
+            timedWorkDuration: activeDuration,
+            repTargets: repTargets, restsAfterCompletion: restsAfterCompletion
+        )
     }
 }
 
 struct PlanLibraryStore {
     let definition: PlanLibraryDefinition
     let plans: [TrainingPlan]
-    let validationReport: PlanValidationReport
 
     init(
         definition: PlanLibraryDefinition,
-        availableBoards: [TrainingBoard] = BoardCatalog.all
+        availableBoards: [BoardRevision] = BoardCatalog.all
     ) throws {
-        let normalizedDefinition = Self.normalizedDefinition(definition)
-        let issues = normalizedDefinition.validationIssues(availableBoards: availableBoards)
+        let issues = definition.validationIssues(availableBoards: availableBoards)
         guard issues.isEmpty else {
             throw PlanLibraryStoreError.validationFailed(issues)
         }
-        let resolver = try PlanDefinitionResolver(library: normalizedDefinition, availableBoards: availableBoards)
-        self.definition = normalizedDefinition
+        let resolver = try PlanDefinitionResolver(library: definition, availableBoards: availableBoards)
+        self.definition = definition
         self.plans = try resolver.resolveAll()
-        self.validationReport = PlanValidationReport(issues: issues)
-    }
-
-    private static func normalizedDefinition(_ definition: PlanLibraryDefinition) -> PlanLibraryDefinition {
-        guard definition.schemaVersion == 2 else { return definition }
-        return PlanLibraryDefinition(
-            schemaVersion: PlanDefinitionSchema.currentVersion,
-            metadata: definition.metadata,
-            boardMappings: definition.boardMappings,
-            blocks: definition.blocks,
-            plans: definition.plans
-        )
     }
 
     init(
         data: Data,
         decoder: JSONDecoder = JSONDecoder(),
-        availableBoards: [TrainingBoard] = BoardCatalog.all
+        availableBoards: [BoardRevision] = BoardCatalog.all
     ) throws {
         let definition: PlanLibraryDefinition
         do {
@@ -1327,35 +1840,10 @@ struct PlanLibraryStore {
         } catch {
             throw PlanLibraryStoreError.decoding(error)
         }
-        try self.init(builtInDefinition: definition, packageStore: packageStore)
-    }
-
-    init(
-        builtInDefinition definition: PlanLibraryDefinition,
-        packageStore: BoardPackageStore = BoardCatalog.packageStore
-    ) throws {
         try self.init(
             definition: definition,
             availableBoards: packageStore.boards
         )
-    }
-
-    init(
-        contentsOf url: URL,
-        decoder: JSONDecoder = JSONDecoder(),
-        availableBoards: [TrainingBoard] = BoardCatalog.all
-    ) throws {
-        do {
-            try self.init(
-                data: Data(contentsOf: url),
-                decoder: decoder,
-                availableBoards: availableBoards
-            )
-        } catch let error as PlanLibraryStoreError {
-            throw error
-        } catch {
-            throw PlanLibraryStoreError.decoding(error)
-        }
     }
 
     func encodedData(prettyPrinted: Bool = false) throws -> Data {
@@ -1364,14 +1852,6 @@ struct PlanLibraryStore {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         }
         return try encoder.encode(definition)
-    }
-
-    func write(
-        to url: URL,
-        prettyPrinted: Bool = true,
-        options: Data.WritingOptions = []
-    ) throws {
-        try encodedData(prettyPrinted: prettyPrinted).write(to: url, options: options)
     }
 
     func plan(id: String) -> TrainingPlan? {
@@ -1390,320 +1870,25 @@ struct PlanLibraryStore {
 
     private static func loadBuiltIn() -> PlanLibraryStore {
         let bundles = [Bundle.main, Bundle(for: PlanLibraryBundleToken.self)]
-        if let url = bundles.compactMap({ $0.url(forResource: "PlanLibrary", withExtension: "json") }).first {
-            do {
-                return try PlanLibraryStore(builtInData: Data(contentsOf: url))
-            } catch {
-                fatalError("Bundled plan library failed validation: \(error.localizedDescription)")
-            }
+        guard let url = bundles.compactMap({ $0.url(forResource: "PlanLibrary", withExtension: "json") }).first else {
+            fatalError("Bundled PlanLibrary.json is missing")
         }
-
-        // Command-line tools and some unit-test runners do not carry the app's
-        // resources. The migration document keeps those environments useful
-        // without weakening validation of the actual bundled file.
         do {
-            return try PlanLibraryStore(
-                builtInDefinition: BuiltInPlanLibraryDefinition.document
-            )
+            return try PlanLibraryStore(builtInData: Data(contentsOf: url))
         } catch {
-            fatalError("Built-in plan library failed validation: \(error.localizedDescription)")
+            fatalError("Bundled plan library failed validation: \(error.localizedDescription)")
         }
     }
 }
-
-typealias PlanStore = PlanLibraryStore
 
 private final class PlanLibraryBundleToken {}
 
-// MARK: - Built-in migration document
-
-/// Converts the existing routines once into the versioned representation.
-/// Keeping this conversion next to the definitions makes it possible to
-/// compare the resolved plans against the legacy catalog while the storage
-/// format is introduced, and avoids silently changing any routine timing.
-enum BuiltInPlanLibraryDefinition {
-    private static let boardMappings = LegacyPlanSeedBoardMappings.all
-
-    static let document: PlanLibraryDefinition = makeDocument()
-
-    private static func makeDocument() -> PlanLibraryDefinition {
-        let legacyPlans = LegacyPlanSeedCatalog.all
-        var blocks: [WorkoutBlockDefinition] = []
-        var blockIDs = Set<String>()
-        var definitions: [PlanDefinition] = []
-
-        let sharedWarmUp: WorkoutBlockDefinition? = LegacyPlanSeedCatalog.maxHangs.steps.first.flatMap { step in
-            guard step.phase == .warmUp,
-                  step.duration == LegacyPlanSeedCatalog.sharedWarmUpDuration else {
-                return nil
-            }
-
-            return WorkoutBlockDefinition(
-                id: "shared.progressive-warm-up",
-                title: "Progressive warm-up",
-                steps: [WorkoutStepDefinition.from(step, id: "warm-up", semanticHoldID: semanticID(for:))]
-            )
-        }
-        let sharedCoolDown = legacyPlans.first {
-            $0.steps.last?.phase == .coolDown
-                && $0.steps.last?.duration == LegacyPlanSeedCatalog.sharedCoolDownDuration
-        }?.steps.last.map {
-            WorkoutBlockDefinition(
-                id: "shared.cool-down",
-                title: "Cool down",
-                steps: [WorkoutStepDefinition.from($0, id: "cool-down", semanticHoldID: semanticID(for:))]
-            )
-        }
-
-        if let sharedWarmUp {
-            blocks.append(sharedWarmUp)
-            blockIDs.insert(sharedWarmUp.id)
-        }
-        if let sharedCoolDown {
-            blocks.append(sharedCoolDown)
-            blockIDs.insert(sharedCoolDown.id)
-        }
-
-        for plan in legacyPlans {
-            let (definition, planBlocks) = makeDefinition(
-                from: plan,
-                sharedWarmUp: sharedWarmUp,
-                sharedCoolDown: sharedCoolDown,
-                existingBlockIDs: blockIDs
-            )
-            definitions.append(definition)
-            for block in planBlocks where blockIDs.insert(block.id).inserted {
-                blocks.append(block)
-            }
-        }
-
-        return PlanLibraryDefinition(
-            metadata: PlanLibraryMetadata(
-                id: "hang-ten.built-in",
-                version: "3.0.0",
-                title: "Hang Ten training plans",
-                generatedAt: "2026-08-01",
-                defaultPlanID: LegacyPlanSeedCatalog.metoliusTenMinute.id,
-                notes: [
-                    "Source-linked Metolius sequences are faithful task-order expansions marked adapted because the app adds guided timing.",
-                    "Source cycles remain ten 60-second minutes; defaults are 5 seconds per pull-up and 1 second per other counted repetition.",
-                    "All research and coach routines are explicitly marked as adapted.",
-                    "Board mappings keep plan targets semantic and board-specific IDs replaceable."
-                ]
-            ),
-            boardMappings: boardMappings,
-            blocks: blocks,
-            plans: definitions
-        )
-    }
-
-    private static func makeDefinition(
-        from plan: TrainingPlan,
-        sharedWarmUp: WorkoutBlockDefinition?,
-        sharedCoolDown: WorkoutBlockDefinition?,
-        existingBlockIDs: Set<String>
-    ) -> (PlanDefinition, [WorkoutBlockDefinition]) {
-        let category: String
-        if plan.id.hasPrefix("research.") {
-            category = "research"
-        } else if plan.id.hasPrefix("coach.") {
-            category = "coach"
-        } else if plan.id.hasPrefix("device.") {
-            category = "device"
-        } else if [
-            LegacyPlanSeedCatalog.latticeLiteHomeAdaptations.id,
-            LegacyPlanSeedCatalog.hoopersBetaIntroductory.id,
-            LegacyPlanSeedCatalog.methodRepeaters.id,
-            LegacyPlanSeedCatalog.methodEMOM.id,
-            LegacyPlanSeedCatalog.latticeBeginnerGuide.id
-        ].contains(plan.id) {
-            category = "coach"
-        } else if plan.id == LegacyPlanSeedCatalog.reiHangboardSample.id {
-            category = "retailer"
-        } else {
-            category = "manufacturer"
-        }
-
-        let notes: [String]
-        if plan.id.hasPrefix("metolius.generic-ten-minute.") {
-            notes = [
-                "Source-linked Metolius sequence with faithful task-order expansion and adapted guided timing.",
-                "The source cycles remain ten 60-second minutes; the app uses 5 seconds per pull-up and 1 second per other counted repetition when no duration is prescribed."
-            ]
-        } else if plan.id == LegacyPlanSeedCatalog.latticeLiteHomeAdaptations.id {
-            notes = [
-                "Weekly-template frequencies are preserved exactly from the source sample week.",
-                "This is a readable reference guide; rows have no timers, targets, or prescribed grip."
-            ]
-        } else if plan.id == LegacyPlanSeedCatalog.hoopersBetaIntroductory.id {
-            notes = [
-                "Hooper's Beta introductory routine edition; round order, counts, hold durations, recovery guidance, and optional Round 5 are retained.",
-                "Untimed conditioning rows present source rep-range and coach-guided movements as instructions. App hand alternation is a presentation order; it does not add source rest timing."
-            ]
-        } else if plan.id == LegacyPlanSeedCatalog.methodRepeaters.id || plan.id == LegacyPlanSeedCatalog.methodEMOM.id {
-            notes = [
-                "Both Method Climbing workouts are included; the repeater edge minimum, source timing ranges, and exact EMOM order are retained.",
-                "The app defaults repeaters to 7s/7s and 105s recovery; the final short rest is omitted before longer recovery. Pull-ups use 5 seconds and knee raises use 1 second where the source gives no movement duration."
-            ]
-        } else if plan.id == LegacyPlanSeedCatalog.latticeBeginnerGuide.id {
-            notes = [
-                "Reference-plan guidance is preserved without inventing counts or a weekly schedule.",
-                "This is a readable reference guide; the light supported 20-second hang remains an example only, not a prescribed hold duration."
-            ]
-        } else if plan.id == LegacyPlanSeedCatalog.reiHangboardSample.id {
-            notes = [
-                "Source warm-up alternatives, five grip groups, 7–10s/5s interval guidance, six repeats, recovery, and pain warning are retained.",
-                "The app presets hangs to 7 seconds within the source's 7–10-second range. Warm-up is presented as untimed choices: 20–30 minutes of easy climbing/traversing or 20-/30-second big-hold hangs plus pull-up sets."
-            ]
-        } else {
-            notes = ["Preserved from the original Hang Ten routine catalog."]
-        }
-
-        let metadata = PlanMetadata(
-            title: plan.title,
-            subtitle: plan.subtitle,
-            level: plan.level,
-            sourceLabel: plan.sourceLabel,
-            sourceURL: plan.sourceURL,
-            provenance: plan.provenance,
-            category: category,
-            tags: ["built-in", category],
-            equipment: ["hangboard"],
-            notes: notes,
-            disclaimer: "Warm up thoroughly, keep the board secure, and stop if you feel pain."
-        )
-
-        var references: [WorkoutBlockReference] = []
-        var blocks: [WorkoutBlockDefinition] = []
-        var firstIndex = 0
-        var lastIndex = plan.steps.count
-
-        if let first = plan.steps.first,
-           let sharedWarmUp,
-           first.phase == .warmUp,
-           first.duration == LegacyPlanSeedCatalog.sharedWarmUpDuration,
-           first.title == sharedWarmUp.title,
-           first.instruction == sharedWarmUp.steps[0].instruction {
-            references.append(WorkoutBlockReference(blockID: sharedWarmUp.id, stepIDs: [first.id]))
-            firstIndex = 1
-        } else if let first = plan.steps.first {
-            let block = WorkoutBlockDefinition(
-                id: "\(plan.id).warm-up",
-                title: first.title,
-                steps: [WorkoutStepDefinition.from(first, semanticHoldID: semanticID(for:))]
-            )
-            blocks.append(block)
-            references.append(WorkoutBlockReference(blockID: block.id))
-            firstIndex = 1
-        }
-
-        if let last = plan.steps.last,
-           let sharedCoolDown,
-           last.phase == .coolDown,
-           last.duration == LegacyPlanSeedCatalog.sharedCoolDownDuration,
-           last.title == sharedCoolDown.title,
-           last.instruction == sharedCoolDown.steps[0].instruction {
-            lastIndex -= 1
-        }
-
-        if firstIndex < lastIndex {
-            let middleBlock = WorkoutBlockDefinition(
-                id: "\(plan.id).main",
-                title: plan.title,
-                steps: plan.steps[firstIndex..<lastIndex].map {
-                    WorkoutStepDefinition.from($0, semanticHoldID: semanticID(for:))
-                }
-            )
-            blocks.append(middleBlock)
-            references.append(WorkoutBlockReference(blockID: middleBlock.id))
-        }
-
-        if lastIndex < plan.steps.count, let sharedCoolDown {
-            references.append(WorkoutBlockReference(blockID: sharedCoolDown.id, stepIDs: [plan.steps[lastIndex].id]))
-        }
-
-        // This guard makes the generated block IDs stable even if a future
-        // routine is supplied with an ID that collides with a shared block.
-        if !existingBlockIDs.isDisjoint(with: Set(blocks.map(\.id))) {
-            blocks = blocks.map { block in
-                guard existingBlockIDs.contains(block.id) else { return block }
-                let renamedID = "\(block.id).routine"
-                return WorkoutBlockDefinition(id: renamedID, title: block.title, steps: block.steps)
-            }
-            references = references.map { reference in
-                guard existingBlockIDs.contains(reference.blockID) else { return reference }
-                return WorkoutBlockReference(blockID: "\(reference.blockID).routine", stepIDs: reference.stepIDs, repeatCount: reference.repeatCount)
-            }
-        }
-
-        return (
-            PlanDefinition(id: plan.id, metadata: metadata, boardID: plan.boardID, blocks: references),
-            blocks
-        )
-    }
-
-    private static func semanticID(for holdIDs: [String]) -> String? {
-        let targetIDs = Set(holdIDs)
-        for mapping in boardMappings {
-            if let semanticID = mapping.semanticHolds.first(where: {
-                Set($0.value.holdIDs) == targetIDs
-            })?.key {
-                return semanticID
-            }
-        }
-        return nil
-    }
-}
-
-// MARK: - Compatibility facade
-
-#if DEBUG
-/// Builds the DEBUG drift-guard baseline at the same literal-step boundary
-/// used by the runtime resolver.
-private func literalizedLegacyPlanCatalog() -> [TrainingPlan] {
-    LegacyPlanSeedCatalog.all.map { seedPlan in
-        let literalSteps: [WorkoutStep]
-        do {
-            literalSteps = try seedPlan.steps
-                .flatMap(WorkoutStepNormalizer.expand)
-                .enumerated()
-                .map { index, step in
-                    step.withNumber(index + 1)
-                }
-        } catch {
-            preconditionFailure(
-                "Legacy plan \(seedPlan.id) could not be literalized: \(error)"
-            )
-        }
-
-        return TrainingPlan(
-            id: seedPlan.id,
-            title: seedPlan.title,
-            subtitle: seedPlan.subtitle,
-            level: seedPlan.level,
-            sourceLabel: seedPlan.sourceLabel,
-            sourceURL: seedPlan.sourceURL,
-            provenance: seedPlan.provenance,
-            boardID: seedPlan.boardID,
-            steps: literalSteps
-        )
-    }
-}
-#endif
+// MARK: - Plan catalog
 
 /// Runtime callers keep the small `PlanCatalog` API they already use, while
-/// the data behind it now comes from one validated, versioned store.
+/// the data comes from the checked-in canonical JSON and one validated store.
 enum PlanCatalog {
-    private static let store: PlanLibraryStore = {
-        let result = PlanLibraryStore.builtIn
-        #if DEBUG
-        assert(
-            result.plans == literalizedLegacyPlanCatalog(),
-            "Bundled plan definitions drifted from the source-audited seed catalog"
-        )
-        #endif
-        return result
-    }()
+    private static let store = PlanLibraryStore.builtIn
 
     private static let metadataByID = PlanLibraryStore.metadataByPlanID(store.definition.plans)
 
@@ -1714,23 +1899,7 @@ enum PlanCatalog {
     static let metoliusAdvanced = required("metolius.generic-ten-minute.advanced")
     static let metoliusTenMinute = metoliusEntry
     static let maxHangs = required("research.max-hangs")
-    static let forceF80 = required("research.force-feedback-f80")
-    static let forceF100 = required("research.force-feedback-f100")
-    static let evaIntHangs = required("research.eva-int-hangs")
-    static let repeaters = required("research.seven-three-repeaters")
     static let abrahangs = required("research.abrahangs")
-    static let horst753 = required("coach.horst-seven-fifty-three")
-    static let ladders = required("coach.bechtel-three-six-nine")
-    static let densityHangs = required("coach.density-hangs")
-    static let zlagboardEndurance = required("device.zlagboard-sixty-sixty")
-    static let latticeLiteHomeAdaptations = required("lattice.lite-home-adaptations")
-    static let hoopersBetaIntroductory = required("hoopers-beta.introductory-home-hangboard")
-    static let methodRepeaters = required("method.intermediate-hangboarding.repeaters")
-    static let methodEMOM = required("method.intermediate-hangboarding.emom")
-    static let latticeBeginnerGuide = required("lattice.beginner-climbers-training-guide")
-    static let reiHangboardSample = required("rei.hangboard-sample-workout")
-
-    static let evidenceOverviewURL = URL(string: "https://pmc.ncbi.nlm.nih.gov/articles/PMC9806751/")!
 
     static func plan(id: String) -> TrainingPlan? {
         store.plan(id: id)
@@ -1738,10 +1907,6 @@ enum PlanCatalog {
 
     static func metadata(for id: String) -> PlanMetadata? {
         metadataByID[id]
-    }
-
-    static var definition: PlanLibraryDefinition {
-        store.definition
     }
 
     private static func required(_ id: String) -> TrainingPlan {

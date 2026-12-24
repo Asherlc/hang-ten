@@ -1,0 +1,40 @@
+# Metolius Contact — current native revision
+
+The projecting pinch-rail correction for review #7 is documented in [pinch-rails-review/review.md](pinch-rails-review/review.md), with exact prior-versus-revised front/side/top and app comparisons. The canonical FCStd now includes 140 constrained sketches and the exported asset has 36,299 triangles. All original board facts and 31 non-pinch native contact constructions are unchanged. The current source/model/descriptor identities are pinned in [runtime-validation.json](pinch-rails-review/runtime-validation.json). Asher accepted the shown pinch-rail correction with “Y” on 2026-10-01; see [human-review.json](human-review.json).
+
+Manufacturer photograph and independent numbered depth diagram establish curved symmetric shell, 11 pocket pairs, four central edges, outer jugs, variable pinches, flat center sloper and paired round slopers. Published envelope 32.5 x 11 x 2.625 in. Diagram depths match existing pocket and central-edge facts. Preserve existing IDs and handCapacity fields; Keep capacity changes separate from geometry corrections.
+
+Source-set approval: asherlc, 2026-09-29, direct conversation: “those are fine, feel free to use more searches for individual boards as needed”. The retained manufacturer files and hashes below record that source set.
+
+## Sources
+
+- [product-01.jpg](https://cdn.shopify.com/s/files/1/0955/0030/4457/files/Contact-Hangboard-black-white.jpg?v=1759459002) — Metolius; SHA-256 `b9cf153d82f0072ae2e4b0064821dee1d666ff1d8b34ba21fed1fcfd6944c055`. Manufacturer product gallery.
+- [product-02.jpg](https://cdn.shopify.com/s/files/1/0955/0030/4457/files/con-num-dep_341f2901-a11e-4256-a4c3-0531110c730e.jpg?v=1762201170) — Metolius; SHA-256 `6c824af42552a9ed12f7e336dac47d9a2c61441b6f90515d196f3484ad0a1202`. Manufacturer product gallery.
+
+## Immutable pre-migration reference
+
+Git commit `d0e4e95191e4a76822815bb4eeef3a32caa6fea0`; USDZ SHA-256 `b3ebd064731ff948900641c6270154ace42d8cb881b01afc422d0117de51d736`; descriptor SHA-256 `9569f4b76ebd972647f06d1ab9805a9f7ea016586b538331e7e41f311026be0a`. Bytes resolved through Git LFS and checked against the pointer. These are review/measurement references only.
+
+## Retained primary visual comparison
+
+![Manufacturer evidence](sources/product-01.jpg)
+
+![Manufacturer evidence](sources/product-02.jpg)
+
+## Native construction and verification
+
+The canonical source is `Hangboards/metolius-contact.FCStd`. Its 140 constrained Sketcher profiles include the five analytic rail sections added by the accepted pinch correction. The retained construction includes a symmetric analytic silhouette, continuous native cubic front relief, a separate planar center sloper roof, 26 capsule-pocket lofts and final-solid surface binders. Board metadata is embedded in the document, which reopens/recomputes without authoring scripts, Python callbacks or an external mesh dependency. Named depth parameters drive the physical cavity floors.
+
+The manufacturer envelope is 826 x 279 x 67 mm. The native checks enforce that envelope, all 26 published pocket depths, the 53 mm center flat-sloper depth and both 63 mm round-sloper regions. The first smooth envelope was rejected during dimensional/visual review because it overshot the outer width; the final ruled silhouette loft remains within the declared perimeter. Aperture sizes and centers, relief curves, corner radii, center roof angle and unmeasured transitions are operator-selected display estimates. Original hand-capacity metadata is retained unchanged; the independent #516 capacity work was not incorporated or overwritten.
+
+The accepted pinch revision preserves all 33 contact facts and all 31 non-pinch contact constructions. Its native and export checks cover mirrored opposing pinch surfaces, final-solid contact membership and parameter edit/restore. The accepted export contains 34 nodes and 36,299 triangles with no material/shader prims or material bindings. Revision-specific identities and checks are retained in the [pinch correction validation](pinch-rails-review/runtime-validation.json).
+
+| View | Original migration comparison, before the pinch correction |
+| --- | --- |
+| Front | [Comparison](review/comparison-front.png) |
+| Side | [Comparison](review/comparison-side.png) |
+| Top | [Comparison](review/comparison-top.png) |
+
+These baseline comparisons use the prior asset from commit `d0e4e95191e4a76822815bb4eeef3a32caa6fea0`. The accepted projecting rails and app selections are shown in the [pinch correction review](pinch-rails-review/review.md).
+
+The CPU review renders shade triangle face normals; the runtime export retains native CAD surface normals. Native-app screenshots remain the final appearance check.

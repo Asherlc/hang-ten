@@ -11,6 +11,66 @@ enum WorkoutStepNormalizationError: Error, Equatable {
 }
 
 enum WorkoutStepNormalizer {
+    /// Materializes the implicit segments represented by a compact plan
+    /// definition. Runtime resolution and DEBUG seed literalization must use
+    /// this same canonical form before comparing plans.
+    static func materializingImplicitSegments(_ step: WorkoutStep) -> WorkoutStep {
+        guard step.segments.isEmpty else { return step }
+
+        let segments: [WorkoutSegment]
+        if step.phase == .rest {
+            segments = [
+                WorkoutSegment(
+                    kind: .rest,
+                    target: nil,
+                    timing: .fixed,
+                    duration: step.duration
+                )
+            ]
+        } else if let activeDuration = step.timedWorkDuration {
+            let workSegment = WorkoutSegment(
+                kind: .work,
+                target: .selfSelected,
+                timing: .fixed,
+                duration: activeDuration
+            )
+            let restDuration = step.duration - activeDuration
+            segments = restDuration > 0 && restDuration.isFinite
+                ? [
+                    workSegment,
+                    WorkoutSegment(
+                        kind: .rest,
+                        target: nil,
+                        timing: .fixed,
+                        duration: restDuration
+                    )
+                ]
+                : [workSegment]
+        } else {
+            return step
+        }
+
+        return WorkoutStep(
+            id: step.id,
+            number: step.number,
+            title: step.title,
+            instruction: step.instruction,
+            accessory: step.accessory,
+            duration: step.duration,
+            phase: step.phase,
+            segments: segments,
+            gripType: step.gripType,
+            fingerConfiguration: step.fingerConfiguration,
+            handUse: step.handUse,
+            side: step.side,
+            action: step.action,
+            repetitions: step.repetitions,
+            externalLoadKGF: step.externalLoadKGF,
+            timedWorkDuration: step.timedWorkDuration,
+            repTargets: step.repTargets, restsAfterCompletion: step.restsAfterCompletion
+        )
+    }
+
     static func expand(_ step: WorkoutStep) throws -> [WorkoutStep] {
         guard step.segments.count > 1 else {
             return [step]
@@ -63,11 +123,16 @@ enum WorkoutStepNormalizer {
                     accessory: step.accessory,
                     duration: duration,
                     phase: step.phase,
-                    targets: segment.targets,
                     segments: [segment],
                     gripType: step.gripType,
                     fingerConfiguration: step.fingerConfiguration,
-                    timedWorkDuration: duration
+                    handUse: step.handUse,
+                    side: step.side,
+                    action: step.action,
+                    repetitions: step.repetitions,
+                    externalLoadKGF: step.externalLoadKGF,
+                    timedWorkDuration: duration,
+                    repTargets: step.repTargets
                 )
             case .rest:
                 return WorkoutStep(
@@ -78,7 +143,6 @@ enum WorkoutStepNormalizer {
                     accessory: "\(Int(duration))s rest",
                     duration: duration,
                     phase: .rest,
-                    targets: [],
                     segments: [segment],
                     gripType: nil,
                     fingerConfiguration: nil

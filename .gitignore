@@ -8,17 +8,19 @@ xcuserdata/
 
 # Default transient hangboard workspaces
 /.context/
+/.superpowers/
+/docs/superpowers/
 
-# Workbench's local board-library lock
-/Hangboards/.workbench.lock
-
-# PyInstaller output for the local workbench release build
-/Tools/HangboardWorkbench/packaging/build/
-/Tools/HangboardWorkbench/packaging/dist/
-/Tools/HangboardWorkbench/packaging/*.spec
-
-# Conductor workspace-local state
+# Paseo workspace-local state
 .context/
+
+# All current boards are CAD-backed. These files are installed by
+# scripts/build-board-assets.sh and are never source inputs.
+/Hangboards/*/assets/*.usdz
+/Hangboards/*/assets/*.model.json
+/Hangboards/*/assets/*.physics.json
+/Hangboards/*/assets/suspension.json
+/HangTen/Resources/GripHand/hand-mesh.json
 
 # CodeGraph local index and runtime state
 .codegraph/
@@ -26,5 +28,109 @@ xcuserdata/
 # Local implementation/git worktrees
 .worktrees/
 
-# Developer-specific PostHog project token override
-/HangTen/Config/PostHog.local.xcconfig
+# Developer-specific analytics API key override
+/HangTen/Config/Analytics.local.xcconfig
+
+# Python editable-install and bytecode cache artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.FCBak
+
+# Keep current guides and primary source evidence in docs.
+# Working plans and raw execution output belong in .context or CI artifacts.
+/docs/**/*.usdz
+/docs/**/*.model.json
+/docs/**/*.physics.json
+/docs/**/*.log
+/docs/**/*.stdout
+/docs/**/*.stderr
+/docs/**/*.swift
+/docs/**/*.patch
+/docs/**/*.diff
+/docs/**/*.xcresult/
+/docs/**/*.xcresult.zip
+/docs/**/command-logs.zip
+/docs/**/*stdout*.txt
+/docs/**/*stderr*.txt
+/docs/**/events-*.jsonl
+/docs/**/*.swift.before*
+/docs/**/*.swift.after
+/docs/**/*.swift.original
+/docs/**/*.zsh
+/docs/**/*__*.base
+/docs/**/*__*.own
+/docs/**/*__*.parent
+
+# CAD-backed board packages: board.json is generated from the flat source
+# Hangboards/<slug>.FCStd (HangTenBoardManifest) at build time and is never committed; the
+# package validator rejects an on-disk copy. List each CAD package explicitly
+# (a pattern could hide a hand-authored package's board.json).
+/Hangboards/soill-iron-palm-2/board.json
+/Hangboards/soill-split-palm/board.json
+/Hangboards/soill-training-tiles/board.json
+/Hangboards/beastmaker-1000/board.json
+/Hangboards/beastmaker-2000/board.json
+/Hangboards/captain-fingerfood-pocket/board.json
+/Hangboards/evolv-kilter-basic-long/board.json
+/Hangboards/lattice-mxedge-lift-large/board.json
+/Hangboards/lattice-mxedge-lift-small/board.json
+/Hangboards/lattice-triple-rung/board.json
+/Hangboards/metolius-foundry/board.json
+/Hangboards/lattice-mini-bar/board.json
+/Hangboards/metolius-prime-rib/board.json
+/Hangboards/metolius-rock-rings-3d/board.json
+/Hangboards/metolius-wood-grips-compact-ii/board.json
+/Hangboards/metolius-wood-grips-deluxe-ii/board.json
+/Hangboards/j-bryant-ftg-32/board.json
+/Hangboards/target10a-linebreaker-base/board.json
+/Hangboards/trango-rock-prodigy-pivot/board.json
+/Hangboards/trango-rock-prodigy-training-center/board.json
+/Hangboards/tension-grindstone/board.json
+/Hangboards/tension-grindstone-pro/board.json
+/Hangboards/clavellium-training-block/board.json
+/Hangboards/escape-beta-22/board.json
+/Hangboards/frictitious-doormount-pro-7/board.json
+/Hangboards/metolius-light-rail-2/board.json
+/Hangboards/moon-armstrong/board.json
+/Hangboards/nature-stoak-board-iii/board.json
+/Hangboards/dewoodstok-woodbord/board.json
+/Hangboards/the-hangboard/board.json
+/Hangboards/escape-unlimited/board.json
+/Hangboards/metolius-climbers-edge/board.json
+/Hangboards/metolius-project/board.json
+/Hangboards/frictitious-megalith/board.json
+/Hangboards/crimptonite-helium-mobile/board.json
+/Hangboards/yy-verticalboard-first/board.json
+/Hangboards/yy-verticalboard-light/board.json
+/Hangboards/yy-verticalboard-one/board.json
+
+/Hangboards/yy-verticalboard-evo/board.json
+/Hangboards/tension-honestone/board.json
+/Hangboards/tension-grindstone-original/board.json
+/Hangboards/tension-block/board.json
+/Hangboards/trango-rock-prodigy-natural/board.json
+/Hangboards/tension-whetstone/board.json
+/Hangboards/mammut-diamond-finger/board.json
+/Hangboards/metolius-contact/board.json
+/Hangboards/metolius-simulator-3d/board.json
+/Hangboards/trango-rock-prodigy-forge/board.json
+/Hangboards/zlagboard-evo/board.json
+/Hangboards/zlagboard-pro/board.json
+/Hangboards/captain-fingerfood-dual/board.json
+/Hangboards/captain-fingerfood-unlevel/board.json
+/Hangboards/nature-stone-hanger/board.json
+/Hangboards/owl-climb-poker/board.json
+/Hangboards/tension-flash-board/board.json
+/Hangboards/yy-baguette-evo/board.json
+/Hangboards/yy-penta-evo/board.json
+/Hangboards/aelith-cyclops-011/board.json
+/Hangboards/frictitious-nug/board.json
+/Hangboards/frictitious-port-a-board/board.json
+/Hangboards/nature-stone-hanger-mini/board.json
+/Hangboards/nature-stone-hanger-mini-karma8a/board.json
+/Hangboards/plateau-lifting-edge/board.json
+/Hangboards/yy-baguette/board.json
+/Hangboards/yy-travelboard/board.json
+/Hangboards/surfaces-for-climbing-transgression-2011/board.json
+/Hangboards/surfaces-for-climbing-transgression-2013/board.json

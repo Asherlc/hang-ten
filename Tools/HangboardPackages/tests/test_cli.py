@@ -1,0 +1,577 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from conftest import (
+    write_board_package,
+    write_multi_presentation_board_package,
+    write_primary_only_draft,
+)
+from presentation_remediation_helpers import (
+    empty_phase2_document as _empty_phase2_document,
+    manifest as _manifest,
+    record as _record,
+    write_manifest as _write_manifest,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCRIPT_PATH = REPO_ROOT / "scripts" / "hangboard-packages.sh"
+
+
+def _run_cli(
+    *args: str,
+    environment_overrides: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
+    environment = os.environ.copy()
+    environment["HANGBOARD_PYTHON"] = sys.executable
+    environment.update(environment_overrides or {})
+    return subprocess.run(
+        [str(SCRIPT_PATH), *args],
+        text=True,
+        capture_output=True,
+        check=False,
+        env=environment,
+    )
+
+
+def _json_output(output: str) -> dict[str, object]:
+    return json.loads(output[output.find("{") :])
+
+
+def _write_audit_ledger(
+    path: Path, *, contact_id: str = "hold-left", kind_outcome: str = "verified"
+) -> Path:
+    ledger = path / "metadata-ledger.json"
+    ledger.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "reviewedBoardIDs": ["fixture.board"],
+                "sloperOnlyBoardIDs": [],
+                "records": [
+                    {
+                        "boardID": "fixture.board",
+                        "contactIDs": [contact_id],
+                        "field": "kind",
+                        "outcome": kind_outcome,
+                        "reviewedAt": "2026-08-25",
+                        "source": {
+                            "kind": "manufacturer",
+                            "url": "https://example.com/fixture-source",
+                            "label": "Fixture manufacturer source",
+                        },
+                        "value": "jug",
+                        **(
+                            {"reason": "Fixture adapted role."}
+                            if kind_outcome == "adapted"
+                            else {}
+                        ),
+                    },
+                    {
+                        "boardID": "fixture.board",
+                        "contactIDs": [contact_id],
+                        "field": "fingerCapacity",
+                        "outcome": "adapted",
+                        "reviewedAt": "2026-10-06",
+                        "source": {
+                            "kind": "manufacturer",
+                            "url": "https://example.com/fixture-source",
+                            "label": "Fixture hold identity; capacity is a reviewed estimate",
+                        },
+                        "value": 4,
+                        "reason": "Reviewed four-finger estimate for the fixture whole-hand jug.",
+                    },
+                    *[
+                        {
+                            "boardID": "fixture.board",
+                            "contactIDs": [contact_id],
+                            "field": field,
+                            "outcome": "unavailable",
+                            "reviewedAt": "2026-08-25",
+                            "source": {
+                                "kind": "manufacturer",
+                                "url": "https://example.com/fixture-source",
+                                "label": "Fixture manufacturer source",
+                            },
+                            "reason": "The manufacturer source does not establish this value.",
+                        }
+                        for field in (
+                            "depth",
+                            "handCapacity",
+                            "gripType",
+                            "shape",
+                        )
+                    ],
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return ledger
+
+
+def test_package_cli_reports_directly_discovered_boards_and_drafts(
+    tmp_path: Path,
+) -> None:
+    write_board_package(tmp_path / "package-board", board_id="fixture.board")
+    write_primary_only_draft(tmp_path / "draft-board")
+
+    result = _run_cli("status", "--root", str(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+    assert _json_output(result.stdout) == {
+        "boards": [{"id": "fixture.board", "path": "package-board"}],
+        "drafts": ["draft-board"],
+    }
+
+
+def test_package_cli_final_inventory_rejects_drafts(tmp_path: Path) -> None:
+    write_primary_only_draft(tmp_path / "draft-board")
+
+    result = _run_cli(
+        "validate",
+        "--root",
+        str(tmp_path),
+        "--final-inventory",
+    )
+
+    assert result.returncode == 1
+    assert "missing board.json" in result.stderr
+
+
+def test_package_cli_audit_metadata_reports_coverage(tmp_path: Path) -> None:
+    packages = tmp_path / "packages"
+    write_board_package(packages / "package-board", board_id="fixture.board")
+    ledger = _write_audit_ledger(tmp_path)
+
+    result = _run_cli(
+        "audit-metadata", "--root", str(packages), "--ledger", str(ledger)
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _json_output(result.stdout) == {
+        "reviewedBoardIDs": ["fixture.board"],
+        "sloperOnlyBoardIDs": [],
+        "fields": {
+            "kind": {
+                "populated": 1,
+                "verified": 1,
+                "adapted": 0,
+                "unavailable": 0,
+                "notApplicable": 0,
+            },
+            "fingerCapacity": {
+                "populated": 1,
+                "verified": 0,
+                "adapted": 1,
+                "unavailable": 0,
+                "notApplicable": 0,
+            },
+            **{
+                field: {
+                    "populated": 0,
+                    "verified": 0,
+                    "adapted": 0,
+                    "unavailable": 1,
+                    "notApplicable": 0,
+                }
+                for field in (
+                    "depth",
+                    "handCapacity",
+                    "gripType",
+                    "shape",
+                )
+            },
+        },
+        "boards": [
+            {
+                "boardID": "fixture.board",
+                "populated": 2,
+                "verified": 1,
+                "adapted": 1,
+                "unavailable": 4,
+                "notApplicable": 0,
+                "unaccountedFields": 0,
+            }
+        ],
+    }
+
+
+def test_package_cli_audit_metadata_reports_nonzero_adapted_coverage(
+    tmp_path: Path,
+) -> None:
+    packages = tmp_path / "packages"
+    write_board_package(packages / "package-board", board_id="fixture.board")
+    ledger = _write_audit_ledger(tmp_path, kind_outcome="adapted")
+
+    result = _run_cli(
+        "audit-metadata", "--root", str(packages), "--ledger", str(ledger)
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = _json_output(result.stdout)
+    assert report["fields"]["kind"]["adapted"] == 1
+    assert report["boards"] == [
+        {
+            "boardID": "fixture.board",
+            "populated": 2,
+            "verified": 0,
+            "adapted": 2,
+            "unavailable": 4,
+            "notApplicable": 0,
+            "unaccountedFields": 0,
+        }
+    ]
+
+
+def test_package_cli_audit_metadata_rejects_unknown_contact(tmp_path: Path) -> None:
+    packages = tmp_path / "packages"
+    write_board_package(packages / "package-board", board_id="fixture.board")
+    ledger = _write_audit_ledger(tmp_path, contact_id="unknown-hold")
+
+    result = _run_cli(
+        "audit-metadata", "--root", str(packages), "--ledger", str(ledger)
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == "error: unknown contact ID: unknown-hold\n"
+
+
+def test_package_cli_audit_presentations_reports_selected_lane(tmp_path: Path) -> None:
+    boards = tmp_path / "Hangboards"
+    write_multi_presentation_board_package(boards / "fixture-board")
+    manifest = _write_manifest(
+        tmp_path,
+        _manifest(
+            package_ids=["fixture.board"],
+            records=[
+                _record(
+                    boards,
+                    "fixture-board",
+                    "fixture.board",
+                    "front",
+                    "assets/primary.png",
+                ),
+                _record(
+                    boards, "fixture-board", "fixture.board", "back", "assets/back.png"
+                ),
+            ],
+        ),
+    )
+
+    result = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--package-id",
+        "fixture.board",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert _json_output(result.stdout) == {
+        "decisions": {"keep": 2},
+        "evidenceBlockedAssets": [],
+        "packageCount": 1,
+        "packageIDs": ["fixture.board"],
+        "presentationCount": 2,
+    }
+
+
+def test_package_cli_audit_presentations_prints_domain_error_first_line(
+    tmp_path: Path,
+) -> None:
+    boards = tmp_path / "Hangboards"
+    write_board_package(boards / "fixture-board")
+    record = _record(
+        boards, "fixture-board", "fixture.board", "primary", "assets/primary.png"
+    )
+    record["decision"] = "not-a-decision"
+    manifest = _write_manifest(
+        tmp_path, _manifest(package_ids=["fixture.board"], records=[record])
+    )
+
+    result = _run_cli(
+        "audit-presentations", "--root", str(boards), "--manifest", str(manifest)
+    )
+
+    assert result.returncode == 1
+    assert (
+        result.stderr.splitlines()[0]
+        == "error: records[0].decision must be one of ['edit', 'keep', 'regenerate', 'removeUnsupportedPresentation', 'splitPhysicalRevision']"
+    )
+
+
+def test_package_cli_final_presentation_audit_requires_completed_phase1_checks(
+    tmp_path: Path,
+) -> None:
+    boards = tmp_path / "Hangboards"
+    write_board_package(boards / "fixture-board")
+    record = _record(
+        boards, "fixture-board", "fixture.board", "primary", "assets/primary.png"
+    )
+    manifest = _write_manifest(
+        tmp_path, _manifest(package_ids=["fixture.board"], records=[record])
+    )
+
+    result = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--final-validation",
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == (
+        "error: final Phase 1 validation requires all phase1Checks passed\n"
+    )
+
+
+def test_package_cli_phase2_preflight_prints_extended_report(tmp_path: Path) -> None:
+    boards = tmp_path / "Hangboards"
+    boards.mkdir()
+    manifest = _write_manifest(tmp_path, _empty_phase2_document())
+
+    result = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--phase2-preflight",
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = _json_output(result.stdout)
+    assert report["phase"] == "assetRemediation"
+    assert report["canvasClassCount"] == 0
+    assert report["canvasCoveredRepairCount"] == 0
+    assert report["capabilityProbeArtifactCount"] == 0
+
+
+def test_package_cli_phase2_final_rejects_transient_file_arguments(
+    tmp_path: Path,
+) -> None:
+    boards = tmp_path / "Hangboards"
+    boards.mkdir()
+    manifest = _write_manifest(tmp_path, _empty_phase2_document())
+    path = tmp_path / "candidate.png"
+    path.write_bytes(b"fixture")
+
+    result = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--phase2-final",
+        "--candidate-file",
+        "0" * 64,
+        str(path),
+    )
+
+    assert result.returncode == 1
+    assert "final Phase 2 validation rejects transient files" in result.stderr
+
+
+def test_package_cli_phase2_rejects_duplicate_transient_sha_and_nonpartial_batch(
+    tmp_path: Path,
+) -> None:
+    boards = tmp_path / "Hangboards"
+    boards.mkdir()
+    manifest = _write_manifest(tmp_path, _empty_phase2_document())
+    path = tmp_path / "candidate.png"
+    path.write_bytes(b"fixture")
+
+    duplicate = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--phase2-preflight",
+        "--candidate-file",
+        "0" * 64,
+        str(path),
+        "--candidate-file",
+        "0" * 64,
+        str(path),
+    )
+    assert duplicate.returncode == 1
+    assert "duplicate --candidate-file SHA-256 key" in duplicate.stderr
+
+    batch = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--phase2-preflight",
+        "--batch-id",
+        "portable",
+    )
+    assert batch.returncode == 1
+    assert "--batch-id is legal only with --phase2-partial" in batch.stderr
+
+
+def test_package_cli_reports_truncated_candidate_png_as_a_domain_error(
+    tmp_path: Path,
+) -> None:
+    boards = tmp_path / "Hangboards"
+    boards.mkdir()
+    candidate = tmp_path / "truncated.png"
+    candidate.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    digest = "0" * 64
+    document = _empty_phase2_document()
+    document["phase2"]["capabilityProbeCheck"]["artifacts"] = [
+        {
+            "id": "probe-attempt-1",
+            "behaviorProbeID": "probe",
+            "attempt": 1,
+            "returnedOutputPath": str(tmp_path / "returned.png"),
+            "transientOutputPath": str(candidate),
+            "sha256": digest,
+            "widthPixels": 1,
+            "heightPixels": 1,
+            "canvasResult": "exactCanvas",
+            "disposition": "capabilityProbeRejected",
+            "productionUse": "forbidden",
+            "reason": "Fixture probe output.",
+            "provenance": {
+                "tool": "builtInImageGen",
+                "untouchedModelOutput": True,
+                "postProcessing": "none",
+            },
+            "byteVerification": {
+                "status": "pending",
+                "checkedAt": None,
+                "command": None,
+                "observedSHA256": None,
+            },
+            "recordedAt": "2026-08-31T00:00:00+00:00",
+            "deletionVerifiedAt": None,
+        }
+    ]
+    manifest = _write_manifest(tmp_path, document)
+
+    result = _run_cli(
+        "audit-presentations",
+        "--root",
+        str(boards),
+        "--manifest",
+        str(manifest),
+        "--phase2-preflight",
+        "--candidate-file",
+        digest,
+        str(candidate),
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == f"error: asset is not a PNG: {candidate}\n"
+
+
+def test_wrapper_rejects_python_3_11_3_before_validation(tmp_path: Path) -> None:
+    package_root = tmp_path / "packages"
+    write_board_package(package_root / "package-board", board_id="fixture.board")
+    version_override = tmp_path / "python-version"
+    version_override.mkdir()
+    (version_override / "sitecustomize.py").write_text(
+        "import sys\nsys.version_info = (3, 11, 3, 'final', 0)\n",
+        encoding="utf-8",
+    )
+
+    result = _run_cli(
+        "status",
+        "--root",
+        str(package_root),
+        environment_overrides={"PYTHONPATH": str(version_override)},
+    )
+
+    assert result.returncode == 69
+    assert result.stderr == (
+        "Hangboard package validation requires Python 3.11.4 or newer.\n"
+    )
+
+
+def _write_wrapper_fixture(
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, Path, dict[str, str]]:
+    repository = tmp_path / "repository"
+    script = repository / "scripts" / "hangboard-packages.sh"
+    script.parent.mkdir(parents=True)
+    script.write_bytes(SCRIPT_PATH.read_bytes())
+    script.chmod(0o755)
+
+    pyproject = repository / "Tools" / "HangboardPackages" / "pyproject.toml"
+    pyproject.parent.mkdir(parents=True)
+    pyproject.write_text("[project]\nname = 'fixture'\n", encoding="utf-8")
+
+    environment_bin = repository / ".context" / "hangboard-packages-venv" / "bin"
+    environment_bin.mkdir(parents=True)
+    python = environment_bin / "python"
+    python.write_text(
+        "#!/bin/sh\n"
+        "if [ \"$1\" = '-m' ] && [ \"$2\" = 'pip' ]; then\n"
+        '  printf \'%s\\n\' "$*" >> "$FAKE_PIP_LOG"\n'
+        "fi\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+    entry_point = environment_bin / "hangboard-packages"
+    entry_point.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    entry_point.chmod(0o755)
+    pip_log = tmp_path / "pip.log"
+    environment = {
+        **os.environ,
+        "FAKE_PIP_LOG": str(pip_log),
+        "HANGBOARD_PYTHON": str(python),
+    }
+    return script, pyproject, entry_point, pip_log, environment
+
+
+def test_wrapper_reinstalls_when_pyproject_is_newer_than_entry_point(
+    tmp_path: Path,
+) -> None:
+    script, _, entry_point, pip_log, environment = _write_wrapper_fixture(tmp_path)
+    os.utime(entry_point, (1, 1))
+
+    result = subprocess.run(
+        [str(script), "status"],
+        text=True,
+        capture_output=True,
+        check=False,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "-m pip install --disable-pip-version-check -e" in pip_log.read_text(
+        encoding="utf-8"
+    )
+
+
+def test_wrapper_keeps_install_when_pyproject_is_not_newer_than_entry_point(
+    tmp_path: Path,
+) -> None:
+    script, pyproject, entry_point, pip_log, environment = _write_wrapper_fixture(
+        tmp_path
+    )
+    os.utime(pyproject, ns=(entry_point.stat().st_mtime_ns,) * 2)
+
+    result = subprocess.run(
+        [str(script), "status"],
+        text=True,
+        capture_output=True,
+        check=False,
+        env=environment,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not pip_log.exists()

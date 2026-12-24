@@ -26,6 +26,7 @@ struct MotherboardDiscoveredDevice: Equatable, Identifiable {
 enum MotherboardTransportEvent {
     case powerChanged(MotherboardBluetoothPowerState)
     case discovered(MotherboardDiscoveredDevice)
+    case advertisement(MotherboardDiscoveredDevice, ForceSensorAdvertisement, Date)
     case connected
     case characteristicsReady
     case notificationsReady
@@ -51,6 +52,7 @@ struct MotherboardServiceTimeouts {
 protocol MotherboardTransport: AnyObject {
     var eventHandler: ((MotherboardTransportEvent) -> Void)? { get set }
 
+    func configure(profile: ForceSensorProfile)
     func startScan()
     func stopScan()
     func connect(to device: MotherboardDiscoveredDevice)
@@ -72,6 +74,11 @@ protocol MotherboardSimulationControlling: AnyObject {
 
 @MainActor
 final class MotherboardBluetoothService: ObservableObject {
+    struct TimedMeasurement {
+        let measurement: MotherboardMeasurement
+        let receivedAtUptime: TimeInterval
+    }
+
     @Published private(set) var state: MotherboardConnectionState = .idle
     @Published private(set) var latestMeasurement: MotherboardMeasurement?
     @Published private(set) var batteryValue: UInt16?
@@ -86,16 +93,24 @@ final class MotherboardBluetoothService: ObservableObject {
     @Published private(set) var bodyweightMeasurementStartedAt: Date?
     @Published private(set) var bodyweightSampleCount = 0
 
+    private let timedMeasurements = PassthroughSubject<TimedMeasurement, Never>()
+    var timedMeasurementUpdates: AnyPublisher<TimedMeasurement, Never> {
+        timedMeasurements.eraseToAnyPublisher()
+    }
+
     let tareSampleTarget: Int
 
     private let transport: MotherboardTransport
     private let timeouts: MotherboardServiceTimeouts
+    private let advertisementLivenessTimeout: TimeInterval
     private let bodyweightMeasurementSleep: @Sendable (UInt64) async throws -> Void
     private var parser: MotherboardProtocolParser
     private var calibrationRows: [MotherboardCalibrationRow] = []
     private var calibration: MotherboardCalibration?
     private var tareKGF = Array(repeating: 0.0, count: 4)
     private var tareAccumulatorKGF = Array(repeating: 0.0, count: 4)
+    private var aggregateTareKGF = 0.0
+    private var aggregateTareAccumulatorKGF = 0.0
     private var bodyweightMeanKGF: Double?
     private var wantsConnection = false
     private var reconnectAttempts = 0
@@ -114,6 +129,7 @@ final class MotherboardBluetoothService: ObservableObject {
         transport: MotherboardTransport,
         parser: MotherboardProtocolParser = .init(),
         timeouts: MotherboardServiceTimeouts = .production,
+        advertisementLivenessTimeout: TimeInterval = WHC06ProtocolAdapter.advertisementLivenessTimeout,
         tareSampleCount: Int = 15,
         bodyweightMeasurementSleep: @escaping @Sendable (UInt64) async throws -> Void = { nanoseconds in
             try await Task.sleep(nanoseconds: nanoseconds)
@@ -122,6 +138,7 @@ final class MotherboardBluetoothService: ObservableObject {
         self.transport = transport
         self.parser = parser
         self.timeouts = timeouts
+        self.advertisementLivenessTimeout = advertisementLivenessTimeout
         self.bodyweightMeasurementSleep = bodyweightMeasurementSleep
         tareSampleTarget = max(1, tareSampleCount)
         transport.eventHandler = { [weak self] event in
@@ -186,6 +203,7 @@ final class MotherboardBluetoothService: ObservableObject {
             return
         }
         tareAccumulatorKGF = Array(repeating: 0.0, count: 4)
+        aggregateTareAccumulatorKGF = 0
         tareSamplesCollected = 0
         isTaring = true
     }
@@ -197,7 +215,7 @@ final class MotherboardBluetoothService: ObservableObject {
 
     func injectSimulationFrameForTesting(_ data: Data, receivedAt: Date) {
         guard state == .streaming else { return }
-        handleNotification(data, receivedAt: receivedAt)
+        handle(.notification(data, receivedAt))
     }
     #endif
 
@@ -246,6 +264,14 @@ final class MotherboardBluetoothService: ObservableObject {
             scheduleTimeout(after: timeouts.connect, message: "Motherboard connection timed out. Move the sensor closer and try again.")
             transport.connect(to: device)
 
+        case .advertisement(let device, let advertisement, let receivedAt):
+            handleAdvertisement(
+                from: device,
+                advertisement: advertisement,
+                receivedAt: receivedAt,
+                receivedAtUptime: WorkoutClock.monotonicTime
+            )
+
         case .connected:
             guard wantsConnection else { return }
             state = .connecting
@@ -274,7 +300,7 @@ final class MotherboardBluetoothService: ObservableObject {
             }
 
         case .notification(let data, let receivedAt):
-            handleNotification(data, receivedAt: receivedAt)
+            handleNotification(data, receivedAt: receivedAt, receivedAtUptime: WorkoutClock.monotonicTime)
 
         case .disconnected(let message):
             handleDisconnect(message)
@@ -308,9 +334,9 @@ final class MotherboardBluetoothService: ObservableObject {
         }
     }
 
-    private func handleNotification(_ data: Data, receivedAt: Date) {
+    private func handleNotification(_ data: Data, receivedAt: Date, receivedAtUptime: TimeInterval) {
         guard activeProfile == .motherboard else {
-            handleForceSensorNotification(data, receivedAt: receivedAt)
+            handleForceSensorNotification(data, receivedAt: receivedAt, receivedAtUptime: receivedAtUptime)
             return
         }
 
@@ -339,7 +365,7 @@ final class MotherboardBluetoothService: ObservableObject {
                     calibration: calibration,
                     tareKGF: tareKGF
                 )
-                latestMeasurement = measurement
+                publishMeasurement(measurement, receivedAtUptime: receivedAtUptime)
                 batteryValue = measurement.batteryValue
                 collectTareSample(measurement)
                 collectBodyweightSample(measurement)
@@ -365,7 +391,7 @@ final class MotherboardBluetoothService: ObservableObject {
         }
     }
 
-    private func handleForceSensorNotification(_ data: Data, receivedAt: Date) {
+    private func handleForceSensorNotification(_ data: Data, receivedAt: Date, receivedAtUptime: TimeInterval) {
         guard state == .streaming,
               let activeProfile,
               let adapter = ForceSensorAdapterRegistry.adapter(for: activeProfile) else {
@@ -381,6 +407,48 @@ final class MotherboardBluetoothService: ObservableObject {
         }
 
         consecutiveStreamingParserErrors = 0
+        publish(samples, receivedAtUptime: receivedAtUptime)
+    }
+
+    private func handleAdvertisement(
+        from device: MotherboardDiscoveredDevice,
+        advertisement: ForceSensorAdvertisement,
+        receivedAt: Date,
+        receivedAtUptime: TimeInterval
+    ) {
+        guard wantsConnection,
+              (requestedProfile == .automatic || device.profile == requestedProfile),
+              let adapter = WHC06ProtocolAdapter(profile: device.profile),
+              let samples = adapter.decode(advertisement, receivedAt: receivedAt) else {
+            return
+        }
+
+        if state == .scanning {
+            connectedDeviceID = device.id
+            activeProfile = device.profile
+            connectedProfile = device.profile
+            consecutiveStreamingParserErrors = 0
+            reconnectAttempts = 0
+            lastError = nil
+            state = .streaming
+        } else {
+            guard state == .streaming,
+                  connectedDeviceID == device.id,
+                  activeProfile == device.profile else {
+                return
+            }
+        }
+
+        scheduleTimeout(
+            after: advertisementLivenessTimeout,
+            onExpiry: { [weak self] in
+                self?.recoverAdvertisementStream()
+            }
+        )
+        publish(samples, receivedAtUptime: receivedAtUptime)
+    }
+
+    private func publish(_ samples: [ForceSensorSample], receivedAtUptime: TimeInterval) {
         for sample in samples {
             nextForceSensorSampleNumber &+= 1
             let measurement = MotherboardMeasurement(
@@ -388,13 +456,18 @@ final class MotherboardBluetoothService: ObservableObject {
                 sampleNumber: nextForceSensorSampleNumber,
                 batteryValue: 0,
                 sensorLoadsKGF: [],
-                aggregateLoadKGF: sample.kilogramsForce
+                aggregateLoadKGF: max(0, sample.kilogramsForce - aggregateTareKGF)
             )
-            latestMeasurement = measurement
+            publishMeasurement(measurement, receivedAtUptime: receivedAtUptime)
             batteryValue = nil
-            collectTareSample(measurement)
+            collectTareSample(measurement, untaredAggregateLoadKGF: sample.kilogramsForce)
             collectBodyweightSample(measurement)
         }
+    }
+
+    private func publishMeasurement(_ measurement: MotherboardMeasurement, receivedAtUptime: TimeInterval) {
+        latestMeasurement = measurement
+        timedMeasurements.send(TimedMeasurement(measurement: measurement, receivedAtUptime: receivedAtUptime))
     }
 
     private func handleDisconnect(_ message: String?) {
@@ -409,6 +482,17 @@ final class MotherboardBluetoothService: ObservableObject {
         reconnectAttempts += 1
         state = .scanning
         scheduleTimeout(after: timeouts.scan, message: "Motherboard scan timed out. Move the sensor closer and try again.")
+        transport.startScan()
+    }
+
+    private func recoverAdvertisementStream() {
+        guard wantsConnection,
+              activeProfile.flatMap(WHC06ProtocolAdapter.init(profile:)) != nil else {
+            return
+        }
+
+        resetSession()
+        state = .scanning
         transport.startScan()
     }
 
@@ -435,6 +519,7 @@ final class MotherboardBluetoothService: ObservableObject {
         calibrationRows = []
         calibration = nil
         tareKGF = Array(repeating: 0.0, count: 4)
+        aggregateTareKGF = 0
         cancelTare()
         cancelBodyweightMeasurement()
         bodyweightKGF = nil
@@ -447,15 +532,28 @@ final class MotherboardBluetoothService: ObservableObject {
         consecutiveStreamingParserErrors = 0
     }
 
-    private func collectTareSample(_ measurement: MotherboardMeasurement) {
-        guard isTaring, measurement.sensorLoadsKGF.count == tareAccumulatorKGF.count else { return }
-        tareAccumulatorKGF = zip(tareAccumulatorKGF, measurement.sensorLoadsKGF).map(+)
+    private func collectTareSample(
+        _ measurement: MotherboardMeasurement,
+        untaredAggregateLoadKGF: Double? = nil
+    ) {
+        guard isTaring else { return }
+        if let untaredAggregateLoadKGF {
+            aggregateTareAccumulatorKGF += untaredAggregateLoadKGF
+        } else if measurement.sensorLoadsKGF.count == tareAccumulatorKGF.count {
+            tareAccumulatorKGF = zip(tareAccumulatorKGF, measurement.sensorLoadsKGF).map(+)
+        } else {
+            return
+        }
         tareSamplesCollected += 1
 
         guard tareSamplesCollected >= tareSampleTarget else { return }
         let divisor = Double(tareSamplesCollected)
-        let average = tareAccumulatorKGF.map { $0 / divisor }
-        tareKGF = zip(tareKGF, average).map(+)
+        if untaredAggregateLoadKGF != nil {
+            aggregateTareKGF = aggregateTareAccumulatorKGF / divisor
+        } else {
+            let average = tareAccumulatorKGF.map { $0 / divisor }
+            tareKGF = zip(tareKGF, average).map(+)
+        }
         cancelTare()
         tareCompletionCount += 1
     }
@@ -464,6 +562,7 @@ final class MotherboardBluetoothService: ObservableObject {
         isTaring = false
         tareSamplesCollected = 0
         tareAccumulatorKGF = Array(repeating: 0.0, count: 4)
+        aggregateTareAccumulatorKGF = 0
     }
 
     private func collectBodyweightSample(_ measurement: MotherboardMeasurement) {
@@ -494,18 +593,30 @@ final class MotherboardBluetoothService: ObservableObject {
         bodyweightMeanKGF = nil
     }
 
-    private func scheduleTimeout(after delay: TimeInterval, message: String) {
+    private func scheduleTimeout(
+        after delay: TimeInterval,
+        message: String
+    ) {
+        scheduleTimeout(after: delay) { [weak self] in
+            self?.fail(message)
+        }
+    }
+
+    private func scheduleTimeout(
+        after delay: TimeInterval,
+        onExpiry: @escaping () -> Void
+    ) {
         cancelTimeout()
         guard delay.isFinite, delay > 0, delay <= Self.maximumBodyweightMeasurementDuration else { return }
         let nanoseconds = UInt64(delay * 1_000_000_000)
-        timeoutTask = Task { [weak self] in
+        timeoutTask = Task {
             do {
                 try await Task.sleep(nanoseconds: nanoseconds)
             } catch {
                 return
             }
             guard !Task.isCancelled else { return }
-            self?.fail(message)
+            onExpiry()
         }
     }
 
@@ -534,10 +645,8 @@ protocol MotherboardPeripheralManaging: AnyObject {
     var identifier: UUID { get }
     var name: String? { get }
     var delegate: CBPeripheralDelegate? { get set }
-    var services: [CBService]? { get }
 
     func discoverServices(_ serviceUUIDs: [CBUUID]?)
-    func discoverCharacteristics(_ characteristicUUIDs: [CBUUID]?, for service: CBService)
     func setNotifyValue(_ enabled: Bool, for characteristic: CBCharacteristic)
     func writeValue(_ data: Data, for characteristic: CBCharacteristic, type: CBCharacteristicWriteType)
     func connect(using centralManager: CBCentralManager, options: [String: Any]?)
@@ -713,10 +822,17 @@ final class CoreBluetoothMotherboardTransport: NSObject, MotherboardTransport {
 
     private func beginScanIfPossible() {
         guard let centralManager, centralManager.state == .poweredOn else { return }
-        let serviceUUIDs = serviceUUIDs(for: requestedProfile).map(CBUUID.init(nsuuid:))
+        let scansAdvertisementOnlyProfiles = requestedProfile == .automatic ||
+            WHC06ProtocolAdapter(profile: requestedProfile) != nil
+        let serviceUUIDs = scansAdvertisementOnlyProfiles
+            ? []
+            : serviceUUIDs(for: requestedProfile).map(CBUUID.init(nsuuid:))
+        let options: [String: Any]? = scansAdvertisementOnlyProfiles
+            ? [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+            : nil
         centralManager.scanForPeripherals(
             withServices: serviceUUIDs.isEmpty ? nil : serviceUUIDs,
-            options: nil
+            options: options
         )
     }
 
@@ -753,7 +869,11 @@ final class CoreBluetoothMotherboardTransport: NSObject, MotherboardTransport {
             return ForceSensorAdapterRegistry.automaticProfiles
                 .filter { $0 != .motherboard }
                 .first { profile in
-                    ForceSensorAdapterRegistry.adapter(for: profile)?.matches(advertisement) == true
+                    matchesForAutomaticSelection(
+                        profile,
+                        advertisement: advertisement,
+                        advertisedLocalName: advertisedLocalName
+                    )
                 }
         case .motherboard:
             return isExpectedMotherboard(peripheralName: peripheralName, advertisedLocalName: advertisedLocalName)
@@ -774,6 +894,20 @@ final class CoreBluetoothMotherboardTransport: NSObject, MotherboardTransport {
             return adapter.matches(advertisement)
         }
         return WHC06ProtocolAdapter(profile: profile)?.matches(advertisement) == true
+    }
+
+    private func matchesForAutomaticSelection(
+        _ profile: ForceSensorProfile,
+        advertisement: ForceSensorAdvertisement,
+        advertisedLocalName: String?
+    ) -> Bool {
+        if let adapter = ForceSensorAdapterRegistry.adapter(for: profile) {
+            return adapter.matches(advertisement)
+        }
+        return WHC06ProtocolAdapter(profile: profile)?.matchesForAutomaticSelection(
+            advertisement,
+            advertisedLocalName: advertisedLocalName
+        ) == true
     }
 
     private func clearSelectedPeripheral() {
@@ -814,6 +948,11 @@ final class CoreBluetoothMotherboardTransport: NSObject, MotherboardTransport {
         } else {
             manufacturerData = []
         }
+        let advertisement = ForceSensorAdvertisement(
+            name: peripheral.name ?? advertisedLocalName,
+            serviceUUIDs: advertisedServiceUUIDs,
+            manufacturerData: manufacturerData
+        )
         guard let profile = resolvedProfile(
             peripheralName: peripheral.name,
             advertisedLocalName: advertisedLocalName,
@@ -821,13 +960,19 @@ final class CoreBluetoothMotherboardTransport: NSObject, MotherboardTransport {
             manufacturerData: manufacturerData
         ) else { return }
         let advertisedName = peripheral.name ?? advertisedLocalName ?? profile.label
-
-        discoveredPeripherals[peripheral.identifier] = (peripheral, profile)
-        eventHandler?(.discovered(MotherboardDiscoveredDevice(
+        let device = MotherboardDiscoveredDevice(
             id: peripheral.identifier,
             name: advertisedName,
             profile: profile
-        )))
+        )
+
+        if WHC06ProtocolAdapter(profile: profile) != nil {
+            eventHandler?(.advertisement(device, advertisement, Date()))
+            return
+        }
+
+        discoveredPeripherals[peripheral.identifier] = (peripheral, profile)
+        eventHandler?(.discovered(device))
     }
 
     func handleNotificationStateUpdate(isNotifying: Bool, error: Error?) {

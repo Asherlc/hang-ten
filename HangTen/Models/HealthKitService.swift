@@ -265,8 +265,6 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
         completion: @escaping (Result<UUID, Error>) -> Void
     ) {
         saveCompletedWorkout(
-            id: id,
-            title: title,
             startDate: startDate,
             endDate: endDate,
             metadata: [
@@ -335,8 +333,6 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
         }
 
         saveCompletedWorkout(
-            id: id,
-            title: title,
             startDate: startDate,
             endDate: endDate,
             metadata: metadata,
@@ -345,8 +341,6 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
     }
 
     private func saveCompletedWorkout(
-        id: UUID,
-        title: String,
         startDate: Date,
         endDate: Date,
         metadata: [String: Any],
@@ -411,7 +405,6 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
         do {
             activityJSON = try WorkoutActivityRecorder().json(
                 for: WorkoutActivityMetadata(
-                    version: 1,
                     segments: activitySegments,
                     measurements: activityMeasurements
                 )
@@ -425,7 +418,7 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
             HangTenHealthMetadata.planNameKey: title,
             "HangTen.BoardID": boardID,
             "HangTen.BoardName": boardName,
-            "HangTen.ActivitySegments": activityJSON
+            HangTenHealthMetadata.activitySegmentsKey: activityJSON
         ]
         if let sessionID {
             metadata[HangTenHealthMetadata.sessionIDKey] = sessionID.uuidString

@@ -2,6 +2,15 @@ import XCTest
 @testable import HangTen
 
 final class WorkoutStopwatchTests: XCTestCase {
+    func testCountdownAndStopwatchKeepOppositeRoundingAtMinuteBoundary() {
+        XCTAssertEqual(WorkoutTimeText.countdown(59.2), "01:00")
+        XCTAssertEqual(WorkoutTimeText.stopwatch(59.2), "00:59")
+        XCTAssertEqual(WorkoutTimeText.countdown(60), "01:00")
+        XCTAssertEqual(WorkoutTimeText.stopwatch(60), "01:00")
+        XCTAssertEqual(WorkoutTimeText.countdown(-1), "00:00")
+        XCTAssertEqual(WorkoutTimeText.stopwatch(-1), "00:00")
+    }
+
     func testNeverStartedStopwatchHasNilElapsed() {
         let stopwatch = WorkoutStopwatch()
 
@@ -128,10 +137,9 @@ final class WorkoutStopwatchTests: XCTestCase {
                 accessory: "",
                 duration: 10,
                 phase: .hang,
-                targets: [.kind(.jug)],
                 segments: [
-                    WorkoutSegment(kind: .work, target: .kind(.jug), timing: .stopwatch, duration: nil),
-                    WorkoutSegment(kind: .work, target: .kind(.jug), timing: .stopwatch, duration: nil)
+                    WorkoutSegment(kind: .work, target: .fromLegacyTargets([.kind(.jug)]), timing: .stopwatch, duration: nil),
+                    WorkoutSegment(kind: .work, target: .fromLegacyTargets([.kind(.jug)]), timing: .stopwatch, duration: nil)
                 ]
             ),
             WorkoutStep(
@@ -142,9 +150,8 @@ final class WorkoutStopwatchTests: XCTestCase {
                 accessory: "",
                 duration: 10,
                 phase: .hang,
-                targets: [.kind(.jug)],
                 segments: [
-                    WorkoutSegment(kind: .work, target: .kind(.jug), timing: .stopwatch, duration: nil)
+                    WorkoutSegment(kind: .work, target: .fromLegacyTargets([.kind(.jug)]), timing: .stopwatch, duration: nil)
                 ]
             )
         ]

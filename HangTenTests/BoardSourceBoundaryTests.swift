@@ -4,11 +4,78 @@ import XCTest
 final class BoardSourceBoundaryTests: XCTestCase {
     private enum PackageDiscoveryError: Error {
         case invalidRootChild(String)
+        case invalidAssetPath(String)
     }
 
     func testCatalogContainsExactlyRegisteredPackageBoards() {
         let expectedIDs = [
-            "metolius.wood-grips-compact-ii"
+            "aelith.cyclops-011",
+            "beastmaker-1000",
+            "beastmaker-2000",
+            "captain-fingerfood.dual",
+            "captain-fingerfood.pocket",
+            "captain-fingerfood.unlevel",
+            "clavellium-training-block",
+            "crimptonite.helium-mobile",
+            "dewoodstok-woodbord",
+            "escape-beta-22",
+            "escape.unlimited",
+            "evolv-kilter-basic-long",
+            "frictitious.doormount-pro-7",
+            "frictitious.megalith",
+            "frictitious.nug",
+            "frictitious.port-a-board",
+            "j-bryant.ftg-32",
+            "lattice-triple-rung",
+            "lattice.mini-bar",
+            "lattice.mxedge-lift-large",
+            "lattice.mxedge-lift-small",
+            "mammut.diamond-finger",
+            "metolius.climbers-edge",
+            "metolius.contact",
+            "metolius.foundry",
+            "metolius.light-rail-2",
+            "metolius.prime-rib",
+            "metolius.project",
+            "metolius.rock-rings-3d",
+            "metolius.simulator-3d",
+            "metolius.wood-grips-compact-ii",
+            "metolius.wood-grips-deluxe-ii",
+            "moon.armstrong",
+            "nature.stoak-board-iii",
+            "nature.stone-hanger",
+            "nature.stone-hanger-mini",
+            "nature.stone-hanger-mini-karma8a",
+            "owl-climb.poker",
+            "plateau.lifting-edge",
+            "soill.iron-palm-2",
+            "soill.split-palm",
+            "soill.training-tiles",
+            "surfaces-for-climbing-transgression-2011",
+            "surfaces-for-climbing-transgression-2013",
+            "target10a.linebreaker-base",
+            "tension.block",
+            "tension.flash-board",
+            "tension.grindstone",
+            "tension.grindstone-original",
+            "tension.grindstone-pro",
+            "tension.honestone",
+            "tension.whetstone",
+            "the-hangboard.the-hangboard",
+            "trango.rock-prodigy-forge",
+            "trango.rock-prodigy-natural",
+            "trango.rock-prodigy-pivot",
+            "trango.rock-prodigy-training-center",
+            "yy.baguette",
+            "yy.baguette-evo",
+            "yy.penta-evo",
+            "yy.travelboard",
+            "yy.verticalboard-evo",
+            "yy.verticalboard-first",
+            "yy.verticalboard-light",
+            "yy.verticalboard-one",
+            "zlagboard.evo",
+            "zlagboard.pro",
         ]
 
         XCTAssertEqual(
@@ -17,49 +84,163 @@ final class BoardSourceBoundaryTests: XCTestCase {
         )
     }
 
-    func testEveryCatalogBoardUsesItsPackagePrimaryPNG() throws {
+    func testCompactUsesPackageModelNotStandaloneResource() throws {
+        XCTAssertNil(
+            Bundle.main.url(
+                forResource: "wood-grips-compact-ii",
+                withExtension: "usdz",
+                subdirectory: "BoardModels"
+            )
+        )
+
+        let compact = try XCTUnwrap(
+            BoardCatalog.board(for: "metolius.wood-grips-compact-ii")
+        )
+        guard case .model(let model) = compact.defaultPresentation.media else {
+            return XCTFail("Compact II must use model media")
+        }
+        XCTAssertEqual(model.assetPath, "assets/primary.usdz")
+        XCTAssertEqual(model.descriptorPath, "assets/primary.model.json")
+        XCTAssertNil(BoardCatalog.packageStore.presentationAssetURL(for: compact))
+        XCTAssertEqual(
+            BoardCatalog.packageStore.modelResource(for: compact),
+            BoardModelResource(
+                packageSlug: "metolius-wood-grips-compact-ii",
+                assetPath: "assets/primary.usdz"
+            )
+        )
+        XCTAssertTrue(
+            try XCTUnwrap(
+                BoardCatalog.packageStore.presentationDescriptorURL(for: compact)
+            ).path.hasSuffix(
+                "/Hangboards/metolius-wood-grips-compact-ii/assets/primary.model.json"
+            )
+        )
+        XCTAssertNil(BoardCatalog.packageStore.presentationImageURL(for: compact))
+    }
+
+    func testEveryCatalogBoardUsesItsDefaultPackagePresentationAsset() throws {
         let repositoryRoot = repositoryRootURL()
         let packagePaths = try discoveredPackagePaths(at: repositoryRoot)
 
         for board in BoardCatalog.all {
             let packagePath = try XCTUnwrap(packagePaths[board.id])
-            let imageURL = try XCTUnwrap(
-                BoardCatalog.packageStore.presentationImageURL(for: board)
-            )
-            let expectedAssetsURL = Bundle.main.resourceURL!
+            let bundledDocumentURL = try XCTUnwrap(Bundle.main.resourceURL)
                 .appendingPathComponent("Hangboards", isDirectory: true)
                 .appendingPathComponent(packagePath, isDirectory: true)
-                .appendingPathComponent("assets", isDirectory: true)
-                .standardizedFileURL
+                .appendingPathComponent("board.json")
+            let bundledDocument = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: bundledDocumentURL)) as? [String: Any]
+            )
+            XCTAssertEqual(bundledDocument["id"] as? String, board.id)
+            let sourcePackageURL = repositoryRoot
+                .appendingPathComponent("Hangboards", isDirectory: true)
+                .appendingPathComponent(packagePath, isDirectory: true)
+            // A CAD-backed package has no checked-in board.json; its document is
+            // the one staging generated from the FCStd (verified byte-exact by
+            // the Python staging tests).
+            let documentURL = try XCTUnwrap(
+                BoardSourceBoundaryAudit.boardDocumentURL(forPackageAt: sourcePackageURL)
+            )
+            let document = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: documentURL)) as? [String: Any]
+            )
+            XCTAssertEqual(try Data(contentsOf: bundledDocumentURL), try Data(contentsOf: documentURL))
+            let presentations = try XCTUnwrap(document["presentations"] as? [[String: Any]])
+            let defaultPresentation = try XCTUnwrap(
+                presentations.first { ($0["isDefault"] as? Bool) == true }
+            )
+            let media = try XCTUnwrap(defaultPresentation["media"] as? [String: Any])
+            let defaultAssetPath = try XCTUnwrap(media["assetPath"] as? String)
+            switch board.defaultPresentation.media {
+            case .raster:
+                let expectedAssetURL = Bundle.main.resourceURL!
+                    .appendingPathComponent("Hangboards", isDirectory: true)
+                    .appendingPathComponent(packagePath, isDirectory: true)
+                    .appendingPathComponent(defaultAssetPath)
+                    .standardizedFileURL
+                let imageURL = try XCTUnwrap(
+                    BoardCatalog.packageStore.presentationImageURL(for: board)
+                )
+                XCTAssertEqual(imageURL.standardizedFileURL, expectedAssetURL)
+            case .model(let model):
+                let descriptorPath = try XCTUnwrap(media["descriptorPath"] as? String)
+                let expectedDescriptorURL = Bundle.main.resourceURL!
+                    .appendingPathComponent("Hangboards", isDirectory: true)
+                    .appendingPathComponent(packagePath, isDirectory: true)
+                    .appendingPathComponent(descriptorPath)
+                    .standardizedFileURL
 
-            XCTAssertEqual(imageURL.lastPathComponent, "primary.png")
-            XCTAssertTrue(
-                imageURL.standardizedFileURL.path.hasPrefix(expectedAssetsURL.path + "/"),
-                "Expected \(board.id) presentation image below \(expectedAssetsURL.path), got \(imageURL.path)."
+                XCTAssertEqual(model.assetPath, defaultAssetPath)
+                XCTAssertEqual(model.descriptorPath, descriptorPath)
+                XCTAssertNil(BoardCatalog.packageStore.presentationAssetURL(for: board))
+                XCTAssertEqual(
+                    try XCTUnwrap(
+                        BoardCatalog.packageStore.presentationDescriptorURL(for: board)
+                    ).standardizedFileURL,
+                    expectedDescriptorURL
+                )
+                let sourceDescriptorURL = sourcePackageURL
+                    .appendingPathComponent(descriptorPath)
+                XCTAssertEqual(
+                    try Data(contentsOf: expectedDescriptorURL),
+                    try Data(contentsOf: sourceDescriptorURL)
+                )
+                XCTAssertEqual(
+                    BoardCatalog.packageStore.modelResource(for: board),
+                    BoardModelResource(
+                        packageSlug: packagePath,
+                        assetPath: defaultAssetPath
+                    )
+                )
+                XCTAssertNil(BoardCatalog.packageStore.presentationImageURL(for: board))
+            }
+        }
+    }
+
+    func testBundledBoardContentUsesSchemaVersionThree() throws {
+        let repositoryRoot = repositoryRootURL()
+        let boardURLs = try BoardSourceBoundaryAudit.bundledBoardDocumentURLs(
+            at: repositoryRoot
+        )
+
+        XCTAssertFalse(boardURLs.isEmpty)
+        for boardURL in boardURLs {
+            let boardDocument = try XCTUnwrap(
+                JSONSerialization.jsonObject(with: Data(contentsOf: boardURL)) as? [String: Any]
+            )
+            XCTAssertEqual(
+                boardDocument["schemaVersion"] as? Int,
+                3,
+                "Every bundled board package must use schema version 3: \(boardURL.path)."
             )
         }
+
+        let planURL = repositoryRoot
+            .appendingPathComponent("HangTen/Resources/PlanLibrary.json")
+        let planDocument = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: planURL)) as? [String: Any]
+        )
+        let metadata = try XCTUnwrap(planDocument["metadata"] as? [String: Any])
+
+        XCTAssertNil(planDocument["schemaVersion"])
+        XCTAssertNil(metadata["version"])
     }
 
     func testEveryBuiltInPlanTargetResolvesOnItsPackageBoard() {
         for plan in PlanCatalog.all {
-            let board = BoardCatalog.board(for: plan.boardID)
+            // Board-agnostic catalog plans intentionally soft-fall to
+            // self-selected recording when the athlete's board lacks a matching
+            // depth. The hard invariant is package-bound plans only.
+            guard let boardID = plan.boardID else { continue }
+            let board = BoardCatalog.board(for: boardID)
 
             for step in plan.steps {
-                for target in step.targets {
-                    if plan.id == LegacyPlanSeedCatalog.reiHangboardSample.id,
-                       target.prescription?.feature == .mediumPinch,
-                       !board.holds.contains(where: { $0.features?.contains(.mediumPinch) == true }) {
-                        XCTAssertEqual(
-                            BoardTargetResolver.choices(for: target, on: board),
-                            [.init(holdIDs: [], label: "External pinch block", isSubstitution: true)]
-                        )
-                        XCTAssertTrue(BoardTargetResolver.resolveHoldIDs(for: target, on: board).isEmpty)
-                    } else {
-                        XCTAssertFalse(
-                            BoardTargetResolver.resolveHoldIDs(for: target, on: board).isEmpty,
-                            "Expected target in \(plan.id)/\(step.id) to resolve on \(board.id)."
-                        )
-                    }
+                for target in step.workRequirements {
+                    XCTAssertFalse(
+                        (try? ContactResolver.resolve(target, step: step, board: board))?.isEmpty ?? true,
+                        "Expected target in \(plan.id)/\(step.id) to resolve on \(board.id)."
+                    )
                 }
             }
         }
@@ -105,10 +286,80 @@ final class BoardSourceBoundaryTests: XCTestCase {
         }
     }
 
-    func testEveryCatalogPackageEmbedsPhysicalGeometryInBoardJSON() throws {
+    /// Checks each catalog package against the declared raster or model-only asset boundary.
+    func testEveryCatalogPackageMatchesTypedMediaBoundary() throws {
         let repositoryRoot = repositoryRootURL()
         let packagePaths = try discoveredPackagePaths(at: repositoryRoot)
         let hangboardsURL = repositoryRoot.appendingPathComponent("Hangboards", isDirectory: true)
+        let migratedModelBoardIDs: Set<String> = [
+            "aelith.cyclops-011",
+            "frictitious.nug",
+            "frictitious.port-a-board",
+            "nature.stone-hanger-mini",
+            "nature.stone-hanger-mini-karma8a",
+            "plateau.lifting-edge",
+            "yy.baguette",
+            "yy.travelboard",
+            "frictitious.doormount-pro-7",
+            "frictitious.megalith",
+            "trango.rock-prodigy-forge",
+            "trango.rock-prodigy-natural",
+            "zlagboard.evo",
+            "zlagboard.pro",
+            "beastmaker-1000",
+            "beastmaker-2000",
+            "captain-fingerfood.dual",
+            "captain-fingerfood.pocket",
+            "captain-fingerfood.unlevel",
+            "clavellium-training-block",
+            "crimptonite.helium-mobile",
+            "dewoodstok-woodbord",
+            "escape-beta-22",
+            "escape.unlimited",
+            "evolv-kilter-basic-long",
+            "j-bryant.ftg-32",
+            "lattice-triple-rung",
+            "lattice.mini-bar",
+            "lattice.mxedge-lift-large",
+            "lattice.mxedge-lift-small",
+            "mammut.diamond-finger",
+            "metolius.foundry",
+            "metolius.light-rail-2",
+            "metolius.prime-rib",
+            "metolius.project",
+            "metolius.rock-rings-3d",
+            "metolius.wood-grips-compact-ii",
+            "metolius.wood-grips-deluxe-ii",
+            "moon.armstrong",
+            "nature.stoak-board-iii",
+            "nature.stone-hanger",
+            "owl-climb.poker",
+            "tension.block",
+            "tension.flash-board",
+            "tension.grindstone",
+            "tension.grindstone-pro",
+            "tension.grindstone-original",
+            "tension.honestone",
+            "tension.whetstone",
+            "trango.rock-prodigy-pivot",
+            "metolius.climbers-edge",
+            "metolius.contact",
+            "metolius.simulator-3d",
+            "soill.iron-palm-2",
+            "soill.split-palm",
+            "soill.training-tiles",
+            "surfaces-for-climbing-transgression-2011",
+            "surfaces-for-climbing-transgression-2013",
+            "the-hangboard.the-hangboard",
+            "trango.rock-prodigy-training-center",
+            "target10a.linebreaker-base",
+            "yy.baguette-evo",
+            "yy.penta-evo",
+            "yy.verticalboard-first",
+            "yy.verticalboard-light",
+            "yy.verticalboard-one",
+            "yy.verticalboard-evo"
+        ]
 
         XCTAssertFalse(
             FileManager.default.fileExists(
@@ -122,29 +373,171 @@ final class BoardSourceBoundaryTests: XCTestCase {
                 .appendingPathComponent(packagePath, isDirectory: true)
             let boardDocument = try XCTUnwrap(
                 JSONSerialization.jsonObject(
-                    with: Data(contentsOf: packageURL.appendingPathComponent("board.json"))
+                    with: Data(contentsOf: try XCTUnwrap(
+                        BoardSourceBoundaryAudit.boardDocumentURL(forPackageAt: packageURL)
+                    ))
                 ) as? [String: Any]
             )
-            let holds = try XCTUnwrap(boardDocument["holds"] as? [[String: Any]])
+            let holds = try XCTUnwrap(boardDocument["contacts"] as? [[String: Any]])
             let packageEntries = try Set(
                 FileManager.default.contentsOfDirectory(atPath: packageURL.path)
-                    .filter { !$0.hasPrefix(".") }
             )
-            let assetEntries = try Set(
-                FileManager.default.contentsOfDirectory(
-                    atPath: packageURL.appendingPathComponent("assets").path
-                )
-                .filter { !$0.hasPrefix(".") }
-            )
+            let assetPaths = try packageRelativeAssetPaths(in: packageURL)
 
-            XCTAssertEqual(packageEntries, ["assets", "board.json"])
-            XCTAssertEqual(assetEntries, ["primary.png"])
-            XCTAssertEqual(boardDocument["schemaVersion"] as? Int, 1)
+            let extraEntries = packageEntries.subtracting(["assets", "board.json"])
+            XCTAssertTrue(
+                extraEntries.isEmpty,
+                "unexpected package entries: \(extraEntries.sorted())"
+            )
+            let authoringSourceURL = hangboardsURL.appendingPathComponent("\(packagePath).FCStd")
+            if FileManager.default.fileExists(atPath: authoringSourceURL.path) {
+                XCTAssertFalse(
+                    packageEntries.contains("board.json"),
+                    "CAD-backed package \(packagePath) must not commit board.json"
+                )
+            }
+            XCTAssertEqual(boardDocument["schemaVersion"] as? Int, 3)
+            XCTAssertNil(boardDocument["presentation"])
+            let presentations = try XCTUnwrap(
+                boardDocument["presentations"] as? [[String: Any]]
+            )
+            let declaredAssets = Set(presentations.flatMap { presentation -> [String] in
+                guard let media = presentation["media"] as? [String: Any],
+                      let assetPath = media["assetPath"] as? String else {
+                    return []
+                }
+                var paths = [assetPath]
+                if let descriptorPath = media["descriptorPath"] as? String {
+                    paths.append(descriptorPath)
+                }
+                if let physicsPath = media["physicsDescriptorPath"] as? String {
+                    paths.append(physicsPath)
+                }
+                return paths
+            })
+            // The build cache is verified by the host generator and merged
+            // into board.json; it is not a separate app resource.
+            let generatedCachePaths: Set<String> = ["assets/suspension.json"]
+            XCTAssertEqual(assetPaths.subtracting(generatedCachePaths), declaredAssets)
             XCTAssertEqual(boardDocument["id"] as? String, board.id)
             XCTAssertFalse(holds.isEmpty)
-            XCTAssertTrue(holds.allSatisfy { !($0["geometry"] as? [[String: Any]] ?? []).isEmpty })
             XCTAssertTrue(holds.allSatisfy { $0["cueStyle"] == nil })
+
+            switch board.defaultPresentation.media {
+            case .raster(let media):
+                XCTAssertFalse(
+                    migratedModelBoardIDs.contains(board.id),
+                    "Migrated board \(board.id) must not retain raster media."
+                )
+                XCTAssertFalse(media.contactGeometry.isEmpty)
+                let logicalHoldIDs = Set(holds.compactMap { $0["id"] as? String })
+                var originalRasterHoldIDs = Set<String>()
+                XCTAssertTrue(
+                    presentations.allSatisfy { presentation in
+                        guard let media = presentation["media"] as? [String: Any] else {
+                            return false
+                        }
+                        return media["type"] as? String == "raster"
+                    }
+                )
+                for presentation in presentations {
+                    guard let presentationMedia = presentation["media"] as? [String: Any],
+                          presentationMedia["type"] as? String == "raster",
+                          let holdGeometry = presentationMedia["contactGeometry"] as? [String: Any]
+                    else {
+                        continue
+                    }
+                    let derivationType =
+                        (presentation["derivation"] as? [String: Any])?["type"] as? String
+                    if derivationType == "original" {
+                        let presentationHoldIDs = Set(holdGeometry.keys)
+                        XCTAssertTrue(
+                            originalRasterHoldIDs.isDisjoint(with: presentationHoldIDs),
+                            "Original raster presentations must own each logical hold once."
+                        )
+                        originalRasterHoldIDs.formUnion(presentationHoldIDs)
+                    }
+                    for (holdID, rawPieces) in holdGeometry {
+                        XCTAssertTrue(logicalHoldIDs.contains(holdID))
+                        guard let pieces = rawPieces as? [[String: Any]] else {
+                            XCTFail("Raster holdGeometry for \(holdID) must be an array of pieces.")
+                            continue
+                        }
+                        XCTAssertFalse(
+                            pieces.isEmpty,
+                            "Raster holdGeometry for \(holdID) must contain a piece."
+                        )
+                    }
+                }
+                XCTAssertEqual(
+                    originalRasterHoldIDs,
+                    logicalHoldIDs,
+                    "Original raster media must cover every logical hold exactly once."
+                )
+            case .model:
+                XCTAssertTrue(
+                    migratedModelBoardIDs.contains(board.id),
+                    "Only migrated boards may use model media."
+                )
+                var modelAssets = Set<String>()
+                for presentation in board.presentations {
+                    guard case .model(let model) = presentation.media else { continue }
+                    modelAssets.formUnion([model.assetPath, model.descriptorPath])
+                    if let physicsPath = model.physicsDescriptorPath {
+                        modelAssets.insert(physicsPath)
+                        XCTAssertNotNil(try BoardCatalog.packageStore.presentationPhysicsInput(
+                            for: board, presentationID: presentation.id))
+                    }
+                }
+                if assetPaths.contains("assets/primary.physics.json") {
+                    XCTAssertTrue(board.presentations.contains { presentation in
+                        guard case .model(let model) = presentation.media else { return false }
+                        return model.physicsDescriptorPath != nil
+                    })
+                }
+                XCTAssertEqual(assetPaths.subtracting(generatedCachePaths), modelAssets)
+                XCTAssertTrue(
+                    presentations.allSatisfy { presentation in
+                        guard let media = presentation["media"] as? [String: Any] else {
+                            return false
+                        }
+                        return media["type"] as? String == "model"
+                    }
+                )
+                XCTAssertFalse(assetPaths.contains { $0.hasSuffix(".png") })
+                XCTAssertTrue(holds.allSatisfy {
+                    $0["geometry"] == nil && $0["presentationID"] == nil
+                })
+                for presentation in board.presentations {
+                    guard case .model(let media) = presentation.media else { continue }
+                    XCTAssertEqual(Set(media.descriptor.contacts.keys),
+                                   Set(board.contacts(in: presentation).map(\.id)), presentation.id)
+                }
+            }
         }
+    }
+
+    func testPackageAssetBoundaryEnumerationPreservesNestedPathsAndEqualBasenames() throws {
+        let packageURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("BoardSourceBoundaryTests-\(UUID().uuidString)")
+        let frontURL = packageURL.appendingPathComponent("assets/front/shared.png")
+        let rearURL = packageURL.appendingPathComponent("assets/rear/shared.png")
+        try FileManager.default.createDirectory(
+            at: frontURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try FileManager.default.createDirectory(
+            at: rearURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data([0]).write(to: frontURL)
+        try Data([1]).write(to: rearURL)
+        defer { try? FileManager.default.removeItem(at: packageURL) }
+
+        XCTAssertEqual(
+            try packageRelativeAssetPaths(in: packageURL),
+            ["assets/front/shared.png", "assets/rear/shared.png"]
+        )
     }
 
     func testBoardMapUsesOnePhysicalPathForHighlightingAndHitTesting() throws {
@@ -153,12 +546,245 @@ final class BoardSourceBoundaryTests: XCTestCase {
             .appendingPathComponent("HangTen/Views/BoardMapView.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
-        XCTAssertTrue(source.contains("BoardPresentationImage"))
-        XCTAssertTrue(source.contains("BoardHoldPathShape(pieces: hold.geometry)"))
-        XCTAssertTrue(source.contains(".contentShape(shape)"))
-        XCTAssertFalse(source.contains("contentShape(Rectangle())"))
-        XCTAssertFalse(source.contains("Canvas("))
-        XCTAssertFalse(source.contains("BoardDesign"))
+        // The textual hold legend has rectangular row targets. Only the board
+        // renderer and its physical hold visuals must use canonical paths.
+        let rendererStart = try XCTUnwrap(source.range(of: "struct BoardMapView: View {"))
+        let rendererSource = source[rendererStart.lowerBound...]
+
+        XCTAssertTrue(rendererSource.contains("BoardPresentationImage"))
+        XCTAssertTrue(rendererSource.contains("BoardContactPathShape(pieces: pieces)"))
+        XCTAssertTrue(rendererSource.contains(".contentShape(.interaction, shape)"))
+        XCTAssertTrue(rendererSource.contains(".contentShape(.accessibility, shape)"))
+        XCTAssertTrue(rendererSource.contains(".accessibilityElement(children: .combine)"))
+        XCTAssertFalse(rendererSource.contains("contentShape(Rectangle())"))
+        XCTAssertFalse(rendererSource.contains("Canvas("))
+        XCTAssertFalse(rendererSource.contains("BoardDesign"))
+    }
+
+    func testBoardMapGivesImageAndAllHoldPathsTheSameExplicitBounds() throws {
+        let repositoryRoot = repositoryRootURL()
+        let sourceURL = repositoryRoot
+            .appendingPathComponent("HangTen/Views/BoardMapView.swift")
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+
+        XCTAssertTrue(source.contains("let boardBounds = proxy.size"))
+        let physicalHoldVisualFrame =
+            "                                )\n" +
+            "                                .frame(width: boardBounds.width, height: boardBounds.height)\n" +
+            "                            }\n" +
+            "                        }\n" +
+            "                        .frame(width: boardBounds.width, height: boardBounds.height)"
+        XCTAssertTrue(
+            source.contains(physicalHoldVisualFrame),
+            "Each PhysicalHoldVisual must receive the board's explicit bounds."
+        )
+        let holdFrameRange = try XCTUnwrap(source.range(of: physicalHoldVisualFrame))
+        let modelStart = try XCTUnwrap(source.range(of: "                case .model:",
+                                                  range: holdFrameRange.upperBound..<source.endIndex))
+        let rasterSource = source[holdFrameRange.lowerBound..<modelStart.lowerBound]
+        let outerZStackFrame =
+            "                            }\n" +
+            "                        }\n" +
+            "                        .frame(width: boardBounds.width, height: boardBounds.height)"
+        XCTAssertTrue(
+            rasterSource.contains(outerZStackFrame),
+            "The raster board ZStack must receive explicit bounds before later modifiers."
+        )
+    }
+
+    func testBoundaryAuditAllowsOnlyScopedDisplayModelBindings() {
+        let binding = "enum BoardModelIdentity { static let boardID = \"metolius.wood-grips-compact-ii\" }"
+        let literals: Set<String> = ["metolius.wood-grips-compact-ii"]
+        XCTAssertTrue(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Views/BoardModelView.swift", source: binding,
+            packageOwnedLiterals: literals
+        ).isEmpty)
+        XCTAssertFalse(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Views/OtherView.swift", source: binding,
+            packageOwnedLiterals: literals
+        ).isEmpty)
+        XCTAssertFalse(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Views/BoardModelView.swift",
+            source: binding.replacingOccurrences(of: "metolius.wood-grips-compact-ii", with: "fixture.board"),
+            packageOwnedLiterals: ["fixture.board"]
+        ).isEmpty)
+        XCTAssertFalse(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Views/BoardModelView.swift",
+            source: binding + "\nlet outside = \"metolius.wood-grips-compact-ii\"", packageOwnedLiterals: literals
+        ).isEmpty)
+        XCTAssertFalse(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Views/BoardModelView.swift",
+            source: "enum BoardModelIdentity { let hold = PhysicalContact() }", packageOwnedLiterals: literals
+        ).isEmpty)
+    }
+
+    func testBoundaryAuditAllowsOnlyTheScopedCatalogDefaultBoardBinding() {
+        let binding = """
+        enum BoardCatalog {
+            static let defaultBoard: BoardRevision = {
+                let boardID = "metolius.wood-grips-compact-ii"
+                return packageStore.board(id: boardID)!
+            }()
+        }
+        """
+        let literals: Set<String> = ["metolius.wood-grips-compact-ii"]
+
+        XCTAssertTrue(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Models/TrainingModels.swift",
+            source: binding,
+            packageOwnedLiterals: literals
+        ).isEmpty)
+        XCTAssertFalse(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Views/OtherView.swift",
+            source: binding,
+            packageOwnedLiterals: literals
+        ).isEmpty)
+        XCTAssertFalse(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Models/TrainingModels.swift",
+            source: binding + "\nlet planTarget = \"metolius.wood-grips-compact-ii\"",
+            packageOwnedLiterals: literals
+        ).isEmpty)
+    }
+
+    func testBoundaryAuditAllowsOnlyScopedLegacyPlateauPersistenceIDs() {
+        let source = """
+        private static func normalize(_ definition: CustomRoutineDefinition) -> CustomRoutineDefinition {
+            definition.steps.map { step in
+                if case let .boardSpecific(boardID) = definition.targetMode,
+                   boardID == "plateau.lifting-edge" {
+                    return migratingLegacyPlateauTargets(in: step)
+                }
+                return step
+            }
+        }
+        private static func migratingLegacyPlateauRequirement(
+            _ requirement: ContactRequirement
+        ) -> ContactRequirement {
+            return ContactRequirement(
+                contactID: "edge-18",
+                kind: requirement.kind
+            )
+        }
+        """
+        let path = "HangTen/Models/CustomRoutineStore.swift"
+        let literals: Set<String> = ["plateau.lifting-edge", "edge-18"]
+
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: path, source: source, packageOwnedLiterals: literals
+        ), [])
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: "HangTen/Models/OtherStore.swift", source: source,
+            packageOwnedLiterals: literals
+        ).sorted(), [
+            "HangTen/Models/OtherStore.swift: package-owned literal edge-18",
+            "HangTen/Models/OtherStore.swift: package-owned literal plateau.lifting-edge"
+        ])
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: path,
+            source: source + "\nlet outsideBoard = \"plateau.lifting-edge\"\nlet outsideContact = \"edge-18\"",
+            packageOwnedLiterals: literals
+        ).sorted(), [
+            "\(path): package-owned literal edge-18",
+            "\(path): package-owned literal plateau.lifting-edge"
+        ])
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: path,
+            source: source.replacingOccurrences(of: "func normalize(", with: "func unrelatedNormalize(")
+                .replacingOccurrences(of: "func migratingLegacyPlateauRequirement(", with: "func unrelatedRequirement("),
+            packageOwnedLiterals: literals
+        ).sorted(), [
+            "\(path): package-owned literal edge-18",
+            "\(path): package-owned literal plateau.lifting-edge"
+        ])
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: path,
+            source: source.replacingOccurrences(of: "plateau.lifting-edge", with: "fixture.board")
+                .replacingOccurrences(of: "edge-18", with: "fixture.contact"),
+            packageOwnedLiterals: ["fixture.board", "fixture.contact"]
+        ).sorted(), [
+            "\(path): package-owned literal fixture.board",
+            "\(path): package-owned literal fixture.contact"
+        ])
+    }
+
+    func testBoundaryAuditStillRejectsArtifactsInsideLegacyPlateauMigration() {
+        let path = "HangTen/Models/CustomRoutineStore.swift"
+        let source = """
+        private static func migratingLegacyPlateauRequirement(
+            _ requirement: ContactRequirement
+        ) -> ContactRequirement {
+            let asset = "assets/primary.png"
+            let geometry = PhysicalContact()
+            return ContactRequirement(contactID: "edge-18", kind: requirement.kind)
+        }
+        """
+
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: path, source: source,
+            packageOwnedLiterals: ["edge-18", "assets/primary.png"]
+        ).sorted(), [
+            "\(path): board geometry construct PhysicalContact(",
+            "\(path): package-owned literal assets/primary.png"
+        ])
+        XCTAssertEqual(BoardSourceBoundaryAudit.findings(
+            relativePath: path,
+            source: source.replacingOccurrences(
+                of: "let asset = \"assets/primary.png\"",
+                with: "let unrelatedTarget = \"edge-18\""
+            ),
+            packageOwnedLiterals: ["edge-18"]
+        ).sorted(), [
+            "\(path): board geometry construct PhysicalContact(",
+            "\(path): package-owned literal edge-18"
+        ])
+    }
+
+    func testBoundaryAuditRejectsAssetLiteralsInsideDisplayModelIdentity() {
+        let source = """
+        enum BoardModelIdentity {
+            static let boardID = "metolius.wood-grips-compact-ii"
+            static let image = "assets/primary.png"
+        }
+        """
+
+        XCTAssertEqual(
+            BoardSourceBoundaryAudit.findings(
+                relativePath: "HangTen/Views/BoardModelView.swift",
+                source: source,
+                packageOwnedLiterals: ["metolius.wood-grips-compact-ii", "assets/primary.png"]
+            ),
+            ["HangTen/Views/BoardModelView.swift: package-owned literal assets/primary.png"]
+        )
+    }
+
+    func testBoundaryAuditPreservesQuotedSubstringMatching() {
+        let path = "HangTen/Views/Fixture.swift"
+        let literals: Set<String> = [
+            "", "a", "aa", "a\\", "\\", "\"", "a\"a", "\"a", "a\"",
+            "\"\u{301}", "\u{301}", "é", "e\u{301}", "K", "K", "a\u{301}", "\n"
+        ]
+        // Exercise every adjacent quote pair, including escaped quotes and quotes
+        // inside a literal. This audit matches raw source, not parsed strings.
+        let sources = [
+            "", "a", "\"a", "a\"", "\"a\"", "\"a\"a\"", "\"\"\"",
+            #"\"a\""#, #""a\""#, #""a"a""#, "\"\n\"",
+            "\"\u{301}\"", "\"\"\u{301}", "\"a\"\u{301}",
+            "\"e\u{301}\"", "\"é\"", "\"K\"", "\"K\"",
+            "\"a\"\u{301}\"a\"", "\"\"\u{301}\""
+        ]
+        for source in sources {
+            let expected = literals.filter { source.contains("\"\($0)\"") }
+                .map { "\(path): package-owned literal \($0)" }
+                + literals.filter { path.contains($0) }
+                .map { "\(path): package-owned path literal \($0)" }
+            XCTAssertEqual(
+                BoardSourceBoundaryAudit.findings(
+                    relativePath: path, source: source, packageOwnedLiterals: literals
+                ).sorted(),
+                expected.sorted(),
+                "Raw quoted-substring behavior changed for \(source.debugDescription)"
+            )
+        }
     }
 
     func testHandwrittenAppSourcesAndResourcesContainNoBoardDeliveryArtifacts() throws {
@@ -189,49 +815,16 @@ final class BoardSourceBoundaryTests: XCTestCase {
         )
     }
 
-    func testBoundaryAuditAllowsPlanMappingsOnlyInDedicatedOwner() {
-        let mapping = """
-        enum LegacyPlanSeedBoardMappings {
-            static let all = [BoardMappingDefinition(
-                boardID: "metolius.wood-grips-compact-ii",
-                semanticHolds: [
-                    "edge-19": SemanticHoldMappingDefinition(
-                        holdIDs: ["edge-19-left", "edge-19-right"]
-                    )
-                ]
-            )]
-        }
-        """
-        let packageOwnedLiterals: Set<String> = [
-            "metolius.wood-grips-compact-ii",
-            "edge-19-left",
-            "edge-19-right"
-        ]
+    func testBoundaryAuditAllowsFactualPlanRequirements() {
+        let requirement = "ContactRequirement(kind: .edge, selection: .bilateralPair)"
 
         XCTAssertEqual(
             BoardSourceBoundaryAudit.findings(
                 relativePath: "HangTen/Models/TrainingModels.swift",
-                source: mapping,
-                packageOwnedLiterals: packageOwnedLiterals
+                source: requirement,
+                packageOwnedLiterals: []
             ),
             []
-        )
-        XCTAssertFalse(
-            BoardSourceBoundaryAudit.findings(
-                relativePath: "HangTen/Models/UnauthorizedMappings.swift",
-                source: mapping,
-                packageOwnedLiterals: packageOwnedLiterals
-            ).isEmpty
-        )
-        XCTAssertFalse(
-            BoardSourceBoundaryAudit.findings(
-                relativePath: "HangTen/Models/TrainingModels.swift",
-                source: mapping + "\n" + mapping.replacingOccurrences(
-                    of: "LegacyPlanSeedBoardMappings",
-                    with: "UnauthorizedPlanMappings"
-                ),
-                packageOwnedLiterals: packageOwnedLiterals
-            ).isEmpty
         )
         XCTAssertFalse(
             BoardSourceBoundaryAudit.findings(
@@ -249,7 +842,7 @@ final class BoardSourceBoundaryTests: XCTestCase {
         )
     }
 
-    func testBoundaryAuditAllowsCanonicalPresentationVocabularyOnlyInGenericLoader() {
+    func testBoundaryAuditAllowsCanonicalPresentationVocabularyInGenericOwners() {
         let canonicalPresentationVocabulary: Set<String> = [
             "assets/primary.png",
             "primary.png",
@@ -264,6 +857,14 @@ final class BoardSourceBoundaryTests: XCTestCase {
         XCTAssertEqual(
             BoardSourceBoundaryAudit.findings(
                 relativePath: "HangTen/Models/BoardPackageStore.swift",
+                source: genericLoaderSource,
+                packageOwnedLiterals: canonicalPresentationVocabulary
+            ),
+            []
+        )
+        XCTAssertEqual(
+            BoardSourceBoundaryAudit.findings(
+                relativePath: "HangTen/Models/TrainingModels.swift",
                 source: genericLoaderSource,
                 packageOwnedLiterals: canonicalPresentationVocabulary
             ),
@@ -290,49 +891,6 @@ final class BoardSourceBoundaryTests: XCTestCase {
                 packageOwnedLiterals: ["fixture.package-specific"]
             ).isEmpty
         )
-    }
-
-    func testPackageDiscoveryAllowsOnlySafeWorkbenchLockOperationalFile() throws {
-        let repositoryRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: repositoryRoot) }
-
-        let hangboardsURL = repositoryRoot.appendingPathComponent("Hangboards", isDirectory: true)
-        let packageURL = hangboardsURL.appendingPathComponent("fixture-board", isDirectory: true)
-        let lockURL = hangboardsURL.appendingPathComponent(".workbench.lock")
-        let metadataURL = hangboardsURL.appendingPathComponent(".DS_Store")
-        let unexpectedFileURL = hangboardsURL.appendingPathComponent("unexpected.txt")
-        let outsideLockURL = repositoryRoot.appendingPathComponent("outside-lock")
-        try FileManager.default.createDirectory(at: packageURL, withIntermediateDirectories: true)
-        try Data(#"{"id":"fixture.board"}"#.utf8).write(
-            to: packageURL.appendingPathComponent("board.json")
-        )
-
-        try Data().write(to: lockURL)
-        try Data().write(to: metadataURL)
-        XCTAssertEqual(
-            try discoveredPackagePaths(at: repositoryRoot),
-            ["fixture.board": "fixture-board"]
-        )
-
-        try FileManager.default.removeItem(at: lockURL)
-        try Data().write(to: outsideLockURL)
-        try FileManager.default.createSymbolicLink(
-            at: lockURL,
-            withDestinationURL: outsideLockURL
-        )
-        XCTAssertThrowsError(try discoveredPackagePaths(at: repositoryRoot))
-
-        try FileManager.default.removeItem(at: outsideLockURL)
-        XCTAssertThrowsError(try discoveredPackagePaths(at: repositoryRoot))
-
-        try FileManager.default.removeItem(at: lockURL)
-        try FileManager.default.createDirectory(at: lockURL, withIntermediateDirectories: false)
-        XCTAssertThrowsError(try discoveredPackagePaths(at: repositoryRoot))
-
-        try FileManager.default.removeItem(at: lockURL)
-        try Data().write(to: unexpectedFileURL)
-        XCTAssertThrowsError(try discoveredPackagePaths(at: repositoryRoot))
     }
 
     func testBoundaryAuditIgnoresUntrackedAppScratchFiles() throws {
@@ -370,19 +928,32 @@ final class BoardSourceBoundaryTests: XCTestCase {
             identifiers.insert(boardID)
 
             let packageURL = hangboardsRoot.appendingPathComponent(packagePath, isDirectory: true)
-            let boardURL = packageURL.appendingPathComponent("board.json")
+            let boardURL = try XCTUnwrap(
+                BoardSourceBoundaryAudit.boardDocumentURL(forPackageAt: packageURL)
+            )
             let boardObject = try XCTUnwrap(
                 JSONSerialization.jsonObject(with: Data(contentsOf: boardURL)) as? [String: Any]
             )
-            let holds = try XCTUnwrap(boardObject["holds"] as? [[String: Any]])
+            let holds = try XCTUnwrap(boardObject["contacts"] as? [[String: Any]])
             identifiers.formUnion(try holds.map { try XCTUnwrap($0["id"] as? String) })
 
-            if let presentation = boardObject["presentation"] as? [String: Any],
-               let assetPath = presentation["assetPath"] as? String {
-                let assetURL = URL(fileURLWithPath: assetPath)
-                identifiers.insert(assetPath)
-                identifiers.insert(assetURL.lastPathComponent)
-                identifiers.insert(assetURL.deletingPathExtension().lastPathComponent)
+            for presentation in boardObject["presentations"] as? [[String: Any]] ?? [] {
+                guard let media = presentation["media"] as? [String: Any] else { continue }
+                let assetPaths = [media["assetPath"], media["descriptorPath"]]
+                    .compactMap { $0 as? String }
+                for assetPath in assetPaths {
+                    let assetURL = URL(fileURLWithPath: assetPath)
+                    identifiers.insert(assetPath)
+                    identifiers.insert(assetURL.lastPathComponent)
+                    let stem = assetURL.deletingPathExtension().lastPathComponent
+                    // Very short presentation stems such as `top` and `end` are
+                    // ordinary source vocabulary and create path-name collisions
+                    // (for example, WorkoutStopwatch.swift). The full package
+                    // asset path and filename remain protected by the audit.
+                    if stem.count >= 5 {
+                        identifiers.insert(stem)
+                    }
+                }
             }
 
         }
@@ -390,33 +961,48 @@ final class BoardSourceBoundaryTests: XCTestCase {
         return identifiers
     }
 
-    private func discoveredPackagePaths(at repositoryRoot: URL) throws -> [String: String] {
-        let hangboardsURL = repositoryRoot.appendingPathComponent("Hangboards", isDirectory: true)
-        let lockURL = hangboardsURL.appendingPathComponent(".workbench.lock")
-        let lockIsSymbolicLink = (try? FileManager.default.destinationOfSymbolicLink(
-            atPath: lockURL.path
-        )) != nil
-        if lockIsSymbolicLink {
-            throw PackageDiscoveryError.invalidRootChild(lockURL.lastPathComponent)
+    private func packageRelativeAssetPaths(in packageURL: URL) throws -> Set<String> {
+        let assetsURL = packageURL.appendingPathComponent("assets", isDirectory: true)
+        guard let enumerator = FileManager.default.enumerator(
+            at: assetsURL,
+            includingPropertiesForKeys: [
+                .isDirectoryKey,
+                .isRegularFileKey,
+                .isSymbolicLinkKey
+            ]
+        ) else {
+            throw PackageDiscoveryError.invalidAssetPath("assets")
         }
-        if FileManager.default.fileExists(atPath: lockURL.path) {
-            let values = try? lockURL.resourceValues(forKeys: [
+        let packagePrefix = packageURL.standardizedFileURL.path + "/"
+        var paths = Set<String>()
+        for case let itemURL as URL in enumerator {
+            let values = try itemURL.resourceValues(forKeys: [
+                .isDirectoryKey,
                 .isRegularFileKey,
                 .isSymbolicLinkKey
             ])
-            guard values?.isRegularFile == true, values?.isSymbolicLink != true else {
-                throw PackageDiscoveryError.invalidRootChild(lockURL.lastPathComponent)
+            guard values.isSymbolicLink != true else {
+                throw PackageDiscoveryError.invalidAssetPath(itemURL.path)
             }
+            if values.isDirectory == true { continue }
+            let itemPath = itemURL.standardizedFileURL.path
+            guard values.isRegularFile == true, itemPath.hasPrefix(packagePrefix) else {
+                throw PackageDiscoveryError.invalidAssetPath(itemURL.path)
+            }
+            paths.insert(String(itemPath.dropFirst(packagePrefix.count)))
         }
+        return paths
+    }
 
+    private func discoveredPackagePaths(at repositoryRoot: URL) throws -> [String: String] {
+        let hangboardsURL = repositoryRoot.appendingPathComponent("Hangboards", isDirectory: true)
         let children = try FileManager.default.contentsOfDirectory(
             at: hangboardsURL,
             includingPropertiesForKeys: [
                 .isDirectoryKey,
                 .isRegularFileKey,
                 .isSymbolicLinkKey
-            ],
-            options: [.skipsHiddenFiles]
+            ]
         )
         var paths: [String: String] = [:]
         for child in children {
@@ -425,11 +1011,15 @@ final class BoardSourceBoundaryTests: XCTestCase {
                 .isRegularFileKey,
                 .isSymbolicLinkKey
             ])
+            if values.isRegularFile == true, values.isSymbolicLink != true,
+               child.pathExtension == "FCStd" {
+                continue
+            }
             guard values.isDirectory == true, values.isSymbolicLink != true else {
                 throw PackageDiscoveryError.invalidRootChild(child.lastPathComponent)
             }
-            let boardURL = child.appendingPathComponent("board.json")
-            guard FileManager.default.fileExists(atPath: boardURL.path) else { continue }
+            guard let boardURL = BoardSourceBoundaryAudit.boardDocumentURL(forPackageAt: child),
+                  FileManager.default.fileExists(atPath: boardURL.path) else { continue }
             let document = try XCTUnwrap(
                 JSONSerialization.jsonObject(with: Data(contentsOf: boardURL)) as? [String: Any]
             )
@@ -470,9 +1060,9 @@ final class BoardSourceBoundaryTests: XCTestCase {
         if relativePath == "HangTenTests" || relativePath.hasPrefix("HangTenTests/") {
             return "test fixtures"
         }
-        // The plan export is generated and runtime-replaces its legacy mappings.
+        // Canonical plan content is checked-in data, not handwritten app code.
         if relativePath == "HangTen/Resources/PlanLibrary.json" {
-            return "generated canonical plan resource"
+            return "canonical plan source resource"
         }
         // Workspace products and indexes are not checked-in handwritten app inputs.
         for prefix in [".context/", ".codegraph/", "build/", "DerivedData/"]

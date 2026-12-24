@@ -1,0 +1,2 @@
+// Copy this file to Analytics.local.xcconfig and add the API key locally.
+ANALYTICS_API_KEY = your_amplitude_api_key

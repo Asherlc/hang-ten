@@ -6,7 +6,10 @@ final class CustomRoutineAppStoreTests: XCTestCase {
     deinit {}
 
     private func makeDefaults() -> (suiteName: String, defaults: UserDefaults) {
-        let suiteName = "CustomRoutineAppStoreTests.\(UUID().uuidString)"
+        let worktreePath = ProcessInfo.processInfo.environment["PASEO_WORKTREE_PATH"]
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
+        let owner = URL(fileURLWithPath: worktreePath).lastPathComponent
+        let suiteName = "CustomRoutineAppStoreTests.\(owner).\(UUID().uuidString)"
         return (suiteName, UserDefaults(suiteName: suiteName)!)
     }
 
@@ -29,9 +32,14 @@ final class CustomRoutineAppStoreTests: XCTestCase {
                 accessory: "10s",
                 duration: 10,
                 phase: .hang,
-                targets: mode == .generic
-                    ? [.feature(.mediumEdge, fallbacks: [])]
-                    : [.holdIDs(["edge-19-left", "edge-19-right"])],
+                segments: [
+                    WorkoutSegmentDefinition(
+                        kind: .work,
+                        target: .fromLegacyTargets([.kind(.edge)]),
+                        timing: .fixed,
+                        duration: 10
+                    )
+                ],
                 gripType: .halfCrimp,
                 activeDuration: 10
             )]
@@ -50,9 +58,15 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         XCTAssertTrue(store.plans.contains { $0.id == PlanCatalog.all[0].id })
         let custom = try XCTUnwrap(store.plans.first { $0.id == "custom.edge" })
         XCTAssertEqual(store.board(for: custom).id, BoardCatalog.defaultBoard.id)
+        let resolvedIDs = store.contactIDs(for: custom.steps[0], on: BoardCatalog.defaultBoard)
+        XCTAssertEqual(resolvedIDs.count, 2)
         XCTAssertEqual(
-            store.holdIDs(for: custom.steps[0], on: BoardCatalog.defaultBoard),
-            ["edge-19-left", "edge-19-right"] as Set
+            resolvedIDs,
+            Set(try ContactResolver.resolve(
+                custom.steps[0].workRequirements,
+                step: custom.steps[0],
+                board: BoardCatalog.defaultBoard
+            ).map(\.id))
         )
     }
 
@@ -89,7 +103,10 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         let (suiteName, defaults) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = AppStore(defaults: defaults)
-        let source = try XCTUnwrap(store.plans.first)
+        try store.saveCustomRoutine(makeRoutine(id: "custom.duplicate-source"))
+        let source = try XCTUnwrap(
+            store.plans.first { $0.id == "custom.duplicate-source" }
+        )
 
         let duplicate = try store.duplicateRoutine(source)
 
@@ -106,23 +123,175 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         XCTAssertNil(store.customDefinition(for: duplicate.id))
     }
 
-    func testBuiltInGenericDuplicatesRetainValidTimedSteps() throws {
+    /// Checks that duplication copies editable set metadata instead of persisting expanded playback rows.
+    func testDuplicatingCustomRoutineKeepsEditableRepeatInsteadOfExpandedCopies() throws {
         let (suiteName, defaults) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let store = AppStore(defaults: defaults)
+        var draft = CustomRoutineDraft(duplicate: makeRoutine())
+        let stepID = try XCTUnwrap(draft.steps.first?.id)
+        draft.updateSet(.init(id: "repeat", stepIDs: [stepID], repeatCount: 6))
+        try store.saveCustomRoutine(draft.definition())
+        let plan = try XCTUnwrap(store.plans.first { $0.id == draft.definition().id })
+        XCTAssertEqual(plan.steps.count, 6)
 
-        for id in ["rei.hangboard-sample-workout", "metolius.generic-ten-minute.advanced", "hoopers-beta.introductory-home-hangboard"] {
-            let source = try XCTUnwrap(store.plans.first { $0.id == id })
-            let duplicate = try store.duplicateRoutine(source)
-            let draft = CustomRoutineDraft(duplicate: duplicate)
-            let definition = draft.definition()
+        let duplicate = try store.duplicateRoutine(plan)
+        XCTAssertNotEqual(duplicate.id, plan.id)
+        XCTAssertEqual(duplicate.steps.count, 1)
+        XCTAssertEqual(duplicate.sets, draft.sets)
+        XCTAssertNil(store.customDefinition(for: duplicate.id))
+    }
 
-            XCTAssertEqual(draft.targetMode, .generic, id)
-            XCTAssertFalse(draft.steps.isEmpty, id)
-            XCTAssertEqual(draft.steps.map(\.duration), source.steps.filter { $0.duration > 0 }.map(\.duration), id)
-            XCTAssertTrue(CustomRoutineValidator.issues(for: definition, availableBoards: BoardCatalog.all).isEmpty, id)
-            XCTAssertNil(store.customDefinition(for: duplicate.id), id)
+    func testSelfSelectedAllowlistedPlanCannotBecomeAnUnsourcedCustomRoutine() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let source = try XCTUnwrap(
+            store.plans.first { $0.id == "rptc.seven-three-repeaters" }
+        )
+
+        XCTAssertThrowsError(try store.duplicateRoutine(source)) { error in
+            guard case let CustomRoutineStoreError.validationFailed(issues) = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+            XCTAssertTrue(
+                issues.contains(where: {
+                    if case .missingWorkSegmentTargets(stepIndex: 0, segmentIndex: _) = $0 {
+                        return true
+                    }
+                    if case .missingTargets(stepIndex: 0) = $0 {
+                        return true
+                    }
+                    return false
+                }),
+                "Self-selected catalog work must not become an unsourced custom routine without athlete targets: \(issues)"
+            )
         }
+    }
+
+    func testMaxHangsDuplicateKeepsSegmentOwnedRequirements() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let source = try XCTUnwrap(
+            store.plans.first { $0.id == "research.max-hangs" }
+        )
+
+        let duplicate = try store.duplicateRoutine(source)
+
+        XCTAssertTrue(duplicate.id.hasPrefix("custom."))
+        XCTAssertFalse(duplicate.steps[0].workRequirements.isEmpty)
+        XCTAssertEqual(
+            duplicate.steps[0].workRequirements,
+            source.steps[0].workRequirements
+        )
+    }
+
+    /// Checks that catalog duplication preserves repeat patterns and the resulting workout sequence.
+    func testCatalogDuplicateKeepsDeclaredRepeatsEditableAndPlaybackUnchanged() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let source = try XCTUnwrap(store.plans.first { $0.id == "research.max-hangs" })
+
+        let duplicate = try store.duplicateRoutine(source)
+
+        XCTAssertEqual(duplicate.steps.count, 3)
+        XCTAssertEqual(duplicate.sets.map(\.repeatCount), [4])
+        XCTAssertEqual(duplicate.sets.first?.stepIDs, Array(duplicate.steps.prefix(2)).map(\.id))
+        XCTAssertEqual(Array(duplicate.steps.prefix(2)).map(\.title), source.stepRepeats.first?.patternTitles)
+        XCTAssertNil(store.customDefinition(for: duplicate.id))
+
+        try store.saveCustomRoutine(duplicate)
+        let copiedPlan = try XCTUnwrap(store.plans.first { $0.id == duplicate.id })
+        XCTAssertEqual(copiedPlan.stepRepeats.map(\.repeatCount), [4])
+        XCTAssertEqual(copiedPlan.steps.count, source.steps.count)
+        XCTAssertEqual(copiedPlan.duration, source.duration)
+        XCTAssertEqual(copiedPlan.steps.map(\.phase), source.steps.map(\.phase))
+        XCTAssertEqual(copiedPlan.steps.map(\.duration), source.steps.map(\.duration))
+        XCTAssertEqual(copiedPlan.steps.map(\.segments), source.steps.map(\.segments))
+        XCTAssertEqual(copiedPlan.steps.map(\.instruction), source.steps.map(\.instruction))
+        XCTAssertEqual(copiedPlan.steps.map(\.accessory), source.steps.map(\.accessory))
+        XCTAssertEqual(PlanFlowPresentation.groups(for: copiedPlan).count, 2)
+    }
+
+    func testPlanDetailDuplicatesSelectedMaxHangsEdge() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "beastmaker-1000"))
+        store.selectBoard(board)
+        let basePlan = try XCTUnwrap(store.plans.first { $0.id == "research.max-hangs" })
+        let variants = TrainingEdgeSelection.resolvedPlans(for: basePlan, on: board)
+        let selected = try XCTUnwrap(PlanDetailPlanResolver.trainingEdgeVariant(from: variants, selectedDepth: 15))
+
+        let duplicate = try PlanDetailView.duplicateDefinition(for: basePlan, in: store, resolvedPlan: selected)
+        let expected = try store.duplicateRoutine(selected)
+        let baseCopy = try store.duplicateRoutine(basePlan)
+
+        XCTAssertEqual(duplicate.steps, expected.steps)
+        XCTAssertNotEqual(duplicate.steps, baseCopy.steps)
+        XCTAssertEqual(selected, variants[15])
+        XCTAssertEqual(PlanDetailPlanResolver.trainingEdgeVariant(from: variants, selectedDepth: 999), variants[20])
+        XCTAssertNil(PlanDetailPlanResolver.trainingEdgeVariant(from: [:], selectedDepth: 15))
+    }
+
+    func testEntralpiVariantRequiresAValidAthleteDepthInsteadOfAnAutomaticDefault() throws {
+        let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "metolius.wood-grips-compact-ii"))
+        let plan = try XCTUnwrap(PlanCatalog.plan(id: "warmup.entralpi.max-hang-ramp"))
+        let variants = TrainingEdgeSelection.resolvedPlans(for: plan, on: board)
+        XCTAssertNil(PlanDetailPlanResolver.trainingEdgeVariant(
+            from: variants, selectedDepth: nil, requiresSelection: true))
+        XCTAssertNil(PlanDetailPlanResolver.trainingEdgeVariant(
+            from: variants, selectedDepth: 999, requiresSelection: true))
+        XCTAssertEqual(PlanDetailPlanResolver.trainingEdgeVariant(
+            from: variants, selectedDepth: 29, requiresSelection: true), variants[29])
+    }
+
+    func testResearchAndMethodEdgeChoicesUseMeasuredDepthsAndKeepSemanticFallback() throws {
+        let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "metolius.wood-grips-compact-ii"))
+        for planID in ["research.eva-int-hangs", "method.intermediate-hangboarding.repeaters"] {
+            let plan = try XCTUnwrap(PlanCatalog.plan(id: planID))
+            XCTAssertTrue(TrainingEdgeSelection.supports(plan))
+            XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: plan))
+            XCTAssertTrue(TrainingEdgeSelection.shouldRequestDepthChoice(for: plan, hasMeasuredDepths: true))
+            XCTAssertFalse(TrainingEdgeSelection.shouldRequestDepthChoice(for: plan, hasMeasuredDepths: false))
+
+            let variants = TrainingEdgeSelection.resolvedPlans(for: plan, on: board)
+            XCTAssertNotNil(variants[19])
+            let selected = try XCTUnwrap(variants[29])
+            XCTAssertEqual(PlanDetailPlanResolver.trainingEdgeVariant(
+                from: variants, selectedDepth: 29,
+                requiresSelection: TrainingEdgeSelection.shouldRequestDepthChoice(for: plan, hasMeasuredDepths: true)
+            ), selected)
+            let expected = PlanContactPredicate(kind: .edge, depth: .measured(.init(minimum: 29, maximum: 29)))
+            for step in selected.steps where !step.isRestStep {
+                for segment in step.segments where segment.kind == .work {
+                    guard case .tasks(let tasks) = segment.target else {
+                        XCTFail("Expected measured edge targets for \(planID)")
+                        continue
+                    }
+                    let hands = tasks.flatMap { $0 }
+                    XCTAssertEqual(hands.compactMap(\.target), [expected, expected])
+                }
+            }
+
+            let recordedWork = try WorkoutActivityRecorder().segments(for: selected, on: board)
+                .filter { $0.kind == .work }
+            XCTAssertFalse(recordedWork.isEmpty)
+            for record in recordedWork {
+                XCTAssertEqual(record.target?.resolvedContactSnapshot?.contactIDs,
+                               ["edge-29-left", "edge-29-right"])
+            }
+            XCTAssertNil(PlanDetailPlanResolver.trainingEdgeVariant(
+                from: variants, selectedDepth: nil, requiresSelection: true
+            ))
+        }
+
+        let entralpi = try XCTUnwrap(PlanCatalog.plan(id: "warmup.entralpi.max-hang-ramp"))
+        XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: entralpi))
+        XCTAssertTrue(TrainingEdgeSelection.shouldRequestDepthChoice(for: entralpi, hasMeasuredDepths: false))
+        XCTAssertTrue(TrainingEdgeSelection.supports(entralpi))
     }
 
     func testPlanDetailDuplicateUsesCurrentPlanAfterStoredEdit() throws {
@@ -147,7 +316,14 @@ final class CustomRoutineAppStoreTests: XCTestCase {
                 accessory: "8s",
                 duration: 8,
                 phase: .hang,
-                targets: [.holdIDs(["edge-19-left"])],
+                segments: [
+                    WorkoutSegmentDefinition(
+                        kind: .work,
+                        target: .fromLegacyTargets([.kind(.edge)]),
+                        timing: .fixed,
+                        duration: 8
+                    )
+                ],
                 gripType: .halfCrimp,
                 activeDuration: 8
             )]
@@ -162,6 +338,50 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         XCTAssertEqual(duplicate.category, "strength")
         XCTAssertEqual(duplicate.tags, ["updated"])
         XCTAssertEqual(duplicate.steps.map(\.id), ["step-1", "step-2"])
+    }
+
+    func testPlanDetailRejectsCapturedBoardSpecificPlanAfterBoardChanges() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let boardSpecificDefinition = makeRoutine(id: "custom.captured-board-specific")
+        try store.saveCustomRoutine(boardSpecificDefinition)
+        let capturedPlan = try XCTUnwrap(
+            store.plans.first { $0.id == boardSpecificDefinition.id }
+        )
+        XCTAssertEqual(capturedPlan.boardID, BoardCatalog.defaultBoard.id)
+        let otherBoard = try XCTUnwrap(
+            BoardCatalog.all.first { $0.id != capturedPlan.boardID }
+        )
+
+        store.selectBoard(otherBoard)
+
+        XCTAssertNil(PlanDetailPlanResolver.resolve(
+            capturedPlan: capturedPlan,
+            eligiblePlans: store.plans
+        ))
+        XCTAssertThrowsError(
+            try PlanDetailView.duplicateDefinition(for: capturedPlan, in: store)
+        )
+    }
+
+    func testPlanDetailRemapsCapturedGenericPlanToTheSelectedBoard() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+        let capturedPlan = try XCTUnwrap(store.plans.first { $0.boardID == nil })
+        let otherBoard = try XCTUnwrap(
+            BoardCatalog.all.first { $0.id != store.selectedBoard.id }
+        )
+
+        store.selectBoard(otherBoard)
+        let resolvedPlan = try XCTUnwrap(PlanDetailPlanResolver.resolve(
+            capturedPlan: capturedPlan,
+            eligiblePlans: store.plans
+        ))
+
+        XCTAssertEqual(resolvedPlan.id, capturedPlan.id)
+        XCTAssertEqual(store.board(for: resolvedPlan).id, otherBoard.id)
     }
 
     func testCorruptCustomIDsAreOmittedWithoutShadowingBuiltInsAndWarningIsRetained() throws {

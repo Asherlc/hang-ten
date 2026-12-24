@@ -1,23 +1,29 @@
 import SwiftUI
 
-typealias GripCueSide = HoldPrescription.Hand
+enum GripCueSide {
+    case left
+    case right
+}
 
 struct GripDiagramView: View {
-    let hold: BoardHold
+    let hold: PhysicalContact
     let gripType: GripType?
     let fingerConfiguration: FingerConfiguration?
-    let hand: HoldPrescription.Hand?
+    let resolvedHandSide: WorkoutSide?
+    let handUse: WorkoutHandUse?
 
     init(
-        hold: BoardHold,
+        hold: PhysicalContact,
         gripType: GripType?,
         fingerConfiguration: FingerConfiguration? = nil,
-        hand: HoldPrescription.Hand? = nil
+        resolvedHandSide: WorkoutSide? = nil,
+        handUse: WorkoutHandUse? = nil
     ) {
         self.hold = hold
         self.gripType = gripType
         self.fingerConfiguration = fingerConfiguration
-        self.hand = hand
+        self.resolvedHandSide = resolvedHandSide
+        self.handUse = handUse
     }
 
     var body: some View {
@@ -38,180 +44,233 @@ struct GripDiagramView: View {
             }
 
             HStack(spacing: 10) {
-                if hand != .right {
-                    GripHandCueCard(posture: gripType, fingerConfiguration: fingerConfiguration, side: .left)
-                }
-                if hand != .left {
-                    GripHandCueCard(posture: gripType, fingerConfiguration: fingerConfiguration, side: .right)
+                if let singleSide = Self.singleSide(
+                    handCapacity: hold.handCapacity,
+                    resolvedSide: resolvedHandSide,
+                    handUse: handUse
+                ) {
+                    GripHandCueCard(
+                        posture: gripType,
+                        fingerConfiguration: fingerConfiguration,
+                        side: singleSide,
+                        showsPostureLabel: false,
+                        exposesAccessibility: false
+                    )
+                } else {
+                    GripHandPairCueCards(
+                        posture: gripType,
+                        fingerConfiguration: fingerConfiguration,
+                        showsPostureLabel: false,
+                        exposesAccessibility: false
+                    )
                 }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(cueLabel), \(accessibilityCueLabel), \(hand.map { "\($0.rawValue) hand" } ?? "both hands")")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityIdentifier(accessibilityCueIdentifier)
+    }
+
+    private var accessibilityCueIdentifier: String {
+        let side = Self.singleSide(
+            handCapacity: hold.handCapacity,
+            resolvedSide: resolvedHandSide,
+            handUse: handUse
+        )?.accessibilityIdentifier ?? "both"
+        return "workout.gripCue.\(side)"
+    }
+
+    /// Routine hand use governs the illustration even when the hold can fit
+    /// more hands. Without a prescription, retain the physical-capacity cue.
+    static func singleSide(
+        handCapacity: Int?, resolvedSide: WorkoutSide?, handUse: WorkoutHandUse? = nil
+    ) -> GripCueSide? {
+        if handUse == .double { return nil }
+        guard handUse == .single || handCapacity == 1 else { return nil }
+        switch resolvedSide {
+        case .left: return .left
+        case .right: return .right
+        case .both, .none: return .right
+        }
+    }
+
+    private var accessibilitySummary: String {
+        if let singleSide = Self.singleSide(
+            handCapacity: hold.handCapacity,
+            resolvedSide: resolvedHandSide,
+            handUse: handUse
+        ) {
+            return "\(cueLabel), \(accessibilityCueLabel), \(singleSide.accessibilityIdentifier) hand"
+        }
+        return "\(cueLabel), \(accessibilityCueLabel), both hands"
+    }
+
+    /// Hold label for the grip cue. Bilateral boards keep the historical plural
+    /// forms ("Outer jugs", "… edges"); single-hand holds stay singular so the
+    /// cue does not read as a two-handed prescription.
+    static func cueLabel(for hold: PhysicalContact) -> String {
+        guard hold.kind != .sloper else { return hold.name }
+
+        let singular: String
+        if hold.kind == .jug {
+            singular = "Outer jug"
+        } else {
+            singular = hold.name
+                .replacingOccurrences(of: "Left ", with: "")
+                .replacingOccurrences(of: "Right ", with: "")
+                .replacingOccurrences(of: ", left", with: "")
+                .replacingOccurrences(of: ", right", with: "")
+        }
+
+        guard hold.handCapacity != 1 else { return singular }
+
+        if hold.kind == .jug {
+            return "Outer jugs"
+        }
+        if singular.hasSuffix(" edge") || singular.hasSuffix(" pocket") {
+            return singular + "s"
+        }
+        return singular
     }
 
     private var cueLabel: String {
-        guard hold.kind != .sloper else { return hold.name }
-        return hold.kind.label
+        Self.cueLabel(for: hold)
     }
 
-    private var accessibilityCueLabel: String {
+    var accessibilityCueLabel: String {
         [
             gripType?.label ?? "Grip not specified",
-            fingerConfiguration.map { "Exact fingers: \($0.orderedFingers.namedList)" }
+            fingerConfiguration?.accessibilityCueSummary ?? "4 fingers (assumed)"
         ]
             .compactMap { $0 }
             .joined(separator: ", ")
     }
 }
 
-/// A per-hand cue follows the same information hierarchy as the supplied
-/// Grippy references: one symbol describes the grip pose and another describes
-/// the participating fingers. The ordering mirrors around the physical board.
+/// Inline grip illustration and its accessible finger description.
 struct GripHandCueCard: View {
     let posture: GripType?
     let fingerConfiguration: FingerConfiguration?
     let side: GripCueSide
+    var usesSharedPairPreview = false
+    var showsPostureLabel = true
+    var exposesAccessibility = true
 
     var body: some View {
-        HStack(spacing: 8) {
-            if side == .left {
-                gripPoseCue
-                fingerSetCue
-            } else {
-                fingerSetCue
-                gripPoseCue
+        VStack(spacing: 3) {
+            if !usesSharedPairPreview {
+                GripHandModelView(posture: posture, fingerConfiguration: fingerConfiguration, side: side)
+                    .frame(height: 88)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
+            if showsPostureLabel {
+                Text(posture?.label ?? "Grip not specified")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if fingerConfiguration?.hasExactFingers != true {
+                Text(fingerSummary)
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.hangMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.68)
+                    .accessibilityIdentifier("workout.gripCue.\(side.accessibilityIdentifier).fingers")
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 8)
-        .padding(.vertical, 9)
-        .background(
-            Color.hangBackground.opacity(0.88),
-            in: RoundedRectangle(cornerRadius: 15, style: .continuous)
-        )
+        .padding(.vertical, 7)
+        .background(Color.hangBackground.opacity(usesSharedPairPreview ? 0.48 : 0.88), in: RoundedRectangle(cornerRadius: 15))
         .overlay {
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
+            RoundedRectangle(cornerRadius: 15)
                 .stroke(Color.hangLine.opacity(0.85), lineWidth: 1)
         }
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(exposesAccessibility ? "workout.gripCue.\(side.accessibilityIdentifier)" : "")
+        .accessibilityHidden(!exposesAccessibility)
     }
 
-    @ViewBuilder private var gripPoseCue: some View {
-        if let posture {
-            CueGlyph(label: gripPoseLabel(for: posture)) {
-                Image(gripPoseAsset(for: posture))
-                    .resizable()
-                    .renderingMode(.template)
-                    .scaledToFit()
-                    .scaleEffect(x: mirrorScale, y: 1)
-                    .foregroundStyle(Color.hangInk.opacity(0.82))
-            }
-        }
-    }
-
-    @ViewBuilder private var fingerSetCue: some View {
-        if let fingerConfiguration {
-            CueGlyph(label: fingerConfiguration.orderedFingers.map(\.shortLabel).joined(separator: "+")) {
-                FingerCueGlyph(fingerConfiguration: fingerConfiguration)
-                    .scaleEffect(x: mirrorScale, y: 1)
-            }
-        }
-    }
-
-    private var mirrorScale: CGFloat {
-        side == .right ? -1 : 1
-    }
-
-    private func gripPoseAsset(for posture: GripType) -> String {
-        switch posture {
-        case .halfCrimp:
-            return "PhosphorHandGrabbing"
-        case .fullCrimp:
-            return "PhosphorHandFist"
-        case .openHand, .fourFingerPocket, .threeFingerPocket, .twoFingerPocket, .sloper:
-            return "PhosphorHandPalm"
-        }
-    }
-
-    private func gripPoseLabel(for posture: GripType) -> String {
-        switch posture {
-        case .halfCrimp: "Half crimp"
-        case .fullCrimp: "Full crimp"
-        case .openHand: "Open hand"
-        case .fourFingerPocket: "Four-finger pocket"
-        case .threeFingerPocket: "Three-finger pocket"
-        case .twoFingerPocket: "Two-finger pocket"
-        case .sloper: "Open-hand sloper"
-        }
-    }
-
-    private var accessibilityLabel: String {
-        [
-            posture.map(gripPoseLabel),
-            fingerConfiguration.map { "Exact fingers: \($0.orderedFingers.namedList)" }
-        ]
-        .compactMap { $0 }
-        .joined(separator: ", ")
-    }
-}
-
-enum FingerCue {
-    case capacity(Int)
-    case exact(FingerConfiguration)
-
-    var shortLabel: String {
-        switch self {
-        case let .capacity(count): "Up to \(count)"
-        case let .exact(configuration): configuration.orderedFingers.map(\.shortLabel).joined(separator: "+")
-        }
+    var fingerSummary: String {
+        fingerConfiguration?.cueSummary ?? "4 fingers (assumed)"
     }
 
     var accessibilityLabel: String {
+        [
+            side == .left ? "Left hand" : "Right hand",
+            posture?.label ?? "Grip not specified",
+            fingerConfiguration?.accessibilityCueSummary ?? "4 fingers (assumed)"
+        ].joined(separator: ", ")
+    }
+}
+
+struct GripHandPairCueCards: View {
+    let posture: GripType?
+    let fingerConfiguration: FingerConfiguration?
+    var showsPostureLabel = true
+    var exposesAccessibility = true
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GripHandPairModelView(posture: posture, fingerConfiguration: fingerConfiguration)
+                .frame(height: 88)
+                .padding(.horizontal, 8)
+                .accessibilityHidden(true)
+
+            if showsPostureLabel {
+                Text(posture?.label ?? "Grip not specified")
+                    .font(.system(.caption, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangMuted)
+            }
+            if fingerConfiguration?.hasExactFingers != true {
+                Text(fingerSummary)
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Color.hangMuted)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Both hands, \(posture?.label ?? "Grip not specified"), \(fingerConfiguration?.accessibilityCueSummary ?? "4 fingers (assumed)")")
+        .accessibilityIdentifier(exposesAccessibility ? "workout.gripCue.both" : "")
+        .accessibilityHidden(!exposesAccessibility)
+    }
+
+    private var fingerSummary: String {
+        fingerConfiguration?.cueSummary ?? "4 fingers (assumed)"
+    }
+}
+
+extension GripCueSide {
+    var handArtworkMirrorScale: CGFloat {
+        self == .left ? -1 : 1
+    }
+
+    var accessibilityIdentifier: String {
         switch self {
-        case let .capacity(count): "Up to \(count) \(count == 1 ? "finger" : "fingers")"
-        case let .exact(configuration): "Exact fingers: \(configuration.orderedFingers.namedList)"
+        case .left: "left"
+        case .right: "right"
         }
     }
 }
 
-private struct FingerCueGlyph: View {
-    let fingerConfiguration: FingerConfiguration
+extension FingerConfiguration {
+    var cueSummary: String {
+        hasExactFingers
+            ? "Exact fingers: \(orderedFingers.namedList)"
+            : "\(count) \(count == 1 ? "finger" : "fingers")"
+    }
 
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(FingerSlot.allCases) { finger in
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(
-                        fingerConfiguration.engagedFingers.contains(finger)
-                            ? Color.holdActive
-                            : Color.hangLine.opacity(0.45)
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .stroke(Color.hangInk.opacity(0.25), lineWidth: 1)
-                    }
-                    .frame(width: 7, height: finger.height * 0.62)
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .bottom)
+    var accessibilityCueSummary: String {
+        hasExactFingers ? cueSummary : "\(cueSummary), Finger identities not specified"
     }
 }
 
 private extension FingerSlot {
-    var shortLabel: String {
-        switch self {
-        case .index: "I"
-        case .middle: "M"
-        case .ring: "R"
-        case .pinky: "P"
-        }
-    }
-
     var displayName: String {
         switch self {
         case .index: "index"
@@ -231,24 +290,5 @@ private extension Array where Element == FingerSlot {
         case 2: return "\(names[0]) and \(names[1])"
         default: return "\(names.dropLast().joined(separator: ", ")), and \(names[names.count - 1])"
         }
-    }
-}
-
-private struct CueGlyph<Glyph: View>: View {
-    let label: String
-    @ViewBuilder let glyph: () -> Glyph
-
-    var body: some View {
-        VStack(spacing: 4) {
-            glyph()
-                .frame(width: 39, height: 44)
-
-            Text(label)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.hangMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.68)
-        }
-        .frame(maxWidth: .infinity)
     }
 }
