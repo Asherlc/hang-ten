@@ -98,6 +98,13 @@ extension CountdownAudioSchedule {
             } else {
                 offset = endOffset
             }
+            if let previous = beeps.last,
+               previous.phrase == "1",
+               offset <= previous.offset + CountdownBeepAudio.boundaryDuration {
+                // When boundary tones overlap, keep the later boundary and drop colliding ticks.
+                guard cue.phrase == "1" else { continue }
+                beeps.removeLast()
+            }
             beeps.append(Cue(phrase: cue.phrase, offset: offset, endsWork: cue.endsWork))
         }
         return CountdownAudioSchedule(
@@ -541,6 +548,7 @@ private final class SystemCountdownAudioBufferPlayback: CountdownAudioBufferPlay
 
 enum CountdownBeepAudio {
     private static let endWorkKey = "end-work"
+    static let boundaryDuration: TimeInterval = 0.150
 
     static func bufferKey(for cue: CountdownAudioSchedule.Cue) -> String {
         cue.endsWork ? endWorkKey : cue.phrase
@@ -548,8 +556,8 @@ enum CountdownBeepAudio {
 
     static func buffers() -> [String: [AVAudioPCMBuffer]]? {
         guard let tick = tone(frequency: 880, duration: 0.070),
-              let start = tone(frequency: 1175, duration: 0.150),
-              let finish = tone(frequency: 660, duration: 0.150) else {
+              let start = tone(frequency: 1175, duration: boundaryDuration),
+              let finish = tone(frequency: 660, duration: boundaryDuration) else {
             return nil
         }
         return ["3": [tick], "2": [tick], "1": [start], endWorkKey: [finish]]

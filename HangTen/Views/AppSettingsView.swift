@@ -6,6 +6,7 @@ private struct SettingsSegmentedControl<Choice: Equatable>: UIViewRepresentable 
     @Binding var selection: Choice
     let label: KeyPath<Choice, String>
     let accessibilityIdentifier: String
+    let accessibilityLabel: String
 
     func makeUIView(context: Context) -> UISegmentedControl {
         let control = UISegmentedControl(items: choices.map { $0[keyPath: label] })
@@ -13,6 +14,7 @@ private struct SettingsSegmentedControl<Choice: Equatable>: UIViewRepresentable 
         control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
         control.setTitleTextAttributes([.foregroundColor: UIColor(Color.hangInk)], for: .normal)
         control.accessibilityIdentifier = accessibilityIdentifier
+        control.accessibilityLabel = self.accessibilityLabel
         control.addAction(
             UIAction { [choices, selection = $selection] action in
                 guard let control = action.sender as? UISegmentedControl,
@@ -117,7 +119,8 @@ struct AppSettingsView: View {
                     choices: WorkoutLoadAdjustmentDisplayUnit.allCases,
                     selection: $motherboardSettingsStore.loadAdjustmentUnit,
                     label: \.label,
-                    accessibilityIdentifier: "settings.loadAdjustmentUnit"
+                    accessibilityIdentifier: "settings.loadAdjustmentUnit",
+                    accessibilityLabel: "Weight unit"
                 )
                 .frame(maxWidth: .infinity)
             }
@@ -130,7 +133,8 @@ struct AppSettingsView: View {
                     choices: MotherboardForceUnit.allCases,
                     selection: $motherboardSettingsStore.forceUnit,
                     label: \.label,
-                    accessibilityIdentifier: "settings.forceUnit"
+                    accessibilityIdentifier: "settings.forceUnit",
+                    accessibilityLabel: "Force unit"
                 )
                 .frame(maxWidth: .infinity)
             }
@@ -147,7 +151,8 @@ struct AppSettingsView: View {
                 choices: WorkoutCountdownSound.allCases,
                 selection: $countdownSound,
                 label: \.label,
-                accessibilityIdentifier: "settings.countdownSound"
+                accessibilityIdentifier: "settings.countdownSound",
+                accessibilityLabel: "Countdown sound"
             )
             .frame(maxWidth: .infinity)
             Text("Other workout cues still use voice.")

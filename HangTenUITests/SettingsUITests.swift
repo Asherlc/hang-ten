@@ -10,8 +10,12 @@ final class SettingsUITests: XCTestCase {
         settings.tap()
 
         XCTAssertTrue(app.staticTexts["UNITS"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.segmentedControls["settings.forceUnit"].exists)
-        XCTAssertTrue(app.segmentedControls["settings.loadAdjustmentUnit"].exists)
+        let forceUnit = app.segmentedControls["settings.forceUnit"]
+        let weightUnit = app.segmentedControls["settings.loadAdjustmentUnit"]
+        XCTAssertTrue(forceUnit.exists)
+        XCTAssertEqual(forceUnit.label, "Force unit")
+        XCTAssertTrue(weightUnit.exists)
+        XCTAssertEqual(weightUnit.label, "Weight unit")
 
         app.buttons["settings.sensor"].tap()
         XCTAssertTrue(app.navigationBars["Sensor settings"].waitForExistence(timeout: 5))
@@ -26,6 +30,7 @@ final class SettingsUITests: XCTestCase {
 
         let control = app.segmentedControls["settings.countdownSound"]
         XCTAssertTrue(control.waitForExistence(timeout: 15))
+        XCTAssertEqual(control.label, "Countdown sound")
 
         let voice = control.buttons["Voice"]
         let beeps = control.buttons["Beeps"]

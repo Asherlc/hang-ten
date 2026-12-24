@@ -245,7 +245,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     private let logger = Logger(subsystem: "com.hangten.training", category: "WorkoutAudio")
     private var configuredAudioSession = false
     private(set) var countdownSound: WorkoutCountdownSound
-    private var ownsCountdownSchedule = false
+    private var ownedCountdownPhaseEndUptime: TimeInterval?
     private var countdownPreparationGeneration = 0
     private var pendingCountdownRequest: PendingCountdownRequest?
     private var pendingCountdownRequestResult: Bool?
@@ -392,7 +392,15 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         _ schedule: CountdownAudioSchedule,
         startUptime: TimeInterval
     ) -> Bool {
-        guard !ownsCountdownSchedule else { return false }
+        if let ownedCountdownPhaseEndUptime {
+            guard countdownSound == .beeps,
+                  startUptime >= ownedCountdownPhaseEndUptime,
+                  !schedule.cues.isEmpty,
+                  pendingCountdownRequest == nil else { return false }
+            pendingCountdownRequestResult = nil
+            pendingCountdownRequest = PendingCountdownRequest(schedule: schedule, startUptime: startUptime)
+            return true
+        }
 
         switch countdownPreparationState {
         case .ready:
@@ -416,7 +424,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         _ schedule: CountdownAudioSchedule,
         startUptime: TimeInterval
     ) -> Bool {
-        guard !ownsCountdownSchedule,
+        guard ownedCountdownPhaseEndUptime == nil,
               countdownPreparationState == .ready,
               let countdownScheduler else { return false }
 
@@ -434,7 +442,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
             return false
         }
 
-        ownsCountdownSchedule = true
+        ownedCountdownPhaseEndUptime = startUptime + schedule.endOffset
         let sequenceEndUptime = startUptime + playbackSchedule.endOffset
         countdownCompletionScheduler.schedule(atUptime: sequenceEndUptime) { [weak self] in
             self?.finishOwnedCountdownSchedule()
@@ -457,7 +465,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         deactivationRetryTask?.cancel()
         deactivationRetryTask = nil
         countdownScheduler?.stop()
-        ownsCountdownSchedule = false
+        ownedCountdownPhaseEndUptime = nil
         if countdownPreparationState == .preparing {
             countdownPreparationGeneration += 1
         }
@@ -488,10 +496,10 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     }
 
     private func cancelOwnedCountdownSchedule() {
-        guard ownsCountdownSchedule else { return }
+        guard ownedCountdownPhaseEndUptime != nil else { return }
         countdownCompletionScheduler.cancel()
         countdownScheduler?.stop()
-        ownsCountdownSchedule = false
+        ownedCountdownPhaseEndUptime = nil
         countdownPreparationState = .idle
     }
 
@@ -500,11 +508,14 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     }
 
     private func finishOwnedCountdownSchedule() {
-        guard ownsCountdownSchedule else { return }
+        guard ownedCountdownPhaseEndUptime != nil else { return }
         countdownScheduler?.stop()
-        ownsCountdownSchedule = false
+        ownedCountdownPhaseEndUptime = nil
         deactivateAudioSessionIfSpeechStopped()
         countdownPreparationState = .idle
+        if pendingCountdownRequest != nil {
+            beginCountdownPrewarm()
+        }
     }
 
     private func beginCountdownPrewarm() {

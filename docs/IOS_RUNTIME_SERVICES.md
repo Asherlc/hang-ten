@@ -318,6 +318,10 @@ falls back to Apple's PCM speech renderer with bounded retries for empty renders
 Beeps sound at 2, 1 and 0 seconds remaining. Two matching ticks precede a lower
 tone when work ends or a higher tone before a start or at the end of rest.
 Playback stays active for another 0.2 seconds so the final tone can finish.
+Overlapping boundary tones coalesce to the later phase end, and a tick that
+would overlap a boundary tone is omitted. During the final tone tail, the coach
+accepts one later beep phase and starts it at its original scheduled anchor
+when the current schedule completes. Duplicates and voice requests are rejected.
 Failed preparation leaves numeric cues silent. Nonnumeric cues use normal speech
 synthesis in both modes, and the workout speaker control mutes all cues.
 

@@ -2517,6 +2517,22 @@ final class CountdownAudioSchedulerTests: XCTestCase {
 }
 
 final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
+    func testFractionalBeepsKeepExactOffsetsAndScheduleWithRealBuffers() {
+        let playback = RecordingCountdownAudioBufferPlayback()
+        let backend = CountdownAudioBufferSchedulingBackend(
+            buffersForSchedule: { _ in CountdownBeepAudio.buffers() },
+            playback: playback,
+            currentHostTime: { 0 },
+            bufferKey: CountdownBeepAudio.bufferKey(for:)
+        )
+        let schedule = CountdownAudioSchedule(remainingFrom: "3")
+            .appendingShortIntervals([.init(duration: 2.1, endsWork: true)], startingAt: 3)
+            .forBeeps()
+
+        XCTAssertEqual(schedule.cues.map(\.offset), [1, 2, 3, 4.1, 5.1])
+        XCTAssertTrue(backend.schedule(schedule, startHostTime: AVAudioTime.hostTime(forSeconds: 100)))
+    }
+
     func testPastAnchorAllowsUpcomingBeep() {
         let playback = RecordingCountdownAudioBufferPlayback()
         let backend = CountdownAudioBufferSchedulingBackend(
@@ -2764,6 +2780,16 @@ final class CountdownAudioBufferSchedulingBackendTests: XCTestCase {
 }
 
 final class CountdownBeepAudioTests: XCTestCase {
+    func testCloseBoundaryTonesCoalesceToLaterPhaseEnd() {
+        let schedule = CountdownAudioSchedule(remainingFrom: "3")
+            .appendingShortIntervals([.init(duration: 0.1, endsWork: true)], startingAt: 3)
+            .forBeeps()
+
+        XCTAssertEqual(schedule.cues.map(\.phrase), ["3", "2", "1"])
+        XCTAssertEqual(schedule.cues.last?.endsWork, true)
+        XCTAssertEqual(schedule.cues.map(\.offset), [1, 2, 3.1])
+    }
+
     func testMatchingTicksAndDistinctFinalBeeps() throws {
         let buffers = try XCTUnwrap(CountdownBeepAudio.buffers())
         let ready = CountdownAudioSchedule(remainingFrom: "3")
@@ -3022,6 +3048,51 @@ final class WorkoutAudioSessionConfigurationTests: XCTestCase {
 
 @MainActor
 final class WorkoutAudioCoachTests: XCTestCase {
+    func testBeepsQueueOneNewPhaseDuringTailAndStartAtOriginalAnchor() throws {
+        let scheduler = RecordingCountdownAudioScheduler()
+        let completion = RecordingWorkoutCountdownCompletionScheduler()
+        let coach = WorkoutAudioCoach(
+            synthesizer: RecordingWorkoutSpeechSynthesizer(),
+            audioSession: RecordingWorkoutAudioSession(),
+            countdownSound: .beeps,
+            countdownSchedulerFactory: { _ in scheduler },
+            countdownCompletionScheduler: completion
+        )
+        coach.prepareCountdownAudio()
+
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 100))
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 103.1))
+        XCTAssertFalse(coach.startCountdown(remainingFrom: "3", startUptime: 103.1))
+        XCTAssertEqual(scheduler.startedSequences, [["3", "2", "1"]])
+
+        completion.complete()
+
+        XCTAssertEqual(scheduler.startedSequences, [["3", "2", "1"], ["3", "2", "1"]])
+        XCTAssertEqual(scheduler.startedOffsets, [[1, 2, 3], [1, 2, 3]])
+        XCTAssertEqual(try XCTUnwrap(completion.scheduledUptime), 106.3, accuracy: 0.000001)
+    }
+
+    func testStopCancelsQueuedBeepPhase() {
+        let scheduler = RecordingCountdownAudioScheduler()
+        let completion = RecordingWorkoutCountdownCompletionScheduler()
+        let coach = WorkoutAudioCoach(
+            synthesizer: RecordingWorkoutSpeechSynthesizer(),
+            audioSession: RecordingWorkoutAudioSession(),
+            countdownSound: .beeps,
+            countdownSchedulerFactory: { _ in scheduler },
+            countdownCompletionScheduler: completion
+        )
+        coach.prepareCountdownAudio()
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 100))
+        XCTAssertTrue(coach.startCountdown(remainingFrom: "3", startUptime: 103.1))
+
+        coach.stop()
+        completion.complete()
+
+        XCTAssertEqual(scheduler.startedSequences, [["3", "2", "1"]])
+        XCTAssertNil(completion.scheduledUptime)
+    }
+
     func testBeepsStartAtSlotEndsAndStopAfterTheLastTone() throws {
         let scheduler = RecordingCountdownAudioScheduler()
         let completion = RecordingWorkoutCountdownCompletionScheduler()
