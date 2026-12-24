@@ -10,6 +10,126 @@ final class AppStoreTests: XCTestCase {
 
     deinit {}
 
+    func testPreparedPlanKeepsManualStepsDropsZeroDurationAndRenumbers() {
+        let plan = TrainingPlan(
+            id: "fixture.prepared", title: "Fixture", subtitle: "", level: "",
+            sourceLabel: "Fixture", sourceURL: nil, provenance: .adapted, boardID: nil,
+            steps: [
+                WorkoutStep(id: "skip", number: 8, title: "Skip", instruction: "", accessory: "",
+                            duration: 0, phase: .rest, targets: []),
+                WorkoutStep(id: "manual", number: 9, title: "Manual", instruction: "", accessory: "",
+                            duration: 30, phase: .hang, targets: [],
+                            segments: [WorkoutSegment(kind: .work, target: nil, timing: .stopwatch, duration: nil)])
+            ]
+        )
+
+        let prepared = plan.prepared(on: BoardCatalog.defaultBoard)
+
+        XCTAssertEqual(prepared.steps.map(\.id), ["manual"])
+        XCTAssertEqual(prepared.steps.map(\.number), [1])
+        XCTAssertEqual(prepared.steps[0].segments[0].timing, .stopwatch)
+        XCTAssertEqual(plan.steps.count, 2)
+    }
+
+    func testPreparedThreeFingerPocketChoiceAppliesAcrossRepeatedStepsAndRecordsDepth() throws {
+        let board = BoardCatalog.defaultBoard
+        let target = HoldTarget.feature(.threeFingerPocket)
+        let steps = ["first", "second"].enumerated().map { index, id in
+            WorkoutStep(
+                id: id, number: index + 1, title: "Pocket", instruction: "Three-finger pocket",
+                accessory: "", duration: 10, phase: .hang, targets: [target],
+                segments: [WorkoutSegment(kind: .work, target: target, timing: .fixed, duration: 10)]
+            )
+        }
+        let plan = TrainingPlan(id: "fixture.pockets", title: "Pockets", subtitle: "", level: "",
+                                sourceLabel: "Fixture", sourceURL: nil, provenance: .adapted,
+                                boardID: nil, steps: steps)
+        let group = try XCTUnwrap(plan.holdAssignmentGroups(on: board).first { $0.id == "feature:threeFingerPocket" })
+        XCTAssertGreaterThanOrEqual(group.choices.count, 2)
+        let selected = group.choices[1]
+        let prepared = plan.prepared(on: board, selections: [group.id: 1])
+
+        XCTAssertEqual(prepared.steps.flatMap(\.targets).map(\.holdIDs), [selected.holdIDs, selected.holdIDs])
+        XCTAssertEqual(prepared.steps.flatMap(\.segments).flatMap(\.targets).map(\.holdIDs),
+                       [selected.holdIDs, selected.holdIDs])
+        let recorded = try WorkoutActivityRecorder().segments(for: prepared, on: board)
+        XCTAssertEqual(recorded.count, 2)
+        XCTAssertTrue(recorded.allSatisfy { $0.sizeMillimeters != nil })
+        XCTAssertEqual(plan.steps.flatMap(\.targets).map(\.holdIDs), [[], []])
+        XCTAssertEqual(plan.steps.flatMap(\.segments).flatMap(\.targets).map(\.holdIDs), [[], []])
+    }
+
+    func testPreparedAdvancedFlatEdgeFallbackShowsUsingCue() throws {
+        let plan = try XCTUnwrap(PlanCatalog.plan(id: "metolius.generic-ten-minute.advanced"))
+        let sourceStep = try XCTUnwrap(plan.steps.first { step in
+            step.targets.contains { $0.feature == .fourFingerFlatEdge }
+        })
+        let prepared = plan.prepared(on: BoardCatalog.defaultBoard)
+        let fallbackStep = try XCTUnwrap(prepared.steps.first { $0.id == sourceStep.id })
+
+        XCTAssertTrue(fallbackStep.accessory.contains("Using "))
+        XCTAssertTrue(fallbackStep.accessory.contains("substitute"))
+    }
+
+    func testPreparedF100KeepsSelected29MillimeterEdgeHandSpecific() throws {
+        let plan = try XCTUnwrap(PlanCatalog.plan(id: "research.force-feedback-f100"))
+        let board = BoardCatalog.defaultBoard
+        let prepared = plan.prepared(on: board, selections: ["prescription:12 mm edge": 1])
+        let workSteps = prepared.steps.filter { $0.phase == .hang }
+
+        XCTAssertFalse(workSteps.isEmpty)
+        for step in workSteps {
+            let targetIDs = try XCTUnwrap(step.targets.first?.holdIDs)
+            let holds = board.holds.filter { targetIDs.contains($0.id) }
+            XCTAssertEqual(holds.count, 1, step.id)
+            XCTAssertEqual(holds.first?.sizeMillimeters, 29, step.id)
+            let expectedHand = step.id.hasSuffix("-right") ? "right" : "left"
+            XCTAssertTrue(holds[0].id.localizedCaseInsensitiveContains(expectedHand), step.id)
+        }
+        for pair in stride(from: 0, to: workSteps.count, by: 2) {
+            let right = try XCTUnwrap(workSteps[pair].targets.first?.holdIDs.first)
+            let left = try XCTUnwrap(workSteps[pair + 1].targets.first?.holdIDs.first)
+            XCTAssertNotEqual(right, left)
+        }
+    }
+
+    func testSetupChoicesPrepareREIAndHoopersPlansWithoutChangingCatalogPlans() throws {
+        let rei = try XCTUnwrap(PlanCatalog.plan(id: "rei.hangboard-sample-workout"))
+        let wall = rei.configuredForSetup(
+            reiWarmupID: "rei-warmup-wall", hooperRound4Count: 3, hooperRound5Count: 0
+        )
+        let board = rei.configuredForSetup(
+            reiWarmupID: "rei-warmup-board", hooperRound4Count: 3, hooperRound5Count: 0
+        )
+        XCTAssertEqual(wall.steps.first?.id, "rei-warmup-wall")
+        XCTAssertEqual(board.steps.first?.id, "rei-warmup-board")
+        XCTAssertEqual(rei.steps.count, wall.steps.count + 1)
+        XCTAssertEqual(rei.steps.map(\.id).sorted(), (wall.steps + [board.steps[0]]).map(\.id).sorted())
+
+        let hoopers = try XCTUnwrap(PlanCatalog.plan(id: "hoopers-beta.introductory-home-hangboard"))
+        let threeRounds = hoopers.configuredForSetup(
+            reiWarmupID: "rei-warmup-wall", hooperRound4Count: 3, hooperRound5Count: 0
+        )
+        let fourRounds = hoopers.configuredForSetup(
+            reiWarmupID: "rei-warmup-wall", hooperRound4Count: 4, hooperRound5Count: 0
+        )
+        XCTAssertEqual(fourRounds.steps.count, threeRounds.steps.count + 2)
+        XCTAssertFalse(threeRounds.steps.contains { $0.id.hasPrefix("hoopers-intro-round-5-set-") })
+
+        for count in [0, 2, 4] {
+            let configured = hoopers.configuredForSetup(
+                reiWarmupID: "rei-warmup-wall", hooperRound4Count: 3, hooperRound5Count: count
+            )
+            let pairedSteps = configured.steps.filter { $0.id.hasPrefix("hoopers-intro-round-5-set-") }
+            XCTAssertEqual(pairedSteps.count, count * 2)
+            XCTAssertEqual(configured.steps.map(\.number), Array(1...configured.steps.count))
+            XCTAssertTrue(pairedSteps.allSatisfy { $0.id.contains("pull-ups") || $0.id.contains("hollow") })
+            let prepared = configured.prepared(on: BoardCatalog.defaultBoard)
+            XCTAssertFalse(prepared.steps.contains { $0.id.hasPrefix("hoopers-intro-round-5-set-") })
+            XCTAssertEqual(hoopers.steps.map(\.id), try XCTUnwrap(PlanCatalog.plan(id: hoopers.id)).steps.map(\.id))
+        }
+    }
+
     func testSelectingBoardUpdatesSelectionAndEmitsOnlyBoardFamily() {
         let telemetry = RecordingTelemetry()
         let store = AppStore(

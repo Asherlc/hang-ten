@@ -46,10 +46,20 @@ final class BoardSourceBoundaryTests: XCTestCase {
 
             for step in plan.steps {
                 for target in step.targets {
-                    XCTAssertFalse(
-                        BoardTargetResolver.resolveHoldIDs(for: target, on: board).isEmpty,
-                        "Expected target in \(plan.id)/\(step.id) to resolve on \(board.id)."
-                    )
+                    if plan.id == LegacyPlanSeedCatalog.reiHangboardSample.id,
+                       target.prescription?.feature == .mediumPinch,
+                       !board.holds.contains(where: { $0.features?.contains(.mediumPinch) == true }) {
+                        XCTAssertEqual(
+                            BoardTargetResolver.choices(for: target, on: board),
+                            [.init(holdIDs: [], label: "External pinch block", isSubstitution: true)]
+                        )
+                        XCTAssertTrue(BoardTargetResolver.resolveHoldIDs(for: target, on: board).isEmpty)
+                    } else {
+                        XCTAssertFalse(
+                            BoardTargetResolver.resolveHoldIDs(for: target, on: board).isEmpty,
+                            "Expected target in \(plan.id)/\(step.id) to resolve on \(board.id)."
+                        )
+                    }
                 }
             }
         }

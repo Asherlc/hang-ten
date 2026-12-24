@@ -106,6 +106,25 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         XCTAssertNil(store.customDefinition(for: duplicate.id))
     }
 
+    func testBuiltInGenericDuplicatesRetainValidTimedSteps() throws {
+        let (suiteName, defaults) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let store = AppStore(defaults: defaults)
+
+        for id in ["rei.hangboard-sample-workout", "metolius.generic-ten-minute.advanced", "hoopers-beta.introductory-home-hangboard"] {
+            let source = try XCTUnwrap(store.plans.first { $0.id == id })
+            let duplicate = try store.duplicateRoutine(source)
+            let draft = CustomRoutineDraft(duplicate: duplicate)
+            let definition = draft.definition()
+
+            XCTAssertEqual(draft.targetMode, .generic, id)
+            XCTAssertFalse(draft.steps.isEmpty, id)
+            XCTAssertEqual(draft.steps.map(\.duration), source.steps.filter { $0.duration > 0 }.map(\.duration), id)
+            XCTAssertTrue(CustomRoutineValidator.issues(for: definition, availableBoards: BoardCatalog.all).isEmpty, id)
+            XCTAssertNil(store.customDefinition(for: duplicate.id), id)
+        }
+    }
+
     func testPlanDetailDuplicateUsesCurrentPlanAfterStoredEdit() throws {
         let (suiteName, defaults) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }

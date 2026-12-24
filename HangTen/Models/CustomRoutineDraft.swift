@@ -212,6 +212,7 @@ struct CustomRoutineDraft: Equatable {
     private static func stepDefinition(from step: CustomRoutineStepDraft) -> WorkoutStepDefinition {
         let timing: WorkoutSegmentTiming = step.isRest ? .fixed : step.timing
         let targets = step.isRest ? [] : step.targets
+        let untargetedConditioning = step.phase == .conditioning && step.duration > 0 && targets.isEmpty
         let segmentDuration: TimeInterval? = timing == .fixed ? step.duration : nil
         let segment = WorkoutSegmentDefinition(
             kind: step.isRest ? .rest : .work,
@@ -227,7 +228,7 @@ struct CustomRoutineDraft: Equatable {
             duration: step.duration,
             phase: step.phase,
             targets: targets,
-            segments: [segment],
+            segments: untargetedConditioning ? [] : [segment],
             activeDuration: step.activeDuration
         )
     }
@@ -251,7 +252,7 @@ struct CustomRoutineDraft: Equatable {
         case .generic:
             return targets.filter { target in
                 switch target {
-                case .kind, .feature:
+                case .kind, .feature, .prescribed:
                     true
                 default:
                     false

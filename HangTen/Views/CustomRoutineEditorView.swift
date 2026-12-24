@@ -326,6 +326,9 @@ private struct CustomRoutineStepEditor: View {
         } else {
             Picker("Target", selection: genericTargetBinding) {
                 Text("Choose target").tag(GenericTargetChoice?.none)
+                if case let .prescribed(value)? = step.targets.first {
+                    Text(value.label).tag(Optional(GenericTargetChoice.prescribed(value)))
+                }
                 Section("Hold kind") {
                     ForEach(HoldKind.allCases) { kind in
                         Text(kind.label).tag(Optional(GenericTargetChoice.kind(kind)))
@@ -350,6 +353,8 @@ private struct CustomRoutineStepEditor: View {
                     return .kind(kind)
                 case let .feature(feature, _):
                     return .feature(feature)
+                case let .prescribed(value):
+                    return .prescribed(value)
                 default:
                     return nil
                 }
@@ -374,6 +379,7 @@ private struct CustomRoutineStepEditor: View {
 private enum GenericTargetChoice: Hashable {
     case kind(HoldKind)
     case feature(HoldFeature)
+    case prescribed(HoldPrescription)
 
     var target: WorkoutTargetDefinition {
         switch self {
@@ -381,6 +387,8 @@ private enum GenericTargetChoice: Hashable {
             .kind(kind)
         case let .feature(feature):
             .feature(feature, fallbacks: [])
+        case let .prescribed(value):
+            .prescribed(value)
         }
     }
 }

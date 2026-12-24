@@ -194,7 +194,16 @@ struct HomeView: View {
             }
 			.navigationDestination(isPresented: $showsWorkoutReview) {
 				if let plan = reviewPlan {
-					WorkoutView(plan: plan)
+					if plan.isReference {
+						PlanDetailView(plan: plan)
+					} else {
+						let configuredPlan = plan.configuredForSetup(
+							reiWarmupID: "rei-warmup-wall",
+							hooperRound4Count: 3,
+							hooperRound5Count: 0
+						)
+						WorkoutView(plan: configuredPlan.prepared(on: store.board(for: plan)))
+					}
 				} else {
 					noCompatiblePlan
 				}
@@ -830,9 +839,14 @@ struct PlanDetailView: View {
     @State private var isShowingEditor = false
     @State private var isShowingDeleteConfirmation = false
     @State private var lifecycleError: String?
+    @State private var holdSelections: [String: Int] = [:]
+    @State private var reiWarmupID = "rei-warmup-wall"
+    @State private var hooperRound4Count = 3
+    @State private var hooperRound5Count = 0
 
     private var currentPlan: TrainingPlan {
-        store.plans.first(where: { $0.id == plan.id }) ?? plan
+        guard store.isCustom(plan) else { return plan }
+        return store.plans.first(where: { $0.id == plan.id }) ?? plan
     }
 
     @MainActor
@@ -848,8 +862,27 @@ struct PlanDetailView: View {
         store.board(for: currentPlan)
     }
 
+    private var preparedPlan: TrainingPlan {
+        setupPlan.prepared(on: board, selections: holdSelections)
+    }
+
+    private var setupPlan: TrainingPlan {
+        currentPlan.configuredForSetup(
+            reiWarmupID: reiWarmupID,
+            hooperRound4Count: hooperRound4Count,
+            hooperRound5Count: hooperRound5Count
+        )
+    }
+
+    private var holdAssignmentGroups: [PlanHoldAssignmentGroup] {
+        guard !currentPlan.isReference, currentPlan.boardID == nil, !store.isCustom(currentPlan) else {
+            return []
+        }
+        return currentPlan.holdAssignmentGroups(on: board)
+    }
+
     private var firstStepHoldIDs: Set<String> {
-        guard let firstStep = currentPlan.steps.first else { return [] }
+        guard let firstStep = preparedPlan.steps.first else { return [] }
         return store.holdIDs(for: firstStep, on: board)
     }
 
@@ -859,7 +892,7 @@ struct PlanDetailView: View {
 
     private var firstStepHoldCue: WorkoutHoldCue? {
         WorkoutHoldCuePolicy.resolve(
-            step: currentPlan.steps.first,
+            step: preparedPlan.steps.first,
             hold: firstStepHold,
             on: board
         )
@@ -869,7 +902,7 @@ struct PlanDetailView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 21) {
                 titleBlock
-                boardPreview
+                if !currentPlan.isReference { boardPreview }
                 stepsCard
                 sourceCard
                 safetyNote
@@ -883,18 +916,22 @@ struct PlanDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Duplicate", action: duplicateRoutine)
-                    if store.isCustom(plan) {
-                        Button("Edit", action: editRoutine)
-                        Button("Delete", role: .destructive) {
-                            isShowingDeleteConfirmation = true
+                if !currentPlan.isReference || store.isCustom(plan) {
+                    Menu {
+                        if !currentPlan.isReference {
+                            Button("Duplicate", action: duplicateRoutine)
                         }
+                        if store.isCustom(plan) {
+                            Button("Edit", action: editRoutine)
+                            Button("Delete", role: .destructive) {
+                                isShowingDeleteConfirmation = true
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityIdentifier("customRoutine.actions")
                 }
-                .accessibilityIdentifier("customRoutine.actions")
             }
         }
         .sheet(isPresented: $isShowingEditor) {
@@ -932,7 +969,7 @@ struct PlanDetailView: View {
                     fill: Color.hangGreen.opacity(0.16)
                 )
                 Spacer()
-                Label(currentPlan.durationLabel, systemImage: "timer")
+                Label(setupPlan.durationLabel, systemImage: currentPlan.isReference ? "book" : "timer")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.hangMuted)
             }
@@ -944,22 +981,107 @@ struct PlanDetailView: View {
                 .foregroundStyle(Color.hangMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
-            NavigationLink(destination: WorkoutView(plan: currentPlan, startsImmediately: true)) {
-                HStack {
-                    Image(systemName: "play.fill")
-                    Text("Start routine")
-                    Spacer()
-                    Text(currentPlan.durationLabel)
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                }
-                .font(.system(size: 16, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.hangInk)
-                .padding(.horizontal, 17)
-                .padding(.vertical, 15)
-                .background(Color.hangGreen, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            setupOptions
+
+            if !holdAssignmentGroups.isEmpty {
+                holdAssignments
             }
-            .buttonStyle(.plain)
+
+            if !currentPlan.isReference {
+                NavigationLink(destination: WorkoutView(plan: preparedPlan, startsImmediately: true)) {
+                    HStack {
+                        Image(systemName: "play.fill")
+                        Text("Start routine")
+                        Spacer()
+                        Text(setupPlan.durationLabel)
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                    }
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.hangInk)
+                    .padding(.horizontal, 17)
+                    .padding(.vertical, 15)
+                    .background(Color.hangGreen, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
         }
+    }
+
+    @ViewBuilder
+    private var setupOptions: some View {
+        if currentPlan.id == "rei.hangboard-sample-workout" {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Warm-up")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.hangMuted)
+                Picker("Warm-up", selection: $reiWarmupID) {
+                    Text("Easy climbing or traverse").tag("rei-warmup-wall")
+                    Text("Big-hold hangs and pull-ups").tag("rei-warmup-board")
+                }
+                Text("Complete this untimed warm-up before starting the timer.")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.hangMuted)
+            }
+            .padding(12)
+            .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        } else if currentPlan.id == "hoopers-beta.introductory-home-hangboard" {
+            VStack(alignment: .leading, spacing: 6) {
+                Stepper("Round 4 sets: \(hooperRound4Count)", value: $hooperRound4Count, in: 3...4)
+                Text("Round 5 paired sets")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.hangMuted)
+                Picker("Round 5 paired sets", selection: $hooperRound5Count) {
+                    Text("0 · skip").tag(0)
+                    Text("2 sets").tag(2)
+                    Text("3 sets").tag(3)
+                    Text("4 sets").tag(4)
+                }
+                Text("Round 5 is untimed and follows the timer.")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.hangMuted)
+            }
+            .padding(12)
+            .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+
+    private var holdAssignments: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(holdAssignmentGroups, id: \.id) { group in
+                let selectedIndex = min(holdSelections[group.id] ?? 0, max(group.choices.count - 1, 0))
+                let choice = group.choices[selectedIndex]
+                HStack(alignment: .center, spacing: 8) {
+                    Text(group.sourceLabel)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.hangMuted)
+                    Spacer(minLength: 4)
+                    if group.choices.count > 1 {
+                        Picker(group.sourceLabel, selection: Binding(
+                            get: { holdSelections[group.id] ?? 0 },
+                            set: { holdSelections[group.id] = $0 }
+                        )) {
+                            ForEach(Array(group.choices.enumerated()), id: \.offset) { index, option in
+                                Text(option.label)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .tag(index)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(Color.hangGreenDark)
+                    } else {
+                        Text(choice.label)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.hangInk)
+                    }
+                }
+                .frame(minHeight: 44, alignment: .center)
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .padding(12)
+        .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var boardPreview: some View {
@@ -976,7 +1098,8 @@ struct PlanDetailView: View {
                 GripDiagramView(
                     hold: firstStepHoldCue.hold,
                     gripType: firstStepHoldCue.gripType,
-                    fingerConfiguration: firstStepHoldCue.fingerConfiguration
+                    fingerConfiguration: firstStepHoldCue.fingerConfiguration,
+                    hand: firstStepHoldCue.hand
                 )
             }
 			if store.usesFallbackMapping(currentPlan, on: board) {
@@ -990,18 +1113,19 @@ struct PlanDetailView: View {
     }
 
     private var stepsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let steps = setupPlan.steps
+        return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 SectionLabel(title: "Session flow")
                 Spacer()
-                Text("\(currentPlan.steps.count) cues")
+                Text("\(steps.count) cues")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.hangMuted)
             }
             .padding(.bottom, 14)
 
-            ForEach(Array(currentPlan.steps.enumerated()), id: \.element.id) { index, step in
-                StepRow(step: step, isLast: index == currentPlan.steps.count - 1)
+            ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                StepRow(step: step, isLast: index == steps.count - 1)
             }
 
         }
@@ -1151,9 +1275,11 @@ private struct StepRow: View {
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.hangInk)
                     Spacer()
-                    Text(step.durationLabel)
+                    if step.duration > 0 {
+                        Text(step.durationLabel)
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.hangMuted)
+                    }
                 }
                 ForEach(
                     Array(
@@ -1537,6 +1663,7 @@ struct WorkoutView: View {
 	    @State private var recorder = MotherboardWorkoutRecorder()
 	    @State private var completedSession: WorkoutSessionRecord?
 	    @State private var summarySession: WorkoutSessionRecord?
+	@State private var omittedF80StepIDs: Set<String> = []
     @State private var didSaveSession = false
     @State private var didInterruptRecorder = false
     @State private var showsWorkoutPreparation = false
@@ -1831,7 +1958,8 @@ struct WorkoutView: View {
 					GripDiagramView(
 						hold: holdCue.hold,
 						gripType: holdCue.gripType,
-						fingerConfiguration: holdCue.fingerConfiguration
+						fingerConfiguration: holdCue.fingerConfiguration,
+						hand: holdCue.hand
 					)
 				}
 				cueCard(
@@ -1952,11 +2080,13 @@ struct WorkoutView: View {
 				isComplete: isComplete,
 				isSkipCountdown: isSkipCountdown
 			) {
-				GripHandCueCard(
-					posture: holdCue.gripType,
-					fingerConfiguration: holdCue.fingerConfiguration,
-					side: side
-				)
+				if holdCue.hand == nil || holdCue.hand == side {
+					GripHandCueCard(
+						posture: holdCue.gripType,
+						fingerConfiguration: holdCue.fingerConfiguration,
+						side: side
+					)
+				}
 			}
 		}
 		.frame(width: LandscapeLayout.sideCueSlotWidth)
@@ -2175,6 +2305,16 @@ struct WorkoutView: View {
                 stopwatchControl(for: key, at: monotonicTime)
             }
 
+            if plan.id == F80SetEndPolicy.planID, !isComplete, step.id.contains("-rep-") {
+                Button("End set") {
+                    endF80Set(step: step)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.hangGreenDark)
+                .disabled(!canNavigate)
+                .accessibilityIdentifier("workout.endSet")
+            }
+
             Button {
                 skipCurrentStep()
             } label: {
@@ -2385,7 +2525,7 @@ struct WorkoutView: View {
 		let completedMeasurements = Dictionary(
 			uniqueKeysWithValues: recorder.finish(at: plan.duration).map { ($0.stepID, $0) }
 		)
-		let steps = plan.steps.map { step in
+		let steps = plan.steps.filter { !omittedF80StepIDs.contains($0.id) }.map { step in
 			completedMeasurements[step.id] ?? WorkoutStepMeasurement(
 				stepID: step.id,
 				plannedActiveDuration: step.activeDuration,
@@ -2440,7 +2580,7 @@ struct WorkoutView: View {
 		guard !didSaveSession, completedSession?.id == session.id else { return }
 		didSaveSession = true
 		store.markSessionComplete(
-			plan,
+			planWithOmittedF80Steps,
 			board: board,
 			stopwatchDurations: completedStopwatchDurations,
 			startDate: session.startDate,
@@ -2531,6 +2671,23 @@ struct WorkoutView: View {
             audioCoach.stop()
         }
     }
+
+	private var planWithOmittedF80Steps: TrainingPlan {
+		TrainingPlan(id: plan.id, title: plan.title, subtitle: plan.subtitle, level: plan.level,
+		             sourceLabel: plan.sourceLabel, sourceURL: plan.sourceURL, provenance: plan.provenance,
+		             boardID: plan.boardID, steps: plan.steps.filter { !omittedF80StepIDs.contains($0.id) })
+	}
+
+	private func endF80Set(step: WorkoutStep) {
+		guard plan.id == F80SetEndPolicy.planID else { return }
+		guard let target = F80SetEndPolicy.endTarget(steps: plan.steps, currentRepStepID: step.id, timeline: timeline) else { return }
+		let monotonicTime = WorkoutClock.monotonicTime
+		guard canNavigate(at: monotonicTime) else { return }
+		finalizeCurrentStopwatch(at: monotonicTime)
+		recorder.interrupt(at: currentElapsed(at: monotonicTime))
+		omittedF80StepIDs.formUnion(target.omittedStepIDs)
+		seek(to: target.elapsed, at: monotonicTime)
+	}
 
 	private func stepStartElapsed(at elapsed: TimeInterval) -> TimeInterval {
 		var cursor: TimeInterval = 0

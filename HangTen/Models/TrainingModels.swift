@@ -460,6 +460,11 @@ struct HoldTarget: Hashable {
     let kind: HoldKind?
     let feature: HoldFeature?
     let fallbackFeatures: [HoldFeature]
+    var prescription: HoldPrescription? = nil
+
+    static func prescribed(_ value: HoldPrescription) -> HoldTarget {
+        HoldTarget(holdIDs: [], kind: value.kind, feature: value.feature, fallbackFeatures: [], prescription: value)
+    }
 
     static func ids(_ holdIDs: String...) -> HoldTarget {
         HoldTarget(holdIDs: holdIDs, kind: nil, feature: nil, fallbackFeatures: [])
@@ -483,6 +488,27 @@ struct HoldTarget: Hashable {
             feature: feature,
             fallbackFeatures: fallbackFeatures
         )
+    }
+}
+
+struct HoldPrescription: Codable, Hashable {
+    enum Hand: String, Codable, Hashable { case left, right }
+    enum DepthPreference: String, Codable, Hashable { case deep, medium }
+
+    let label: String
+    let kind: HoldKind?
+    let feature: HoldFeature?
+    let depth: ClosedRange<Int>?
+    let hand: Hand?
+    let depthPreference: DepthPreference?
+
+    init(label: String, kind: HoldKind? = nil, feature: HoldFeature? = nil, depth: ClosedRange<Int>? = nil, hand: Hand? = nil, depthPreference: DepthPreference? = nil) {
+        self.label = label
+        self.kind = kind
+        self.feature = feature
+        self.depth = depth
+        self.hand = hand
+        self.depthPreference = depthPreference
     }
 }
 
@@ -754,7 +780,16 @@ struct TrainingPlan: Identifiable, Hashable {
         steps.reduce(0) { $0 + $1.duration }
     }
 
+    var isReference: Bool {
+        !steps.isEmpty && steps.allSatisfy {
+            $0.duration == 0 && $0.phase == .conditioning && $0.segments.isEmpty &&
+            $0.targets.isEmpty && $0.gripType == nil && $0.fingerConfiguration == nil &&
+            $0.timedWorkDuration == nil
+        }
+    }
+
     var durationLabel: String {
+        if isReference { return "Reference guide" }
         let minutes = Int(duration) / 60
         let seconds = Int(duration) % 60
         if seconds == 0 {
@@ -947,7 +982,7 @@ enum MetoliusCycleBuilder {
                 ],
                 gripType: task.gripType,
                 fingerConfiguration: task.fingerConfiguration,
-                timedWorkDuration: task.timing == .fixed ? task.duration : nil
+                timedWorkDuration: task.timing == .fixed && task.phase != .conditioning ? task.duration : nil
             )
         }
 
@@ -1181,8 +1216,8 @@ enum LegacyPlanSeedCatalog {
                 MetoliusCycleBuilder.pullUps(count: 4, title: "Pocket pull-ups", instruction: "Do 4 pull-ups on a pocket.", phase: .pull, targets: [.feature(.pocket)])
             ],
             [
-                MetoliusCycleBuilder.pullUps(count: 3, title: "Offset pulls", instruction: "Do 3 offset pulls with the high hand on a jug and low hand on a small edge.", phase: .pull, targets: [.feature(.jug), .feature(.smallEdge)]),
-                MetoliusCycleBuilder.pullUps(count: 3, title: "Offset pulls · other side", instruction: "Change hands and repeat 3 offset pulls with the high hand on a jug and low hand on a small edge.", phase: .pull, targets: [.feature(.jug), .feature(.smallEdge)])
+                MetoliusCycleBuilder.pullUps(count: 3, title: "Offset pulls", instruction: "App orientation: jug high on the left and small edge low on the right. Do 3 offset pulls.", phase: .pull, targets: [.prescribed(.init(label: "High offset jug", feature: .jug, hand: .left)), .prescribed(.init(label: "Low offset edge", feature: .smallEdge, hand: .right))]),
+                MetoliusCycleBuilder.pullUps(count: 3, title: "Offset pulls · other side", instruction: "Switch sides: app orientation has the jug high on the right and small edge low on the left. Repeat 3 offset pulls.", phase: .pull, targets: [.prescribed(.init(label: "High offset jug", feature: .jug, hand: .right)), .prescribed(.init(label: "Low offset edge", feature: .smallEdge, hand: .left))])
             ],
             [
                 MetoliusCycleBuilder.repetitions(count: 15, title: "Jug knee raises", instruction: "Do 15 knee raises on the jugs.", phase: .pull, targets: [.feature(.jug)]),
@@ -1190,7 +1225,7 @@ enum LegacyPlanSeedCatalog {
             ],
             [MetoliusCycleBuilder.fixed(title: "Medium-edge hang", instruction: "Hang from a medium edge for 25 seconds.", duration: 25, phase: .hang, targets: [.feature(.mediumEdge)])],
             [
-                MetoliusCycleBuilder.fixed(title: "Slope hang", instruction: "Hang from a slope for 15 seconds.", duration: 15, phase: .hang, targets: [.feature(.largeSlope)]),
+                MetoliusCycleBuilder.fixed(title: "Slope hang", instruction: "Hang from a slope for 15 seconds.", duration: 15, phase: .hang, targets: [.kind(.sloper)]),
                 MetoliusCycleBuilder.pullUps(count: 3, title: "Jug pull-ups", instruction: "Do 3 pull-ups on the jugs.", phase: .pull, targets: [.feature(.jug)])
             ],
             [MetoliusCycleBuilder.maxEffort(title: "Maximum sloper hang", instruction: "Hang from a round sloper for as long as you can.", phase: .hang, targets: [.feature(.roundSloper)])]
@@ -1262,11 +1297,12 @@ enum LegacyPlanSeedCatalog {
             ],
             [
                 MetoliusCycleBuilder.fixed(
-                    title: "Hold ladder",
-                    instruction: "Start at a three-finger pocket and move through every hold upward, staying on each for 5 seconds; finish with a 20-second large-slope hang.",
-                    duration: 40,
-                    phase: .hang,
-                    targets: [.kind(.pocket), .kind(.edge), .kind(.sloper), .kind(.jug)]
+                    title: "Continuous upward traverse",
+                    instruction: "Start at a three-finger pocket and move upward through the holds, staying on each for 5 seconds without coming off. Finish with a 20-second hang on a large slope. The app uses a 60-second guided cycle; complete the source sequence within it.",
+                    duration: 60,
+                    phase: .conditioning,
+                    targets: [],
+                    gripType: nil
                 )
             ],
             [
@@ -1289,16 +1325,16 @@ enum LegacyPlanSeedCatalog {
                 MetoliusCycleBuilder.pullUps(
                     count: 5,
                     title: "Offset pull-ups",
-                    instruction: "Do 5 offset pull-ups with the top hand on a large slope and bottom hand on a three-finger pocket.",
+                    instruction: "Do 5 offset pull-ups. App orientation: large slope on left and three-finger pocket on right.",
                     phase: .pull,
-                    targets: [.feature(.largeSlope), .feature(.threeFingerPocket)]
+                    targets: [.prescribed(.init(label: "Offset slope", feature: .largeSlope, hand: .left)), .prescribed(.init(label: "Offset pocket", feature: .threeFingerPocket, hand: .right))]
                 ),
                 MetoliusCycleBuilder.pullUps(
                     count: 5,
                     title: "Offset pull-ups · other side",
-                    instruction: "Change hands and repeat 5 offset pull-ups with the top hand on a large slope and bottom hand on a three-finger pocket.",
+                    instruction: "Switch sides: large slope on right and three-finger pocket on left, then repeat 5 offset pull-ups.",
                     phase: .pull,
-                    targets: [.feature(.largeSlope), .feature(.threeFingerPocket)]
+                    targets: [.prescribed(.init(label: "Offset slope", feature: .largeSlope, hand: .right)), .prescribed(.init(label: "Offset pocket", feature: .threeFingerPocket, hand: .left))]
                 )
             ],
             [
@@ -1426,61 +1462,61 @@ enum LegacyPlanSeedCatalog {
     static let maxHangs = TrainingPlan(
         id: "research.max-hangs",
         title: "Max Hangs",
-        subtitle: "Seven-second half-crimp hangs on a 20 mm edge; Compact II targeting and the five-set timer structure are app-guided.",
+        subtitle: "Lattice Half 4 publicly lists 22 minutes. This app preset uses five 7-second near-maximal half-crimp hangs on 20 mm, with 3-minute rests.",
         level: "Advanced",
         sourceLabel: "Lattice max hang protocol",
         sourceURL: URL(string: "https://latticetraining.com/workout/1c4cc25a-ebe8-4930-8541-5b604a831c5f/half-4-hang-max/")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered([
             hangStep(
                 id: "max-hangs-1",
                 title: "Max hang · set 1",
-                instruction: "Hang for 7 seconds on a 20 mm edge in a half-crimp, four-finger position at near-maximal intensity.",
+                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
                 accessory: "7s hang · app recovery 3m · half crimp",
                 active: 7,
                 rest: 180,
-                targets: [exactTarget("edge-19")],
+                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
                 gripType: .halfCrimp
             ),
             hangStep(
                 id: "max-hangs-2",
                 title: "Max hang · set 2",
-                instruction: "Hang for 7 seconds on a 20 mm edge in a half-crimp, four-finger position at near-maximal intensity.",
+                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
                 accessory: "7s hang · app recovery 3m · half crimp",
                 active: 7,
                 rest: 180,
-                targets: [exactTarget("edge-19")],
+                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
                 gripType: .halfCrimp
             ),
             hangStep(
                 id: "max-hangs-3",
                 title: "Max hang · set 3",
-                instruction: "Hang for 7 seconds on a 20 mm edge in a half-crimp, four-finger position at near-maximal intensity.",
+                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
                 accessory: "7s hang · app recovery 3m · half crimp",
                 active: 7,
                 rest: 180,
-                targets: [exactTarget("edge-19")],
+                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
                 gripType: .halfCrimp
             ),
             hangStep(
                 id: "max-hangs-4",
                 title: "Max hang · set 4",
-                instruction: "Hang for 7 seconds on a 20 mm edge in a half-crimp, four-finger position at near-maximal intensity.",
+                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
                 accessory: "7s hang · app recovery 3m · half crimp",
                 active: 7,
                 rest: 180,
-                targets: [exactTarget("edge-19")],
+                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
                 gripType: .halfCrimp
             ),
             hangStep(
                 id: "max-hangs-5",
                 title: "Max hang · set 5",
-                instruction: "Hang for 7 seconds on a 20 mm edge in a half-crimp, four-finger position at near-maximal intensity.",
+                instruction: "Four fingers in half crimp on 20 mm; hang near maximum for 7 seconds.",
                 accessory: "7s hang · half crimp",
                 active: 7,
                 rest: 0,
-                targets: [exactTarget("edge-19")],
+                targets: [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))],
                 gripType: .halfCrimp
             ),
         ])
@@ -1489,12 +1525,12 @@ enum LegacyPlanSeedCatalog {
     static let forceF80 = TrainingPlan(
         id: "research.force-feedback-f80",
         title: "F80 Force Board",
-        subtitle: "80% MFSi repeaters on the study hold; Compact II targeting is adapted.",
+        subtitle: "12 mm, both hands, 80% MFSi (sum of each hand’s best baseline maximum); use foot assistance or ballast to adjust force. Three sets, 8-minute recoveries. Feedback and the 70% cutoff are manual; final 6s rest is an app convention.",
         level: "Advanced",
         sourceLabel: "Frontiers force-feedback hangboard study",
         sourceURL: URL(string: "https://www.frontiersin.org/journals/sports-and-active-living/articles/10.3389/fspor.2022.862782/full")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
             for set in 1...3 {
@@ -1503,11 +1539,11 @@ enum LegacyPlanSeedCatalog {
                         hangStep(
                             id: "f80-set-\(set)-rep-\(rep)",
                             title: "F80 · set \(set), rep \(rep)",
-                            instruction: "Hang with both hands at 80% MFSi on the study hold for 10 seconds, then rest for 6 seconds.",
-                            accessory: "10s hang · 6s rest · 80% MFSi",
+                            instruction: "Both hands: 10s at 80% MFSi, then 6s rest. Manually end below 70% MFSi or after 12 cycles.",
+                            accessory: "12 mm · 80% target · manual feedback",
                             active: 10,
                             rest: 6,
-                            targets: [exactTarget("edge-19")],
+                            targets: [.prescribed(.init(label: "12 mm edge", kind: .edge, depth: 12...12))],
                             gripType: nil
                         )
                     )
@@ -1530,12 +1566,12 @@ enum LegacyPlanSeedCatalog {
     static let forceF100 = TrainingPlan(
         id: "research.force-feedback-f100",
         title: "F100 Force Board",
-        subtitle: "Six-second maximal alternating-hand hangs; Compact II targeting and timer structure are app adaptations.",
+        subtitle: "Two sets of six right/left pairs, maximal 6-second hangs on 12 mm, alternating slope and half crimp. Pair order and open-hand illustration are app conventions; pair starts are 180s apart, with 5-minute set recovery.",
         level: "Expert",
         sourceLabel: "Frontiers force-feedback hangboard study",
         sourceURL: URL(string: "https://www.frontiersin.org/journals/sports-and-active-living/articles/10.3389/fspor.2022.862782/full")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
             for set in 1...2 {
@@ -1543,25 +1579,25 @@ enum LegacyPlanSeedCatalog {
                     steps.append(
                         hangStep(
                             id: "f100-set-\(set)-round-\(round)-right",
-                            title: "F100 · right hand",
-                            instruction: "Apply maximal force with the right hand for 6 seconds.",
+                            title: "F100 · right · \(round.isMultiple(of: 2) ? "Half crimp" : "Slope grip")",
+                            instruction: "Right hand: maximal 6-second hang on 12 mm.",
                             accessory: "6s max",
                             active: 6,
                             rest: 0,
-                            targets: [exactTarget("edge-19", holdIndex: 1)],
-                            gripType: nil
+                            targets: [.prescribed(.init(label: "12 mm edge", kind: .edge, depth: 12...12, hand: .right))],
+                            gripType: round.isMultiple(of: 2) ? .halfCrimp : .openHand
                         )
                     )
                     steps.append(
                         hangStep(
                             id: "f100-set-\(set)-round-\(round)-left",
-                            title: "F100 · left hand",
-                            instruction: "Apply maximal force with the left hand for 6 seconds.",
+                            title: "F100 · left · \(round.isMultiple(of: 2) ? "Half crimp" : "Slope grip")",
+                            instruction: "Left hand: maximal 6-second hang on 12 mm.",
                             accessory: "6s max",
                             active: 6,
                             rest: round == 6 ? (set == 1 ? 300 : 0) : 168,
-                            targets: [exactTarget("edge-19", holdIndex: 0)],
-                            gripType: nil
+                            targets: [.prescribed(.init(label: "12 mm edge", kind: .edge, depth: 12...12, hand: .left))],
+                            gripType: round.isMultiple(of: 2) ? .halfCrimp : .openHand
                         )
                     )
                 }
@@ -1573,12 +1609,12 @@ enum LegacyPlanSeedCatalog {
     static let evaIntHangs = TrainingPlan(
         id: "research.eva-int-hangs",
         title: "Eva Intermittent Dead-Hangs",
-        subtitle: "Intermittent dead-hangs from the Eva López comparison study; exact timer structure and Compact II targeting are app adaptations.",
+        subtitle: "Week 5: 3 sets of 5 half-crimp 10s/5s hangs, with 1-minute rests; adjust the individualized edge to near failure on the last rep of the last set. Prepare with 4–5 progressively smaller 10s hangs, 5s apart. Progress twice weekly through 3/4/5/5 sets across both halves, then 4 and 5 reps in weeks 5–8. App timer preset.",
         level: "Intermediate+",
         sourceLabel: "Eva López hangboard comparison",
-        sourceURL: URL(string: "https://pubmed.ncbi.nlm.nih.gov/30988852/")!,
+        sourceURL: URL(string: "https://johk.pl/wp-content/uploads/2023/03/10078-66-2019-v65-2019-18.pdf")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
             for set in 1...3 {
@@ -1587,12 +1623,12 @@ enum LegacyPlanSeedCatalog {
                         hangStep(
                             id: "int-hangs-set-\(set)-rep-\(rep)",
                             title: "IntHang · set \(set), rep \(rep)",
-                            instruction: "Intermittent dead-hang interval from the study comparison, guided here by an app timer adaptation.",
-                            accessory: "App timer adaptation",
+                            instruction: "Half crimp: 10s hang, 5s rest. Use an individualized edge, initially about 30s maximum; adjust toward near failure on the last rep of the last set.",
+                            accessory: "Week 5 · 10s/5s app preset",
                             active: 10,
                             rest: rep < 5 ? 5 : 0,
-                            targets: [exactTarget("edge-19")],
-                            gripType: nil
+                            targets: [.prescribed(.init(label: "Individualized edge", kind: .edge))],
+                            gripType: .halfCrimp
                         )
                     )
                 }
@@ -1682,30 +1718,31 @@ enum LegacyPlanSeedCatalog {
     static let abrahangs = TrainingPlan(
         id: "research.abrahangs",
         title: "Abrahangs",
-        subtitle: "Low-intensity feet-supported hangs; 10/50 timing and Compact II grip mapping are app adaptations.",
+        subtitle: "Abrahamsson’s original: 10 × 10s/50s with feet down. Percentages are relative to lift-off.",
         level: "Supplemental",
-        sourceLabel: "Lattice Abrahangs protocol",
-        sourceURL: URL(string: "https://latticetraining.com/workout/1832c13b-14c1-444c-82a2-e72b22a6fb13/abrahangs-protocol")!,
+        sourceLabel: "Emil Abrahamsson · original Abrahangs description",
+        sourceURL: URL(string: "https://www.youtube.com/watch?v=sBTI9qiH4UE")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
-            let grips: [(title: String, targets: [HoldTarget], grip: GripType, fingerConfiguration: FingerConfiguration?)] = [
-                ("Half 4 Hang", [exactTarget("edge-19")], .halfCrimp, nil),
-                ("F3 Open Hang", [exactTarget("edge-19")], .openHand, FingerConfiguration(engagedFingers: [.index, .middle, .ring])),
-                ("M2 Open Hang", [exactTarget("edge-19")], .openHand, FingerConfiguration(engagedFingers: [.middle, .ring])),
-                ("F2 Open Hang", [exactTarget("edge-19")], .openHand, FingerConfiguration(engagedFingers: [.index, .middle])),
-                ("B3 Half Hang", [exactTarget("edge-19")], .halfCrimp, FingerConfiguration(engagedFingers: [.middle, .ring, .pinky])),
-                ("F3 Half Hang", [exactTarget("edge-19")], .halfCrimp, FingerConfiguration(engagedFingers: [.index, .middle, .ring]))
+            let grips: [(title: String, targets: [HoldTarget], grip: GripType?, fingerConfiguration: FingerConfiguration?, effort: String)] = [
+                ("Four-finger crimp · 14 mm", [.prescribed(.init(label: "14 mm four-finger crimp", kind: .edge, depth: 14...14))], nil, nil, "70–80% of lift-off"),
+                ("Three-finger drag · deep pocket", [.prescribed(.init(label: "Deep three-finger pocket", feature: .threeFingerPocket, depthPreference: .deep))], nil, nil, "70–80% of lift-off"),
+                ("Middle-pair pocket", [.prescribed(.init(label: "Middle-pair pocket", feature: .twoFingerPocket))], .openHand, FingerConfiguration(engagedFingers: [.middle, .ring]), "50–60% of lift-off"),
+                ("Front-pair pocket", [.prescribed(.init(label: "Front-pair pocket", feature: .twoFingerPocket))], .openHand, FingerConfiguration(engagedFingers: [.index, .middle]), "50–60% of lift-off"),
+                ("Middle-two crimp", [.prescribed(.init(label: "Middle-two crimp", kind: .edge))], nil, FingerConfiguration(engagedFingers: [.middle, .ring]), "30–40% of lift-off"),
+                ("Front-two crimp", [.prescribed(.init(label: "Front-two crimp", kind: .edge))], nil, FingerConfiguration(engagedFingers: [.index, .middle]), "30–40% of lift-off")
             ]
 
             for (index, grip) in grips.enumerated() {
+                for rep in 1...(index < 2 ? 3 : 1) {
                 steps.append(
                     hangStep(
-                        id: "abrahangs-grip-\(index + 1)",
-                        title: "Abrahang · \(grip.title)",
-                        instruction: "Keep both feet supported and the intensity low throughout.",
-                        accessory: "Feet supported · app timer",
+                        id: "abrahangs-grip-\(index + 1)-rep-\(rep)",
+                        title: "Abrahang · \(grip.title)\(index < 2 ? ", rep \(rep)" : "")",
+                        instruction: "Feet down throughout; use \(grip.effort).",
+                        accessory: "App timer · 10s hang · 50s rest",
                         active: 10,
                         rest: 50,
                         targets: grip.targets,
@@ -1713,6 +1750,7 @@ enum LegacyPlanSeedCatalog {
                         fingerConfiguration: grip.fingerConfiguration
                     )
                 )
+                }
             }
             return steps
         }())
@@ -1721,18 +1759,17 @@ enum LegacyPlanSeedCatalog {
     static let horst753 = TrainingPlan(
         id: "coach.horst-seven-fifty-three",
         title: "7–53 Max Hangs",
-        subtitle: "Seven-second maximal hangs with exact 53-second rests; Compact II holds and three-minute set recovery are app choices.",
+        subtitle: "Half crimp then open crimp, 3 efforts each on a selected 14–20 mm edge. The 7/53 cycle is sourced; 5m between sets is an app choice. Advanced options include 20–30 mm two-finger pockets and optional pinch work, up to five sets.",
         level: "Advanced",
         sourceLabel: "Eric Hörst fingerboard protocols",
         sourceURL: URL(string: "https://trainingforclimbing.com/4-fingerboard-strength-protocols-that-work/")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
-            let grips: [(title: String, targets: [HoldTarget], grip: GripType)] = [
-                ("29 mm half crimp", [exactTarget("edge-29")], .halfCrimp),
-                ("19 mm open edge", [exactTarget("edge-19")], .openHand),
-                ("Two-finger pocket", [.feature(.twoFingerPocket)], .openHand)
+            let grips: [(title: String, targets: [HoldTarget], grip: GripType?)] = [
+                ("Half crimp · 14–20 mm edge", [.prescribed(.init(label: "Half-crimp edge", kind: .edge, depth: 14...20))], .halfCrimp),
+                ("Open crimp · 14–20 mm edge", [.prescribed(.init(label: "Open-crimp edge", kind: .edge, depth: 14...20))], nil)
             ]
 
             for (index, grip) in grips.enumerated() {
@@ -1741,8 +1778,8 @@ enum LegacyPlanSeedCatalog {
                         hangStep(
                             id: "horst-753-grip-\(index + 1)-rep-\(rep)",
                             title: "7–53 · \(grip.title), rep \(rep)",
-                            instruction: "Take a near-maximal 7-second hang, then rest for 53 seconds.",
-                            accessory: "7s hang · 53s rest · 3 reps",
+                            instruction: "Choose a hold for a near-10-second maximum. Hang 7 seconds at near maximum.",
+                            accessory: rep < 3 ? "7s hang · 53s rest" : "7s hang · finish set",
                             active: 7,
                             rest: rep < 3 ? 53 : 0,
                             targets: grip.targets,
@@ -1750,13 +1787,13 @@ enum LegacyPlanSeedCatalog {
                         )
                     )
                 }
-                if index < grips.count - 1 {
+                if index == 0 {
                     steps.append(
                         recoveryStep(
-                            id: "horst-753-grip-\(index + 1)-recovery",
-                            title: "Three-minute grip recovery",
-                            duration: 180,
-                            accessory: "App recovery · 3m"
+                            id: "horst-753-grip-1-recovery",
+                            title: "Five-minute set recovery",
+                            duration: 300,
+                            accessory: "App default · 5m between sets"
                         )
                     )
                 }
@@ -1768,38 +1805,45 @@ enum LegacyPlanSeedCatalog {
     static let ladders = TrainingPlan(
         id: "coach.bechtel-three-six-nine",
         title: "3–6–9 Ladders",
-        subtitle: "The 3–6–9 sequence; three rounds, Compact II targeting, and exact rests are app choices within the source ranges.",
+        subtitle: "Week 1: three 3/6/9 ladders per grip, open hand then full crimp then half crimp. Rest 10–60s between hangs and as needed between ladders; app presets are 30s and 3m.",
         level: "Intermediate+",
         sourceLabel: "Steve Bechtel 3–6–9 ladder protocol",
-        sourceURL: URL(string: "https://strengthclimbing.com/steve-bechtels-3-6-9-ladders/")!,
+        sourceURL: URL(string: "https://www.climbing.com/skills/hangboard-ladders-for-finger-strength/?scope=anon")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
-            for round in 1...3 {
-                for (index, hangSeconds) in [3, 6, 9].enumerated() {
-                    steps.append(
-                        hangStep(
-                            id: "ladders-round-\(round)-\(hangSeconds)",
-                            title: "Ladder \(round) · \(hangSeconds) seconds",
-                            instruction: "Use a load that allows about 12 seconds at maximum.",
-                            accessory: "App timer · \(hangSeconds)s hang · 30s rest",
-                            active: TimeInterval(hangSeconds),
-                            rest: index < 2 ? 30 : 0,
-                            targets: [exactTarget("edge-29")],
-                            gripType: nil
+            let grips: [(title: String, grip: GripType)] = [
+                ("Open hand", .openHand),
+                ("Full crimp", .fullCrimp),
+                ("Half crimp", .halfCrimp)
+            ]
+            for (gripIndex, grip) in grips.enumerated() {
+                for round in 1...3 {
+                    for (index, hangSeconds) in [3, 6, 9].enumerated() {
+                        steps.append(
+                            hangStep(
+                                id: "ladders-grip-\(gripIndex + 1)-round-\(round)-\(hangSeconds)",
+                                title: "\(grip.title) · ladder \(round) · \(hangSeconds)s",
+                                instruction: "Choose a load that allows a 10–12 second maximum hold.",
+                                accessory: "App default · \(hangSeconds)s hang · \(index < 2 ? "30s rest" : "no short rest")",
+                                active: TimeInterval(hangSeconds),
+                                rest: index < 2 ? 30 : 0,
+                                targets: [.prescribed(.init(label: "\(grip.title) edge · app preset", kind: .edge))],
+                                gripType: grip.grip
+                            )
                         )
-                    )
-                }
-                if round < 3 {
-                    steps.append(
-                        recoveryStep(
-                            id: "ladders-round-\(round)-recovery",
-                            title: "Three-minute ladder recovery",
-                            duration: 180,
-                            accessory: "App recovery · 3m"
+                    }
+                    if !(gripIndex == grips.count - 1 && round == 3) {
+                        steps.append(
+                            recoveryStep(
+                                id: "ladders-grip-\(gripIndex + 1)-round-\(round)-recovery",
+                                title: "Three-minute ladder recovery",
+                                duration: 180,
+                                accessory: "App recovery · 3m"
+                            )
                         )
-                    )
+                    }
                 }
             }
             return steps
@@ -1809,17 +1853,17 @@ enum LegacyPlanSeedCatalog {
     static let densityHangs = TrainingPlan(
         id: "coach.density-hangs",
         title: "Density Hangs",
-        subtitle: "Density hangs within the source ranges; exact timers, set count, and Compact II holds are app adaptations.",
+        subtitle: "StrengthClimbing repeater variation: 2:1 work/rest, 2–3 reps, 2–3 sets per grip, 2–3 selected grips, with 3–5m breaks. App defaults are 30/15 × 3, 2 sets × 2 grips, 3m recovery.",
         level: "Intermediate+",
-        sourceLabel: "Tyler Nelson density hang protocol",
+        sourceLabel: "StrengthClimbing · Density Hangs",
         sourceURL: URL(string: "https://strengthclimbing.com/dr-tyler-nelsons-density-hangs-finger-training-for-rock-climbing/")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
-            let grips: [(title: String, targets: [HoldTarget], grip: GripType)] = [
-                ("29 mm open edge", [exactTarget("edge-29")], .openHand),
-                ("Four-finger pocket", [.feature(.fourFingerPocket)], .openHand)
+            let grips: [(title: String, targets: [HoldTarget], grip: GripType?)] = [
+                ("Selected grip 1", [.prescribed(.init(label: "Selected grip 1"))], nil),
+                ("Selected grip 2", [.prescribed(.init(label: "Selected grip 2"))], nil)
             ]
 
             for (holdIndex, grip) in grips.enumerated() {
@@ -1829,8 +1873,10 @@ enum LegacyPlanSeedCatalog {
                         hangStep(
                             id: "density-hold-\(holdIndex + 1)-set-\(set)-rep-\(rep)",
                             title: "Density · \(grip.title), set \(set), rep \(rep)",
-                            instruction: "Density hang guided by an app timer inside the source's 20–40 second work and 10–20 second rest ranges.",
-                            accessory: "App timer · 30s hang · 15s rest",
+                            instruction: rep < 3
+                                ? "Choose a sustainable grip and load. App default: 30 seconds on, 15 seconds off."
+                                : "Choose a sustainable grip and load. App default: 30 seconds on; finish the set after this rep.",
+                            accessory: rep < 3 ? "App default · 30s hang · 15s rest" : "App default · 30s hang · finish set",
                             active: 30,
                             rest: rep < 3 ? 15 : 0,
                             targets: grip.targets,
@@ -1838,26 +1884,18 @@ enum LegacyPlanSeedCatalog {
                         )
                         )
                     }
-                    if set < 2 {
+                    if !(holdIndex == grips.count - 1 && set == 2) {
                         steps.append(
                         recoveryStep(
-                            id: "density-hold-\(holdIndex + 1)-set-\(set)-recovery",
+                            id: holdIndex == 0 && set == 1
+                                ? "density-hold-1-recovery"
+                                : "density-hold-\(holdIndex + 1)-set-\(set)-recovery",
                             title: "Three-minute set recovery",
                             duration: 180,
                             accessory: "App recovery · 3m"
                         )
                         )
                     }
-                }
-                if holdIndex < grips.count - 1 {
-                    steps.append(
-                        recoveryStep(
-                            id: "density-hold-\(holdIndex + 1)-recovery",
-                            title: "Three-minute hold recovery",
-                            duration: 180,
-                            accessory: "App recovery · 3m"
-                        )
-                    )
                 }
             }
             return steps
@@ -1867,12 +1905,12 @@ enum LegacyPlanSeedCatalog {
     static let zlagboardEndurance = TrainingPlan(
         id: "device.zlagboard-sixty-sixty",
         title: "Zlagboard 60/60 Endurance",
-        subtitle: "Ten 60-second hangs with 60-second rests; Compact II targeting is adapted.",
+        subtitle: "Ten 60s efforts with nine 60s recoveries; use footholds or a chair to support your feet throughout. Choose a sustainable hold pair (20 mm is one example).",
         level: "Intermediate",
-        sourceLabel: "Zlagboard endurance protocol",
+        sourceLabel: "StrengthClimbing · Zlagboard endurance protocol (secondary account)",
         sourceURL: URL(string: "https://strengthclimbing.com/zlagboard-forearm-endurance-workout/")!,
         provenance: .adapted,
-        boardID: exactTargetBoard.id,
+        boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = []
             for interval in 1...10 {
@@ -1880,11 +1918,11 @@ enum LegacyPlanSeedCatalog {
                     hangStep(
                         id: "zlagboard-interval-\(interval)",
                         title: "60/60 · interval \(interval)",
-                        instruction: "Hang for 60 seconds, then rest for 60 seconds.",
-                        accessory: "60s hang · 60s rest",
+                        instruction: "With feet supported on footholds or a chair, hang on a pair you can sustain for all ten efforts. 20 mm is one example.",
+                        accessory: interval < 10 ? "60s hang · 60s rest" : "60s hang · finish",
                         active: 60,
                         rest: interval < 10 ? 60 : 0,
-                        targets: [exactTarget("edge-29")],
+                        targets: [.prescribed(.init(label: "Sustainable hold pair"))],
                         gripType: nil
                     )
                 )
@@ -1952,54 +1990,52 @@ enum LegacyPlanSeedCatalog {
         title: String,
         instruction: String,
         work: [(target: HoldTarget, duration: TimeInterval, phase: WorkoutPhase, gripType: GripType?)],
-        rest: TimeInterval
-    ) -> WorkoutStep {
-        let workSegments = work.map {
-            WorkoutSegment(kind: .work, target: $0.target, timing: .fixed, duration: $0.duration)
+        rest: TimeInterval,
+        additionalTargets: [HoldTarget] = [],
+        followUp: (title: String, instruction: String)? = nil
+    ) -> [WorkoutStep] {
+        var steps = work.enumerated().map { index, item in
+            let taskTitle = index == 0 ? title : "Minute \(id.suffix(1)) · \(followUp?.title ?? "")"
+            let taskInstruction = index == 0 ? instruction : (followUp?.instruction ?? "")
+            let targets = [item.target] + (index == 0 ? additionalTargets : [])
+            return WorkoutStep(
+                id: index == 0 ? id : "\(id)-task-\(index + 1)", number: 0, title: taskTitle,
+                instruction: taskInstruction, accessory: "App-guided task within 60s EMOM",
+                duration: item.duration, phase: item.phase, targets: targets,
+                segments: [WorkoutSegment(kind: .work, targets: targets, timing: .fixed, duration: item.duration)],
+                gripType: item.gripType
+            )
         }
-        let segments = workSegments + (rest > 0
-            ? [WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: rest)]
-            : [])
-        return WorkoutStep(
-            id: id,
-            number: 0,
-            title: title,
-            instruction: instruction,
-            accessory: "60s EMOM · rest for the remainder of the minute",
-            duration: segments.compactMap(\.duration).reduce(0, +),
-            phase: work.first?.phase ?? .conditioning,
-            targets: work.map(\.target),
-            segments: segments,
-            gripType: work.first?.gripType
-        )
+        if rest > 0 { steps.append(recoveryStep(id: "\(id)-rest", title: "\(title) · rest", duration: rest, accessory: "Rest for the remainder of the 60s minute")) }
+        return steps
     }
 
     static let latticeLiteHomeAdaptations = TrainingPlan(
         id: "lattice.lite-home-adaptations",
         title: "Lattice Lite Guide · Home Adaptations",
-        subtitle: "Faithful weekly template with app-guided rows where the PDF gives no task timer.",
+        subtitle: "Weekly reference template with source-listed tasks and days.",
         level: "Intermediate",
         sourceLabel: "Lattice Training · Lite Guide to Home Adaptations",
         sourceURL: URL(string: "https://latticetraining.com/app/uploads/2020/03/Lite-Guide-to-home-adaptations.pdf")!,
         provenance: .adapted,
         boardID: nil,
         steps: numbered([
-            guidedTask(id: "lattice-lite-max-hang", title: "Max hang · 2× weekly", instruction: "Schedule the source max-hang session twice this week. The source sample week gives frequency but no task duration; use a coach or stopwatch.", accessory: "Weekly frequency · 2×", phase: .hang, targets: [.feature(.smallEdge)], gripType: .halfCrimp),
-            guidedTask(id: "lattice-lite-f80-repeaters", title: "80% repeaters · 1× weekly", instruction: "Schedule the source 80% repeater session once this week. Preserve the 80% effort target; the source sample week gives no timer here.", accessory: "Weekly frequency · 1×", phase: .hang, targets: [.feature(.mediumEdge)], gripType: .halfCrimp),
-            guidedTask(id: "lattice-lite-753-forty", title: "7:3s at 40% · 1× weekly", instruction: "Schedule the source 7:3-second repeater session at 40% once this week. The source names the format and frequency, not a full app protocol.", accessory: "Weekly frequency · 1×", phase: .hang, targets: [.feature(.mediumEdge)], gripType: .openHand),
-            guidedTask(id: "lattice-lite-on-the-minute-pull-ups", title: "On-the-minute pull-ups · 1.5× weekly", instruction: "Schedule the source on-the-minute pull-up work one and a half times this week. Preserve the unusual 1.5× sample-week frequency; use the source/coach timing rather than an invented count.", accessory: "Weekly frequency · 1.5×", phase: .pull, targets: [.feature(.jug)]),
-            guidedTask(id: "lattice-lite-weighted-pull-ups", title: "Weighted pull-ups · 1× weekly", instruction: "Schedule weighted pull-ups once this week. The source sample week does not prescribe repetitions or duration in this template.", accessory: "Weekly frequency · 1×", phase: .pull, targets: [.feature(.jug)]),
-            conditioningTask(id: "lattice-lite-floor-core", title: "Floor core · 1× weekly", instruction: "Schedule floor-core work once this week. Use the source's floor-core exercises; this row intentionally does not invent counts or timing.", accessory: "Weekly frequency · 1×"),
-            conditioningTask(id: "lattice-lite-stabilizer", title: "Stabilizer conditioning · 2× weekly", instruction: "Schedule stabilizer conditioning twice this week. Follow the source/coach prescription; no count or duration is supplied by the weekly sample.", accessory: "Weekly frequency · 2×"),
-            conditioningTask(id: "lattice-lite-hip-flexibility", title: "Hip flexibility · 2× weekly", instruction: "Schedule hip-flexibility work twice this week. Use the source guidance and a coach-led or stopwatch-led mobility block.", accessory: "Weekly frequency · 2×"),
-            conditioningTask(id: "lattice-lite-upper-body-flexibility", title: "Upper-body flexibility · 1× weekly", instruction: "Schedule upper-body flexibility once this week. The source names the task and frequency but does not prescribe a duration.", accessory: "Weekly frequency · 1×")
+            conditioningTask(id: "lattice-lite-max-hang", title: "Max hang · Mon/Thu", instruction: "The source sample week places max hangs on Monday and Thursday.", accessory: "Weekly frequency · 2×", duration: 0),
+            conditioningTask(id: "lattice-lite-f80-repeaters", title: "80% repeaters · Tue", instruction: "The source sample week places 80% repeaters on Tuesday. When changing grips between sets, do so only when comfortable and adjust the load to suit the grip.", accessory: "Weekly frequency · 1×", duration: 0),
+            conditioningTask(id: "lattice-lite-753-forty", title: "7:3s at 40% · Fri", instruction: "The source sample week places 7:3s at 40% on Friday.", accessory: "Weekly frequency · 1×", duration: 0),
+            conditioningTask(id: "lattice-lite-on-the-minute-pull-ups", title: "On-the-minute pull-ups · Tue/Fri", instruction: "The source lists Tuesday and Friday, totaling 1½ sessions for the week.", accessory: "Weekly frequency · 1½×", duration: 0),
+            conditioningTask(id: "lattice-lite-weighted-pull-ups", title: "Weighted pull-ups · Mon", instruction: "The source sample week places weighted pulls on Monday.", accessory: "Weekly frequency · 1×", duration: 0),
+            conditioningTask(id: "lattice-lite-floor-core", title: "Floor core · Thu", instruction: "The source sample week places floor core on Thursday.", accessory: "Weekly frequency · 1×", duration: 0),
+            conditioningTask(id: "lattice-lite-stabilizer", title: "Stabilizer conditioning · Tue/Fri", instruction: "The source sample week places stabilization on Tuesday and Friday.", accessory: "Weekly frequency · 2×", duration: 0),
+            conditioningTask(id: "lattice-lite-hip-flexibility", title: "Hip flexibility · Mon/Thu", instruction: "The source sample week places hip work on Monday and Thursday.", accessory: "Weekly frequency · 2×", duration: 0),
+            conditioningTask(id: "lattice-lite-upper-body-flexibility", title: "Upper-body flexibility · weekly", instruction: "The source lists upper-body mobility once, without assigning a day.", accessory: "Weekly frequency · 1×", duration: 0)
         ])
     )
 
     static let hoopersBetaIntroductory = TrainingPlan(
         id: "hoopers-beta.introductory-home-hangboard",
         title: "Hooper's Beta · Introductory Home Hangboard",
-        subtitle: "45+ minute routine with exact round order, optionality, and coach-guided qualifiers retained.",
+        subtitle: "Warm up before starting. The timer covers rounds 1–4. Optional round 5 follows the timer.",
         level: "Intermediate",
         sourceLabel: "Hooper's Beta · Jason Hooper PT, DPT, OCS, CAFS",
         sourceURL: URL(string: "https://www.hoopersbeta.com/library/hold-hangboard-introductory-routine")!,
@@ -2007,47 +2043,47 @@ enum LegacyPlanSeedCatalog {
         boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = [
-                conditioningTask(id: "hoopers-intro-foam-roll", title: "Warm-up · foam rolling", instruction: "Foam roll to mobilize tissue and thoracic mobility before overhead work. The source gives no count or duration.") ,
-                conditioningTask(id: "hoopers-intro-normal-pull-ups", title: "Warm-up · normal pull-ups", instruction: "Perform 10 normal pull-ups on a jug or pull-up bar, or about 75% of your maximum.", accessory: "10 reps or ~75% max"),
-                conditioningTask(id: "hoopers-intro-normal-push-ups", title: "Warm-up · normal push-ups", instruction: "Perform 10–20 normal push-ups, or about 75% of your maximum.", accessory: "10–20 reps or ~75% max"),
-                conditioningTask(id: "hoopers-intro-wide-pull-ups", title: "Warm-up · wide pull-ups", instruction: "Perform wide pull-ups on the widest large ledge available; do not use a jug. The source prescribes no count.", accessory: "Large ledge · no source count"),
-                conditioningTask(id: "hoopers-intro-wide-push-ups", title: "Warm-up · wide push-ups", instruction: "Perform wide push-ups with hands rotated outward as comfortable. Quality and range matter; the source prescribes no count.", accessory: "Wide push-ups · no source count"),
-                conditioningTask(id: "hoopers-intro-narrow-pull-ups", title: "Warm-up · narrow pull-ups", instruction: "Perform narrow pull-ups on a large edge. The source prescribes no count.", accessory: "Large edge · no source count"),
-                conditioningTask(id: "hoopers-intro-narrow-push-ups", title: "Warm-up · narrow push-ups", instruction: "Perform narrow push-ups, preferably on fists or as diamond push-ups. The source prescribes no count.", accessory: "Narrow push-ups · no source count"),
-                hangStep(id: "hoopers-intro-round-1-set-1-hang", title: "Round 1 · submax no-weight hang", instruction: "Hang submaximally with no weight for 30 seconds on a medium-to-large ledge. Start the 60-second timer immediately after the hang.", accessory: "30s hang · submax · no weight", active: 30, rest: 0, targets: [.feature(.largeEdge)], gripType: .openHand),
-                conditioningTask(id: "hoopers-intro-round-1-set-1-taps", title: "Round 1 · plank shoulder taps", instruction: "During the source's 60-second interval after the hang, perform 30–40 plank shoulder taps (or thigh taps). Stop if form breaks.", accessory: "30–40 reps · source 60s interval", duration: 60),
-                hangStep(id: "hoopers-intro-round-1-set-2-hang", title: "Round 1 · submax no-weight hang", instruction: "Repeat the 30-second submaximal no-weight hang on a medium-to-large ledge.", accessory: "30s hang · set 2 of 2", active: 30, rest: 0, targets: [.feature(.largeEdge)], gripType: .openHand),
-                conditioningTask(id: "hoopers-intro-round-1-set-2-taps", title: "Round 1 · plank shoulder taps", instruction: "Perform 30–40 plank shoulder taps (or thigh taps) after the second hang. The source's 60-second interval includes this work.", accessory: "30–40 reps · set 2 of 2", duration: 60)
+                conditioningTask(id: "hoopers-intro-foam-roll", title: "Warm-up · foam rolling", instruction: "Foam roll to mobilize tissue and thoracic mobility before overhead work. The source gives no count or duration; rest as needed during warm-up.", duration: 0),
+                conditioningTask(id: "hoopers-intro-normal-pull-ups", title: "Warm-up · normal pull-ups", instruction: "Perform 10 normal pull-ups on a jug or pull-up bar, or about 75% of your maximum.", accessory: "10 reps or ~75% max", duration: 0),
+                conditioningTask(id: "hoopers-intro-normal-push-ups", title: "Warm-up · normal push-ups", instruction: "Perform 10–20 normal push-ups, or about 75% of your maximum.", accessory: "10–20 reps or ~75% max", duration: 0),
+                conditioningTask(id: "hoopers-intro-wide-pull-ups", title: "Warm-up · wide pull-ups", instruction: "Perform wide pull-ups on the widest large ledge available; do not use a jug. The source prescribes no count.", accessory: "Large ledge · no source count", duration: 0),
+                conditioningTask(id: "hoopers-intro-wide-push-ups", title: "Warm-up · wide push-ups", instruction: "Perform wide push-ups with hands rotated outward as comfortable. Quality and range matter; the source prescribes no count.", accessory: "Wide push-ups · no source count", duration: 0),
+                conditioningTask(id: "hoopers-intro-narrow-pull-ups", title: "Warm-up · narrow pull-ups", instruction: "Perform narrow pull-ups on a large edge. The source prescribes no count.", accessory: "Large edge · no source count", duration: 0),
+                conditioningTask(id: "hoopers-intro-narrow-push-ups", title: "Warm-up · narrow push-ups", instruction: "Perform narrow push-ups, preferably on fists or as diamond push-ups. The source prescribes no count.", accessory: "Narrow push-ups · no source count", duration: 0),
+                hangStep(id: "hoopers-intro-round-1-set-1-hang", title: "Round 1 · submax no-weight hang", instruction: "Hang submaximally with no weight for 30 seconds ±5 seconds on a medium-to-large ledge.", accessory: "30s ±5s · submax · no weight", active: 30, rest: 0, targets: [.prescribed(.init(label: "Medium to large ledge", kind: .edge))], gripType: .openHand),
+                conditioningTask(id: "hoopers-intro-round-1-set-1-taps", title: "Round 1 · plank shoulder taps", instruction: "After the hang, perform 30–40 plank shoulder taps (or thigh taps) during the 60-second interval. Stop if form breaks. Optional: side split.", accessory: "30–40 reps · 60s interval · optional side split", duration: 60),
+                hangStep(id: "hoopers-intro-round-1-set-2-hang", title: "Round 1 · submax no-weight hang", instruction: "Repeat the 30-second submaximal no-weight hang ±5 seconds on a medium-to-large ledge.", accessory: "30s ±5s · set 2 of 2", active: 30, rest: 0, targets: [.prescribed(.init(label: "Medium to large ledge", kind: .edge))], gripType: .openHand),
+                conditioningTask(id: "hoopers-intro-round-1-set-2-taps", title: "Round 1 · plank shoulder taps", instruction: "After the second hang, perform 30–40 plank shoulder taps (or thigh taps) during the 60-second interval. Optional: side split.", accessory: "30–40 reps · 60s interval · optional side split", duration: 60)
             ]
 
             for set in 1...3 {
                 for rep in 1...5 {
                     steps.append(contentsOf: [
-                        hangStep(id: "hoopers-intro-round-2-set-\(set)-rep-\(rep)-left", title: "Round 2 · single-arm recruitment pull", instruction: "With the feet on the ground and elbow slightly bent, pull the hangboard down rather than lifting off. Build toward near-max over a 5-second hold on the left hand.", accessory: "5s left · rep \(rep) of 5", active: 5, rest: 0, targets: [.feature(.smallEdge)], gripType: .halfCrimp),
-                        hangStep(id: "hoopers-intro-round-2-set-\(set)-rep-\(rep)-right", title: "Round 2 · single-arm recruitment pull", instruction: "Repeat the 5-second single-arm recruitment pull on the right hand. Do not lift off the ground.", accessory: "5s right · rep \(rep) of 5", active: 5, rest: 0, targets: [.feature(.smallEdge)], gripType: .halfCrimp)
+                        hangStep(id: "hoopers-intro-round-2-set-\(set)-rep-\(rep)-left", title: "Round 2 · single-arm recruitment pull", instruction: "With feet down, near-max half-crimp pull on a small edge for 5 seconds with the left hand. Alternate hands in app order.", accessory: "5s left · rep \(rep) of 5", active: 5, rest: 0, targets: [.prescribed(.init(label: "Small edge", kind: .edge, feature: .smallEdge, hand: .left))], gripType: .halfCrimp),
+                        hangStep(id: "hoopers-intro-round-2-set-\(set)-rep-\(rep)-right", title: "Round 2 · single-arm recruitment pull", instruction: "With feet down, near-max half-crimp pull on a small edge for 5 seconds with the right hand. Alternate hands in app order.", accessory: "5s right · rep \(rep) of 5", active: 5, rest: 0, targets: [.prescribed(.init(label: "Small edge", kind: .edge, feature: .smallEdge, hand: .right))], gripType: .halfCrimp)
                     ])
                 }
-                steps.append(conditioningTask(id: "hoopers-intro-round-2-set-\(set)-kicks", title: "Round 2 · flutter and scissor kicks", instruction: "Perform 20–30 flutter kicks and 20–30 scissor kicks. Start the source's 90-second timer after the fifth rep on the second hand; protect your lower back and neck.", accessory: "20–30 each · source 90s interval", duration: 90))
+                steps.append(conditioningTask(id: "hoopers-intro-round-2-set-\(set)-kicks", title: "Round 2 · flutter and scissor kicks", instruction: "Perform 20–30 flutter kicks and 20–30 scissor kicks during the 90-second interval; optional runner stretch.", accessory: "20–30 each · 90s interval · optional runner stretch", duration: 90))
             }
 
             for set in 1...3 {
                 steps.append(contentsOf: [
-                    hangStep(id: "hoopers-intro-round-3-set-\(set)-hang", title: "Round 3 · submax weighted hang", instruction: "Hang submaximally with weight for 20 seconds in an open-hand position on a medium-to-large ledge. Start the source's 90-second timer after the hang.", accessory: "20s hang · submax · weighted", active: 20, rest: 0, targets: [.feature(.largeEdge)], gripType: .openHand),
-                    conditioningTask(id: "hoopers-intro-round-3-set-\(set)-side-plank", title: "Round 3 · side plank with hip abduction", instruction: "Perform about 10 hip-abduction reps on each side during the source's 90-second interval.", accessory: "~10 each side · source 90s interval", duration: 90)
+                    hangStep(id: "hoopers-intro-round-3-set-\(set)-hang", title: "Round 3 · submax weighted hang", instruction: "Hang submaximally with weight for 20 seconds ±5 seconds in an open-hand position on a medium-to-large ledge.", accessory: "20s ±5s · submax · weighted", active: 20, rest: 0, targets: [.prescribed(.init(label: "Medium to large ledge", kind: .edge))], gripType: .openHand),
+                    conditioningTask(id: "hoopers-intro-round-3-set-\(set)-side-plank", title: "Round 3 · side plank with hip abduction", instruction: "During the 90-second interval, perform about 10 hip-abduction reps on each side; optional frog stretch.", accessory: "~10 each side · 90s interval · optional frog stretch", duration: 90)
                 ])
             }
 
             for set in 1...4 {
                 steps.append(contentsOf: [
-                    hangStep(id: "hoopers-intro-round-4-set-\(set)-hang", title: "Round 4 · minimal-edge hang\(set == 4 ? " (optional set 4)" : "")", instruction: "Hang on the minimal edge for 12 seconds at effort level ±3 seconds. Start the full 3-minute rest immediately after the hold.\(set == 4 ? " This fourth set is optional; stop after three if that is your choice." : "")", accessory: "12s hang · full 3m rest · \(set == 4 ? "optional" : "set \(set) of 3–4")", active: 12, rest: 0, targets: [.feature(.smallEdge)], gripType: .halfCrimp),
-                    conditioningTask(id: "hoopers-intro-round-4-set-\(set)-recovery", title: "Round 4 · bird dog and stretches\(set == 4 ? " (optional set 4)" : "")", instruction: "Use the full 3-minute recovery: plank bird dog for approximately 45–60 seconds, then the source's stretches.\(set == 4 ? " Skip this recovery with the optional fourth set." : "")", accessory: "45–60s bird dog · 3m total recovery", duration: 180)
+                    hangStep(id: "hoopers-intro-round-4-set-\(set)-hang", title: "Round 4 · minimal-edge hang\(set == 4 ? " (optional set 4)" : "")", instruction: "Start on a medium edge in half crimp with no added load; hold 12 seconds ±3 seconds.\(set == 4 ? " This fourth set is optional; stop after three if that is your choice." : "")", accessory: "12s ±3s · \(set == 4 ? "optional" : "set \(set) of 3–4")", active: 12, rest: 0, targets: [.feature(.mediumEdge)], gripType: .halfCrimp),
+                    conditioningTask(id: "hoopers-intro-round-4-set-\(set)-recovery", title: "Round 4 · bird dog and stretch\(set == 4 ? " (optional set 4)" : "")", instruction: "During the 180-second recovery, do plank bird dog for 45–60 seconds and one stretch: \(["Runner stretch", "Deep squat to hamstring stretch", "Standing straight- and bent-leg side splits", "Frog and child's pose"][set - 1]).", accessory: "45–60s bird dog · 180s recovery", duration: 180)
                 ])
             }
 
             for set in 1...4 {
                 steps.append(contentsOf: [
-                    guidedTask(id: "hoopers-intro-round-5-set-\(set)-pull-ups", title: "Round 5 · hangboard pull-ups (optional set \(set))", instruction: "Optional Round 5: this is one paired set within the source's 2–4 total sets. Use open hands on medium-to-large ledges; vary ledges, offsets, or your favorite ledge pull. Stop after your chosen total.", accessory: "Optional · set \(set) of 2–4 total", phase: .pull, targets: [.feature(.largeEdge)]),
-                    conditioningTask(id: "hoopers-intro-round-5-set-\(set)-hollow", title: "Round 5 · hollow rock/hold (paired optional set \(set))", instruction: "Within the same optional set, perform 10–20 hollow rocks, then hold. Keep a stable spine; stop or regress if your back feels it. Stop Round 5 after 2–4 total paired sets.", accessory: "Optional · 10–20 reps then hold")
+                    conditioningTask(id: "hoopers-intro-round-5-set-\(set)-pull-ups", title: "Round 5 · hangboard pull-ups (optional set \(set))", instruction: "Optional Round 5: perform open-hand pulls from medium/large ledges. Choose 2–4 paired sets total.", accessory: "Optional · set \(set) of 2–4 paired sets", duration: 0),
+                    conditioningTask(id: "hoopers-intro-round-5-set-\(set)-hollow", title: "Round 5 · hollow rock/hold (paired optional set \(set))", instruction: "Continue the paired set: 10–20 hollow rocks, pause about 10 seconds, then hold. Stop Round 5 after your chosen 2–4 total paired sets.", accessory: "Optional · 10–20 rocks · ~10s pause · hold", duration: 0)
                 ])
             }
             return steps
@@ -2057,7 +2093,7 @@ enum LegacyPlanSeedCatalog {
     static let methodRepeaters = TrainingPlan(
         id: "method.intermediate-hangboarding.repeaters",
         title: "Method Climbing · Intermediate Repeaters",
-        subtitle: "Five-round repeater workout; app uses the top of each source range as its guided default.",
+        subtitle: "Five rounds on an edge sustainable for at least 5 seconds; 15 or 20 mm are source examples. App defaults to 7s/7s and 105s midpoint recovery. Round five's final effort finishes the workout without another recovery.",
         level: "Intermediate",
         sourceLabel: "Method Climbing · Intermediate Hangboarding",
         sourceURL: URL(string: "https://methodclimb.com/intermediate-hangboarding/")!,
@@ -2071,11 +2107,11 @@ enum LegacyPlanSeedCatalog {
                         hangStep(
                             id: "method-repeaters-round-\(round)-rep-\(rep)",
                             title: "Repeaters · round \(round), rep \(rep)",
-                            instruction: "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round. The app defaults to 7s/7s; adjust to the source range with a stopwatch if needed.",
-                            accessory: "App default 7s hang · 7s rest · source range 5–7s",
+                            instruction: rep < 5 ? "Choose an edge you can hold for at least 5 seconds. Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round. The app defaults to 7s/7s; adjust to the source range with a stopwatch if needed." : (round < 5 ? "Choose an edge you can hold for at least 5 seconds. Hang for 5–7 seconds; this is the fifth and final effort of the round. Then take the source's 90–120 second recovery; the app defaults to 105 seconds." : "Choose an edge you can hold for at least 5 seconds. Hang for 5–7 seconds; this final effort finishes the workout. The app defaults to 7 seconds."),
+                            accessory: rep < 5 ? "App default 7s hang · 7s rest · source range 5–7s" : (round < 5 ? "Final effort · then 90–120s recovery; app midpoint 105s" : "Final effort · workout finish"),
                             active: 7,
                             rest: rep < 5 ? 7 : 0,
-                            targets: [.feature(.smallEdge)],
+                            targets: [.prescribed(.init(label: "Qualifying edge (at least 5 seconds)", kind: .edge))],
                             gripType: .halfCrimp
                         )
                     )
@@ -2098,37 +2134,37 @@ enum LegacyPlanSeedCatalog {
         provenance: .adapted,
         boardID: nil,
         steps: numbered([
-            emomMinute(id: "method-emom-minute-1", title: "Minute 1 · 20mm hang", instruction: "Hang for 20 seconds on 20mm, then rest for the remainder of the minute.", work: [(.feature(.mediumEdge), 20, .hang, .halfCrimp)], rest: 40),
-            emomMinute(id: "method-emom-minute-2", title: "Minute 2 · deep three-finger pocket + jug pull-ups", instruction: "Hang for 15 seconds on deep three-finger pockets, then do 3 pull-ups on jugs. The app defaults to 5 seconds per pull-up before the remainder-minute rest.", work: [(.feature(.threeFingerPocket), 15, .hang, .openHand), (.feature(.jug), 15, .pull, nil)], rest: 30),
-            emomMinute(id: "method-emom-minute-3", title: "Minute 3 · 20mm hang + jug knee raises", instruction: "Hang for 10 seconds on 20mm, then do 5 knee raises on jugs. The app uses 1 second per knee raise as a guided default; rest for the remainder.", work: [(.feature(.mediumEdge), 10, .hang, .halfCrimp), (.feature(.jug), 5, .pull, nil)], rest: 45),
-            emomMinute(id: "method-emom-minute-4", title: "Minute 4 · bent-arm 15mm hang", instruction: "Hold a bent-arm hang for 15 seconds on 15mm, then rest for the remainder.", work: [(.feature(.smallEdge), 15, .hang, .halfCrimp)], rest: 45),
-            emomMinute(id: "method-emom-minute-5", title: "Minute 5 · sloper hang + jug pull-ups", instruction: "Hang for 10 seconds on a sloper, then do 3 pull-ups on jugs. The app defaults to 5 seconds per pull-up before the remainder-minute rest.", work: [(.feature(.largeSlope, fallback: .roundSloper), 10, .hang, .openHand), (.feature(.jug), 15, .pull, nil)], rest: 35),
-            emomMinute(id: "method-emom-minute-6", title: "Minute 6 · medium three-finger pocket", instruction: "Hang for 10 seconds on medium three-finger pockets, then rest for the remainder.", work: [(.feature(.threeFingerPocket), 10, .hang, .openHand)], rest: 50),
-            emomMinute(id: "method-emom-minute-7", title: "Minute 7 · offset pull-ups", instruction: "Do 3 offset pull-ups with one hand on a jug and the other on a small edge. The app defaults to 5 seconds per pull-up before the remainder-minute rest.", work: [(.feature(.jug), 15, .pull, nil), (.feature(.smallEdge), 15, .pull, nil)], rest: 30),
-            emomMinute(id: "method-emom-minute-8", title: "Minute 8 · 15mm hang", instruction: "Hang for 25 seconds on a 15mm edge, then rest for the remainder.", work: [(.feature(.smallEdge), 25, .hang, .halfCrimp)], rest: 35),
-            emomMinute(id: "method-emom-minute-9", title: "Minute 9 · 20mm hang + jug knee raises", instruction: "Hang for 20 seconds on 20mm, then do 10 knee raises on jugs. The app uses 1 second per knee raise as a guided default; rest for the remainder.", work: [(.feature(.mediumEdge), 20, .hang, .halfCrimp), (.feature(.jug), 10, .pull, nil)], rest: 30),
-            guidedTask(id: "method-emom-minute-10", title: "Minute 10 · max sloper", instruction: "Take a max hang on a sloper. The source does not prescribe a duration; use the stopwatch and finish the minute with any remaining rest.", accessory: "Minute 10 · max effort · stopwatch", phase: .hang, targets: [.feature(.largeSlope, fallback: .roundSloper)], duration: 60, timing: .stopwatch, gripType: .openHand)
-        ])
+            emomMinute(id: "method-emom-minute-1", title: "Minute 1 · 20mm hang", instruction: "Hang for 20 seconds on 20mm, then rest for the remainder of the minute.", work: [(.prescribed(.init(label: "20mm edge", kind: .edge, depth: 20...20)), 20, .hang, .halfCrimp)], rest: 40),
+            emomMinute(id: "method-emom-minute-2", title: "Minute 2 · deep three-finger pocket hang", instruction: "Hang for 15 seconds on deep three-finger pockets.", work: [(.prescribed(.init(label: "Deep three-finger pocket", feature: .threeFingerPocket, depthPreference: .deep)), 15, .hang, .openHand), (.feature(.jug), 15, .pull, nil)], rest: 30, followUp: ("3 jug pull-ups", "Do 3 pull-ups on jugs. App pacing: 5 seconds per pull-up.")),
+            emomMinute(id: "method-emom-minute-3", title: "Minute 3 · 20mm hang", instruction: "Hang for 10 seconds on 20mm.", work: [(.prescribed(.init(label: "20mm edge", kind: .edge, depth: 20...20)), 10, .hang, .halfCrimp), (.feature(.jug), 5, .pull, nil)], rest: 45, followUp: ("5 jug knee raises", "Do 5 knee raises on jugs. App pacing: 1 second per knee raise.")),
+            emomMinute(id: "method-emom-minute-4", title: "Minute 4 · bent-arm 15mm hang", instruction: "Hold a bent-arm hang for 15 seconds on 15mm, then rest for the remainder.", work: [(.prescribed(.init(label: "15mm edge", kind: .edge, depth: 15...15)), 15, .hang, .halfCrimp)], rest: 45),
+            emomMinute(id: "method-emom-minute-5", title: "Minute 5 · sloper hang", instruction: "Hang for 10 seconds on a sloper.", work: [(.feature(.largeSlope, fallback: .roundSloper), 10, .hang, .openHand), (.feature(.jug), 15, .pull, nil)], rest: 35, followUp: ("3 jug pull-ups", "Do 3 pull-ups on jugs. App pacing: 5 seconds per pull-up.")),
+            emomMinute(id: "method-emom-minute-6", title: "Minute 6 · medium three-finger pocket", instruction: "Hang for 10 seconds on medium three-finger pockets, then rest for the remainder.", work: [(.prescribed(.init(label: "Medium three-finger pocket", feature: .threeFingerPocket, depthPreference: .medium)), 10, .hang, .openHand)], rest: 50),
+            emomMinute(id: "method-emom-minute-7", title: "Minute 7 · offset pull-ups", instruction: "Do 3 simultaneous offset pull-ups. App orientation: jug left and small edge right; switch sides if desired. App pacing: 15 seconds.", work: [(.prescribed(.init(label: "Offset jug", feature: .jug, hand: .left)), 15, .pull, nil)], rest: 45, additionalTargets: [.prescribed(.init(label: "Offset edge", feature: .smallEdge, hand: .right))]),
+            emomMinute(id: "method-emom-minute-8", title: "Minute 8 · 15mm hang", instruction: "Hang for 25 seconds on a 15mm edge, then rest for the remainder.", work: [(.prescribed(.init(label: "15mm edge", kind: .edge, depth: 15...15)), 25, .hang, .halfCrimp)], rest: 35),
+            emomMinute(id: "method-emom-minute-9", title: "Minute 9 · 20mm hang", instruction: "Hang for 20 seconds on 20mm.", work: [(.prescribed(.init(label: "20mm edge", kind: .edge, depth: 20...20)), 20, .hang, .halfCrimp), (.feature(.jug), 10, .pull, nil)], rest: 30, followUp: ("10 jug knee raises", "Do 10 knee raises on jugs. App pacing: 1 second per knee raise.")),
+            [guidedTask(id: "method-emom-minute-10", title: "Minute 10 · max sloper", instruction: "Take a max hang on a sloper. The source does not prescribe a duration; use the stopwatch and finish the minute with any remaining rest.", accessory: "Minute 10 · max effort · stopwatch", phase: .hang, targets: [.feature(.largeSlope, fallback: .roundSloper)], duration: 60, timing: .stopwatch, gripType: .openHand)]
+        ].flatMap { $0 })
     )
 
     static let latticeBeginnerGuide = TrainingPlan(
         id: "lattice.beginner-climbers-training-guide",
         title: "Lattice Beginner Climber's Foundational Guide",
-        subtitle: "Reference plan, not a fabricated timed protocol; source guidance prioritizes climbing and basic strength first.",
+        subtitle: "A reference for beginner climbers. Prioritize climbing and basic strength. The supported hang is an example.",
         level: "Beginner",
         sourceLabel: "Lattice Training · The Beginner Climber's Training Guide",
         sourceURL: URL(string: "https://latticetraining.com/blog/the-beginners-guide")!,
         provenance: .adapted,
         boardID: nil,
         steps: numbered([
-            conditioningTask(id: "lattice-beginner-climb-first", title: "Climb and build wall finger strength", instruction: "Prioritize climbing and varied grip practice on the wall before adding hangboarding. The source gives priorities, not a session count or timer."),
-            conditioningTask(id: "lattice-beginner-assisted-pull-ups", title: "Assisted or banded pull-ups", instruction: "Build upper-body and tendon capacity with good-form pull-ups; use assistance or a band as needed. No source count is prescribed."),
-            conditioningTask(id: "lattice-beginner-press-ups", title: "Press-ups", instruction: "Add good-form press-ups for general upper-body capacity. No source count is prescribed."),
-            conditioningTask(id: "lattice-beginner-spiderman", title: "Floor core · Spider-Man holds", instruction: "Use Spider-Man holds to brace tension between hands and feet. Coach-guided; the source prescribes no count or duration."),
-            conditioningTask(id: "lattice-beginner-dish-tucks", title: "Floor core · dish tucks", instruction: "Use dish tucks for general core conditioning. Coach-guided; do not infer a source rep scheme."),
-            conditioningTask(id: "lattice-beginner-moving-plank", title: "Floor core · moving plank variations", instruction: "Use moving plank variations for core conditioning and stability. Coach-guided; no source count or duration is supplied."),
-            conditioningTask(id: "lattice-beginner-deadlifts", title: "Deadlifts", instruction: "Use deadlifts for posterior-chain strength and core bracing, learning form from an experienced trainer if needed. No source count is prescribed."),
-            guidedTask(id: "lattice-beginner-light-hangboard", title: "Later phase · light hangboarding", instruction: "Only later, when appropriate, use a longer light hang such as the source's example of 20 seconds with one foot on the floor. Do not max out; this is an example, not a universal prescription.", accessory: "Example only · 20s with a foot down", phase: .hang, targets: [.feature(.mediumEdge)], duration: 20, timing: .fixed, gripType: .openHand)
+            conditioningTask(id: "lattice-beginner-climb-first", title: "Climb and build wall finger strength", instruction: "Prioritize climbing and varied grip practice on the wall before adding hangboarding. The source gives priorities, not a session count or timer.", duration: 0),
+            conditioningTask(id: "lattice-beginner-assisted-pull-ups", title: "Assisted or banded pull-ups", instruction: "Build upper-body and tendon capacity with good-form pull-ups; use assistance or a band as needed. No source count is prescribed.", duration: 0),
+            conditioningTask(id: "lattice-beginner-press-ups", title: "Press-ups", instruction: "Add good-form press-ups for general upper-body capacity. No source count is prescribed.", duration: 0),
+            conditioningTask(id: "lattice-beginner-spiderman", title: "Floor core · Spider-Man holds", instruction: "Use Spider-Man holds to brace tension between hands and feet. Coach-guided; the source prescribes no count or duration.", duration: 0),
+            conditioningTask(id: "lattice-beginner-dish-tucks", title: "Floor core · dish tucks", instruction: "Use dish tucks for general core conditioning. The source gives no rep scheme.", duration: 0),
+            conditioningTask(id: "lattice-beginner-moving-plank", title: "Floor core · moving plank variations", instruction: "Use moving plank variations for core conditioning and stability. Coach-guided; no source count or duration is supplied.", duration: 0),
+            conditioningTask(id: "lattice-beginner-deadlifts", title: "Deadlifts", instruction: "Use deadlifts for posterior-chain strength and core bracing, learning form from an experienced trainer if needed. No source count is prescribed.", duration: 0),
+            conditioningTask(id: "lattice-beginner-light-hangboard", title: "Later phase · light hangboarding", instruction: "A light 20-second hang with one foot on the floor is a source example only. Keep the support and load comfortable.", accessory: "Example only · comfortable load/support", duration: 0)
         ])
     )
 
@@ -2143,24 +2179,25 @@ enum LegacyPlanSeedCatalog {
         boardID: nil,
         steps: numbered({
             var steps: [WorkoutStep] = [
-                guidedTask(id: "rei-sample-warm-up", title: "Warm-up", instruction: "Warm up with 20–30 minutes of easy climbing or light traversing, OR use 20–30-second dead hangs on the biggest holds plus several pull-up sets. The app shows a 25-minute manual preview default only; choose the source alternative that fits.", accessory: "Source: 20–30m easy climbing OR 20–30s big-hold hangs + pull-up sets", phase: .conditioning, duration: 1500, timing: .stopwatch)
+                conditioningTask(id: "rei-warmup-wall", title: "Warm-up · easy climbing or traverse", instruction: "Choose 20–30 minutes of easy climbing or light traversing.", accessory: "Source alternative · 20–30 minutes", duration: 0),
+                conditioningTask(id: "rei-warmup-board", title: "Warm-up · big-hold hangs and pull-ups", instruction: "Choose 20- or 30-second dead hangs on the biggest holds, plus several sets of pull-ups.", accessory: "Source alternative · 20s or 30s hangs + several pull-up sets", duration: 0)
             ]
-            let grips: [(title: String, target: HoldTarget, grip: GripType)] = [
+            let grips: [(title: String, target: HoldTarget, grip: GripType?)] = [
                 ("Jug", .feature(.jug), .openHand),
                 ("Three-finger pocket", .feature(.threeFingerPocket), .openHand),
                 ("Medium edge", .feature(.mediumEdge), .openHand),
-                ("Medium pinch", .feature(.mediumPinch, fallback: .mediumEdge), .openHand),
+                ("Medium pinch", .prescribed(.init(label: "Medium pinch", kind: .pinch, feature: .mediumPinch)), nil),
                 ("Large sloper", .feature(.largeSlope, fallback: .roundSloper), .openHand)
             ]
             for (index, grip) in grips.enumerated() {
                 for rep in 1...6 {
-                    steps.append(hangStep(id: "rei-sample-\(index + 1)-rep-\(rep)", title: "\(grip.title) · rep \(rep)", instruction: "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain; use the source's recovery guidance.", accessory: "App default 7s hang · 5s rest · source range 7–10s", active: 7, rest: rep < 6 ? 5 : 0, targets: [grip.target], gripType: grip.grip))
+                    steps.append(hangStep(id: "rei-sample-\(index + 1)-rep-\(rep)", title: "\(grip.title) · rep \(rep)", instruction: "Hang for 7–10 seconds (app preset: 7 seconds) with elbows slightly bent. \(rep < 6 ? "Rest 5 seconds before the next rep." : (index < grips.count - 1 ? "After this final rep, recover for 3 minutes." : "After this final rep, do light stretching.")) Stop with pain or a twinge.\(index == 3 ? " If your board lacks a pinch, use a pinch block for this grip." : "")", accessory: rep < 6 ? "7s preset · source range 7–10s · 5s before next rep" : "7s preset · source range 7–10s · next: \(index < grips.count - 1 ? "3m recovery" : "light stretching")", active: 7, rest: rep < 6 ? 5 : 0, targets: [grip.target], gripType: grip.grip))
                 }
                 if index < grips.count - 1 {
-                    steps.append(recoveryStep(id: "rei-sample-\(index + 1)-recovery", title: "Three-minute grip recovery", duration: 180, accessory: "3m recovery · rest a full day or two before hard finger training"))
+                    steps.append(recoveryStep(id: "rei-sample-\(index + 1)-recovery", title: "Three-minute grip recovery", duration: 180, accessory: "3m recovery"))
                 }
             }
-            steps.append(conditioningTask(id: "rei-sample-recovery", title: "Light stretching and recovery", instruction: "Finish with light stretching and recovery. Rest a full day or two before another hard finger-training session, and stop immediately if you feel pain.", accessory: "Recovery guidance · no source duration"))
+            steps.append(conditioningTask(id: "rei-sample-recovery", title: "Light stretching and recovery", instruction: "Finish with light stretching and recovery. Rest a full day or two before another hard finger-training session.", accessory: "Recovery guidance · no source duration", duration: 0))
             return steps
         }())
     )
@@ -2204,6 +2241,12 @@ enum LegacyPlanSeedCatalog {
                     if step.phase == .rest {
                         return step.targets.isEmpty && step.timedWorkDuration == nil
                     }
+                    if step.id == "advanced.minute-4.task-1" {
+                        return step.phase == .conditioning
+                            && step.targets.isEmpty
+                            && step.timedWorkDuration == nil
+                            && step.segments.isEmpty
+                    }
                     let timing = step.segments.first?.timing ?? .fixed
                     return !step.targets.isEmpty && (
                         timing == .fixed
@@ -2223,20 +2266,11 @@ enum LegacyPlanSeedCatalog {
 
         let plans = metoliusPlans + adaptedPlans
         func targetResolves(_ target: HoldTarget, on board: TrainingBoard) -> Bool {
-            let boardHoldIDs = Set(board.holds.map(\.id))
             if !target.holdIDs.isEmpty {
+                let boardHoldIDs = Set(board.holds.map(\.id))
                 return Set(target.holdIDs).isSubset(of: boardHoldIDs)
             }
-            if let feature = target.feature {
-                let acceptedFeatures = [feature] + target.fallbackFeatures
-                return board.holds.contains { hold in
-                    !(hold.features ?? []).isDisjoint(with: acceptedFeatures)
-                }
-            }
-            if let kind = target.kind {
-                return board.holds.contains { $0.kind == kind }
-            }
-            return false
+            return !BoardTargetResolver.choices(for: target, on: board).isEmpty
         }
 
         assert(Set(plans.map(\.id)).count == plans.count)

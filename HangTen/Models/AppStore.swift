@@ -1,6 +1,112 @@
 import Foundation
 import Combine
 
+struct PlanHoldAssignmentGroup: Identifiable {
+    let id: String
+    let sourceLabel: String
+    let choices: [BoardTargetResolver.Choice]
+}
+
+extension TrainingPlan {
+    /// Applies the small set of source-backed choices available for these plans.
+    func configuredForSetup(reiWarmupID: String, hooperRound4Count: Int, hooperRound5Count: Int) -> TrainingPlan {
+        guard id == "rei.hangboard-sample-workout" || id == "hoopers-beta.introductory-home-hangboard" else { return self }
+        let selectedSteps = steps.filter { step in
+            if id == "rei.hangboard-sample-workout",
+               (step.id == "rei-warmup-wall" || step.id == "rei-warmup-board") {
+                return step.id == reiWarmupID
+            }
+            if id == "hoopers-beta.introductory-home-hangboard",
+               step.id.hasPrefix("hoopers-intro-round-4-set-4-") {
+                return hooperRound4Count == 4
+            }
+            if id == "hoopers-beta.introductory-home-hangboard",
+               step.id.hasPrefix("hoopers-intro-round-5-set-") {
+                let parts = step.id.split(separator: "-")
+                guard parts.count > 5, let set = Int(parts[5]) else { return false }
+                return set <= hooperRound5Count
+            }
+            return true
+        }
+        let numberedSteps = selectedSteps.enumerated().map { index, step in step.withNumber(index + 1) }
+        return TrainingPlan(id: id, title: title, subtitle: subtitle, level: level,
+                            sourceLabel: sourceLabel, sourceURL: sourceURL, provenance: provenance,
+                            boardID: boardID, steps: numberedSteps)
+    }
+
+    /// Distinct physical choices required by this plan on the given board.
+    /// Repeated prescriptions share a row, including their left/right variants.
+    func holdAssignmentGroups(on board: TrainingBoard) -> [PlanHoldAssignmentGroup] {
+        guard provenance != .custom && boardID == nil else { return [] }
+        var seen = Set<String>()
+        return steps.flatMap(\.targets).compactMap { target in
+            guard target.holdIDs.isEmpty else { return nil }
+            let key = Self.assignmentKey(for: target)
+            guard seen.insert(key).inserted else { return nil }
+            let choices = BoardTargetResolver.choices(for: target, on: board)
+            guard !choices.isEmpty else { return nil }
+            let label = target.prescription?.label ?? target.feature?.label ?? target.kind?.label ?? "Hold"
+            return PlanHoldAssignmentGroup(id: key, sourceLabel: label, choices: choices)
+        }
+    }
+
+    /// Returns a runnable copy with selected physical IDs applied to step and segment targets.
+    func prepared(on board: TrainingBoard, selections: [String: Int] = [:]) -> TrainingPlan {
+        guard provenance != .custom && boardID == nil else { return self }
+        var choicesByTarget: [HoldTarget: [BoardTargetResolver.Choice]] = [:]
+
+        func selectedChoice(for target: HoldTarget) -> (index: Int, choice: BoardTargetResolver.Choice)? {
+            let choices = choicesByTarget[target] ?? BoardTargetResolver.choices(for: target, on: board)
+            choicesByTarget[target] = choices
+            guard !choices.isEmpty else { return nil }
+            let key = Self.assignmentKey(for: target)
+            let index = min(max(selections[key] ?? 0, 0), choices.count - 1)
+            return (index, choices[index])
+        }
+
+        func preparedTarget(_ target: HoldTarget) -> HoldTarget {
+            guard target.holdIDs.isEmpty else { return target }
+            guard let selected = selectedChoice(for: target) else { return target }
+            let ids = selected.choice.holdIDs
+            guard !ids.isEmpty else { return target }
+            var prepared = HoldTarget.ids(ids)
+            prepared.prescription = target.prescription
+            return prepared
+        }
+
+        let runnableSteps = steps.filter { $0.duration > 0 }.enumerated().map { index, step in
+            let selectedCues = step.targets.compactMap { target -> String? in
+                guard let selected = selectedChoice(for: target) else { return nil }
+                return (selected.choice.isSubstitution || selected.index > 0) ? "Using \(selected.choice.label)" : nil
+            }
+            let uniqueCues = selectedCues.reduce(into: [String]()) { cues, cue in
+                if !cues.contains(cue) { cues.append(cue) }
+            }
+            let accessory = (uniqueCues + [step.accessory]).filter { !$0.isEmpty }.joined(separator: " · ")
+            return WorkoutStep(
+                id: step.id, number: index + 1, title: step.title, instruction: step.instruction,
+                accessory: accessory, duration: step.duration, phase: step.phase,
+                targets: step.targets.map(preparedTarget),
+                segments: step.segments.map { segment in
+                    WorkoutSegment(kind: segment.kind, targets: segment.targets.map(preparedTarget),
+                                   timing: segment.timing, duration: segment.duration)
+                },
+                gripType: step.gripType, fingerConfiguration: step.fingerConfiguration,
+                timedWorkDuration: step.timedWorkDuration
+            )
+        }
+        return TrainingPlan(id: id, title: title, subtitle: subtitle, level: level,
+                            sourceLabel: sourceLabel, sourceURL: sourceURL, provenance: provenance,
+                            boardID: boardID, steps: runnableSteps)
+    }
+
+    private static func assignmentKey(for target: HoldTarget) -> String {
+        if let label = target.prescription?.label { return "prescription:\(label)" }
+        if let feature = target.feature { return "feature:\(feature.rawValue)" }
+        return "kind:\(target.kind?.rawValue ?? "unknown")"
+    }
+}
+
 @MainActor
 final class AppStore: ObservableObject {
     private static let healthAuthorizationRequestedKey = "HangTen.healthAuthorizationRequested.v1"
@@ -210,7 +316,7 @@ final class AppStore: ObservableObject {
 
     func duplicateRoutine(_ plan: TrainingPlan) throws -> CustomRoutineDefinition {
         let metadata = metadata(for: plan)
-        let normalizedSteps = try plan.steps.flatMap(WorkoutStepNormalizer.expand)
+        let normalizedSteps = try plan.steps.filter { $0.duration > 0 }.flatMap(WorkoutStepNormalizer.expand)
         let normalizedPlan = TrainingPlan(
             id: plan.id,
             title: plan.title,
@@ -279,7 +385,7 @@ final class AppStore: ObservableObject {
 
         return plan.steps
             .flatMap(\.targets)
-            .allSatisfy { !BoardTargetResolver.resolveHoldIDs(for: $0, on: board).isEmpty }
+            .allSatisfy { !BoardTargetResolver.choices(for: $0, on: board).isEmpty }
     }
 
     private func reloadCustomRoutines() {

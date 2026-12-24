@@ -184,7 +184,7 @@ enum CustomRoutineValidator {
                 if !step.targets.isEmpty {
                     issues.append(.restStepHasTargets(stepIndex: stepIndex))
                 }
-            } else if step.targets.isEmpty {
+            } else if step.targets.isEmpty && !(step.phase == .conditioning && step.duration > 0 && step.segments.isEmpty) {
                 issues.append(.missingTargets(stepIndex: stepIndex))
             }
             if !step.targets.isEmpty {
@@ -278,7 +278,7 @@ enum CustomRoutineValidator {
     ) -> [TrainingBoard] {
         availableBoards.filter { board in
             definition.steps.allSatisfy { step in
-                (step.phase == .rest || targetsResolve(step.targets, on: board)) && step.segments.allSatisfy { segment in
+                (step.phase == .rest || step.targets.isEmpty && step.phase == .conditioning && step.duration > 0 && step.segments.isEmpty || targetsResolve(step.targets, on: board)) && step.segments.allSatisfy { segment in
                     segment.kind == .rest || targetsResolve(segment.targets, on: board)
                 }
             }
@@ -323,7 +323,7 @@ enum CustomRoutineValidator {
         targetMode: CustomRoutineTargetMode
     ) -> Bool {
         switch (targetMode, target) {
-        case (.boardSpecific, .holdIDs), (.generic, .kind), (.generic, .feature):
+        case (.boardSpecific, .holdIDs), (.generic, .kind), (.generic, .feature), (.generic, .prescribed):
             true
         default:
             false
@@ -357,6 +357,9 @@ enum CustomRoutineValidator {
             return board.holds.contains {
                 !($0.features ?? []).isDisjoint(with: acceptedFeatures)
             }
+        case .prescribed(let prescription):
+            guard !prescription.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            return !BoardTargetResolver.choices(for: .prescribed(prescription), on: board).isEmpty
         }
     }
 }

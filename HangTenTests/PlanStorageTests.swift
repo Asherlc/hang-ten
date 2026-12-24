@@ -2,6 +2,45 @@ import XCTest
 @testable import HangTen
 
 final class PlanStorageTests: XCTestCase {
+    func testFlexibleStudySeedsRetainPrescribedTargetsAndIntervals() throws {
+        let max = try XCTUnwrap(LegacyPlanSeedCatalog.maxHangs.steps.first)
+        XCTAssertNil(LegacyPlanSeedCatalog.maxHangs.boardID)
+        XCTAssertEqual(max.targets.first?.prescription?.depth, 20...20)
+        XCTAssertEqual(LegacyPlanSeedCatalog.maxHangs.steps.count, 5)
+
+        let f80 = try XCTUnwrap(LegacyPlanSeedCatalog.forceF80.steps.first)
+        XCTAssertNil(LegacyPlanSeedCatalog.forceF80.boardID)
+        XCTAssertEqual(LegacyPlanSeedCatalog.forceF80.steps.filter { $0.phase == .hang }.count, 36)
+        XCTAssertTrue(f80.instruction.contains("below 70% MFSi"))
+        XCTAssertEqual(f80.targets.first?.prescription?.depth, 12...12)
+        XCTAssertEqual(LegacyPlanSeedCatalog.forceF80.steps.first { $0.id == "f80-set-1-rep-12" }?.duration, 16)
+
+        let f100Right = try XCTUnwrap(LegacyPlanSeedCatalog.forceF100.steps.first)
+        let f100Left = try XCTUnwrap(LegacyPlanSeedCatalog.forceF100.steps.dropFirst().first)
+        XCTAssertNil(LegacyPlanSeedCatalog.forceF100.boardID)
+        XCTAssertEqual(f100Right.targets.first?.prescription?.hand, .right)
+        XCTAssertEqual(f100Left.targets.first?.prescription?.hand, .left)
+        XCTAssertEqual(f100Right.targets.first?.prescription?.depth, 12...12)
+        XCTAssertEqual(LegacyPlanSeedCatalog.forceF100.steps.filter { $0.phase == .hang }.count, 24)
+        XCTAssertEqual(f100Right.gripType, .openHand)
+        XCTAssertEqual(f100Left.gripType, .openHand)
+
+        let eva = try XCTUnwrap(LegacyPlanSeedCatalog.evaIntHangs.steps.first)
+        XCTAssertNil(LegacyPlanSeedCatalog.evaIntHangs.boardID)
+        XCTAssertEqual(eva.gripType, .halfCrimp)
+        XCTAssertNil(eva.targets.first?.prescription?.depth)
+        XCTAssertEqual(LegacyPlanSeedCatalog.evaIntHangs.steps.filter { $0.phase == .hang }.count, 15)
+    }
+
+    func testPrescribedWorkoutTargetRoundTrips() throws {
+        let prescription = HoldPrescription(label: "12 mm left", kind: .edge, depth: 12...12, hand: .left, depthPreference: .deep)
+        let target = WorkoutTargetDefinition.prescribed(prescription)
+        let data = try JSONEncoder().encode(target)
+        XCTAssertEqual(try JSONDecoder().decode(WorkoutTargetDefinition.self, from: data), target)
+        XCTAssertEqual(WorkoutTargetDefinition.from(.prescribed(prescription)), target)
+        XCTAssertEqual(HoldTarget.prescribed(prescription).prescription, prescription)
+    }
+
     func testBoardMappingReportsOnlyHoldIDsMissingFromBoard() throws {
         let board = try XCTUnwrap(
             BoardCatalog.all.first { $0.id == "metolius.wood-grips-compact-ii" }
@@ -41,7 +80,7 @@ final class PlanStorageTests: XCTestCase {
         XCTAssertEqual(packageStore.semantics(for: compactMapping.boardID), [:])
         XCTAssertEqual(
             store.plan(id: "research.max-hangs")?.steps.first?.targets,
-            [.ids(expectedHoldIDs)]
+            [.prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20))]
         )
     }
 
@@ -70,6 +109,29 @@ final class PlanStorageTests: XCTestCase {
             XCTAssertEqual(encodedRawValue, gripType.rawValue)
             XCTAssertEqual(decoded, gripType)
         }
+    }
+
+    func testLatticeLiteGuideIsUntimedAndRetainsWeeklySchedule() {
+        let plan = PlanCatalog.latticeLiteHomeAdaptations
+        XCTAssertTrue(plan.isReference)
+        XCTAssertEqual(plan.steps.count, 9)
+        XCTAssertTrue(plan.steps.allSatisfy { $0.duration == 0 && $0.segments.isEmpty && $0.targets.isEmpty && $0.gripType == nil })
+        XCTAssertTrue(plan.steps.contains { $0.title.contains("Tue/Fri") && $0.accessory.contains("1½×") })
+        XCTAssertTrue(plan.steps.contains { $0.title.contains("Mon/Thu") })
+        XCTAssertTrue(plan.steps.contains {
+            $0.instruction.contains("grips between sets")
+                && $0.instruction.contains("comfortable")
+                && $0.instruction.contains("adjust the load")
+        })
+    }
+
+    func testLatticeBeginnerGuideKeepsSupportedHangAsUntimedExample() {
+        let plan = PlanCatalog.latticeBeginnerGuide
+        XCTAssertTrue(plan.isReference)
+        XCTAssertTrue(plan.steps.allSatisfy { $0.duration == 0 && $0.segments.isEmpty && $0.targets.isEmpty && $0.gripType == nil })
+        let example = try! XCTUnwrap(plan.steps.first { $0.id == "lattice-beginner-light-hangboard" })
+        XCTAssertTrue(example.instruction.contains("one foot on the floor"))
+        XCTAssertTrue(example.instruction.contains("example only"))
     }
 
     func testGripTypeRejectsUnknownRawValues() {
@@ -812,16 +874,20 @@ final class PlanStorageTests: XCTestCase {
     func testSourceBackedAndExplicitlyAdaptedRecoveriesKeepTheirDurations() {
         let recoveryIDs = [
             "horst-753-grip-1-recovery",
-            "ladders-round-1-recovery",
-            "density-hold-1-set-1-recovery",
-            "density-hold-1-recovery"
+            "ladders-grip-1-round-1-recovery",
+            "density-hold-1-recovery",
+            "density-hold-1-set-2-recovery",
+            "density-hold-2-set-1-recovery"
         ]
         let recoverySteps = LegacyPlanSeedCatalog.all.flatMap(\.steps).filter {
             recoveryIDs.contains($0.id)
         }
 
         XCTAssertEqual(recoverySteps.map(\.id), recoveryIDs)
-        XCTAssertEqual(recoverySteps.map(\.duration), Array(repeating: 180, count: recoveryIDs.count))
+        XCTAssertEqual(recoverySteps.map(\.duration), [300, 180, 180, 180, 180])
+        let ladderRecoveries = LegacyPlanSeedCatalog.ladders.steps.filter { $0.id.hasSuffix("-recovery") }
+        XCTAssertEqual(ladderRecoveries.count, 8)
+        XCTAssertTrue(ladderRecoveries.allSatisfy { $0.duration == 180 })
     }
 
     func testBuiltInPlansDoNotEndWithCooldownSteps() throws {
@@ -843,35 +909,17 @@ final class PlanStorageTests: XCTestCase {
         )
     }
 
-    func testAbrahangsSecondGripKeepsSourceBackedFrontThreeOpenCue() throws {
-        let step = try XCTUnwrap(
-            LegacyPlanSeedCatalog.abrahangs.steps.first { $0.id == "abrahangs-grip-2" }
-        )
-
-        XCTAssertEqual(step.title, "Abrahang · F3 Open Hang")
-        XCTAssertEqual(step.targets, [.ids("edge-19-left", "edge-19-right")])
-        XCTAssertEqual(step.gripType, .openHand)
-        XCTAssertEqual(
-            step.fingerConfiguration,
-            FingerConfiguration(engagedFingers: [.index, .middle, .ring])
-        )
-    }
-
-    func testAbrahangsFourthGripKeepsSourceBackedFrontTwoOpenCue() throws {
-        let store = try PlanLibraryStore(definition: BuiltInPlanLibraryDefinition.document)
-        let step = try XCTUnwrap(
-            store.plan(id: LegacyPlanSeedCatalog.abrahangs.id)?.steps.first {
-                $0.id == "abrahangs-grip-4.segment-1"
-            }
-        )
-
-        XCTAssertEqual(step.title, "Abrahang · F2 Open Hang")
-        XCTAssertEqual(step.gripType, .openHand)
-        XCTAssertEqual(
-            step.fingerConfiguration,
-            FingerConfiguration(engagedFingers: [.index, .middle])
-        )
-        XCTAssertEqual(step.fingerConfiguration?.orderedFingers, [.index, .middle])
+    func testAbrahangsPreservesTenEffortsAndPairedFingerCues() throws {
+        let steps = LegacyPlanSeedCatalog.abrahangs.steps
+        XCTAssertEqual(steps.count, 10)
+        XCTAssertEqual(steps.filter { $0.duration == 60 }.count, 10)
+        XCTAssertEqual(steps.reduce(0) { $0 + $1.duration }, 600)
+        XCTAssertTrue(steps.allSatisfy { $0.segments.first?.duration == 10 })
+        XCTAssertTrue(steps.allSatisfy { $0.instruction.contains("Feet down throughout") })
+        let middlePair = try XCTUnwrap(steps.first { $0.id == "abrahangs-grip-3-rep-1" })
+        let frontPair = try XCTUnwrap(steps.first { $0.id == "abrahangs-grip-4-rep-1" })
+        XCTAssertEqual(middlePair.fingerConfiguration?.orderedFingers, [.middle, .ring])
+        XCTAssertEqual(frontPair.fingerConfiguration?.orderedFingers, [.index, .middle])
     }
 
     func testUnsupportedBuiltInGripAndFingerOverridesAreAbsent() throws {
@@ -879,10 +927,6 @@ final class PlanStorageTests: XCTestCase {
             LegacyPlanSeedCatalog.metoliusEntry,
             LegacyPlanSeedCatalog.metoliusIntermediate,
             LegacyPlanSeedCatalog.metoliusAdvanced,
-            LegacyPlanSeedCatalog.forceF80,
-            LegacyPlanSeedCatalog.forceF100,
-            LegacyPlanSeedCatalog.evaIntHangs,
-            LegacyPlanSeedCatalog.ladders,
             LegacyPlanSeedCatalog.densityHangs,
             LegacyPlanSeedCatalog.zlagboardEndurance
         ]
@@ -893,9 +937,16 @@ final class PlanStorageTests: XCTestCase {
                 .allSatisfy { $0.gripType == nil && $0.fingerConfiguration == nil }
         )
 
-        let zlagboardStep = try XCTUnwrap(LegacyPlanSeedCatalog.zlagboardEndurance.steps.first)
-        XCTAssertEqual(zlagboardStep.instruction, "Hang for 60 seconds, then rest for 60 seconds.")
-        XCTAssertEqual(zlagboardStep.accessory, "60s hang · 60s rest")
+        XCTAssertTrue(
+            LegacyPlanSeedCatalog.zlagboardEndurance.steps
+                .filter { $0.phase == .hang }
+                .allSatisfy { $0.instruction.contains("feet supported") }
+        )
+        XCTAssertFalse(LegacyPlanSeedCatalog.zlagboardEndurance.steps.last?.accessory.contains("rest") ?? true)
+        let ladderHangs = LegacyPlanSeedCatalog.ladders.steps.filter { $0.phase == .hang }
+        XCTAssertEqual(ladderHangs.count, 27)
+        XCTAssertEqual(ladderHangs.compactMap(\.gripType), Array(repeating: .openHand, count: 9) + Array(repeating: .fullCrimp, count: 9) + Array(repeating: .halfCrimp, count: 9))
+        XCTAssertTrue(ladderHangs.allSatisfy { $0.fingerConfiguration == nil })
     }
 
     func testMetoliusAdvancedMinuteEightKeepsAlternativeDurationUndefined() throws {
@@ -947,7 +998,7 @@ final class PlanStorageTests: XCTestCase {
             [
                 WorkoutSegment(
                     kind: .work,
-                    target: .ids("edge-19-left", "edge-19-right"),
+                    target: .prescribed(.init(label: "20 mm edge", kind: .edge, depth: 20...20)),
                     timing: .fixed,
                     duration: 7
                 ),
@@ -958,6 +1009,7 @@ final class PlanStorageTests: XCTestCase {
             recovery.segments,
             [WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: 480)]
         )
+        XCTAssertEqual(LegacyPlanSeedCatalog.forceF80.steps.first { $0.id == "f80-set-1-rep-12" }?.duration, 16)
     }
 
     func testPlanCatalogMatchesLiteralizedLegacyPlanSeeds() throws {
@@ -1208,7 +1260,21 @@ final class PlanStorageTests: XCTestCase {
                 .flatMap(\.targets)
                 .first { $0.feature == .mediumPinch }
         )
-        XCTAssertFalse(BoardTargetResolver.resolveHoldIDs(for: reiMediumPinch, on: compact).isEmpty)
+        XCTAssertEqual(reiMediumPinch.prescription?.feature, .mediumPinch)
+        XCTAssertTrue(BoardTargetResolver.resolveHoldIDs(for: reiMediumPinch, on: compact).isEmpty)
+        XCTAssertEqual(LegacyPlanSeedCatalog.reiHangboardSample.steps.filter { $0.id.hasPrefix("rei-sample-4-rep-") }.count, 6)
+
+        let recordedWork = try WorkoutActivityRecorder().segments(
+            for: PlanCatalog.reiHangboardSample.prepared(on: compact),
+            on: compact
+        ).filter { $0.kind == .work }
+        XCTAssertEqual(recordedWork.count, 30)
+        let pinch = recordedWork.filter { $0.holdType == HoldKind.pinch.rawValue }
+        XCTAssertEqual(pinch.count, 6)
+        XCTAssertTrue(pinch.allSatisfy { $0.holdIDs.isEmpty })
+        let pockets = recordedWork.filter { $0.holdType == HoldKind.pocket.rawValue }
+        XCTAssertEqual(pockets.count, 6)
+        XCTAssertTrue(pockets.allSatisfy { $0.sizeMillimeters != nil })
     }
 
     func testHoopersRoundTwoKeepsFiveRecruitmentRepsPerHandAcrossThreeSets() throws {
@@ -1226,8 +1292,9 @@ final class PlanStorageTests: XCTestCase {
         let hollow = steps.filter { $0.id.contains("hoopers-intro-round-5-set-") && $0.id.hasSuffix("-hollow") }
         XCTAssertEqual(pullUps.count, 4)
         XCTAssertEqual(hollow.count, 4)
-        XCTAssertTrue(pullUps.allSatisfy { $0.instruction.contains("2–4 total") })
-        XCTAssertTrue(hollow.allSatisfy { $0.instruction.contains("2–4 total paired sets") })
+        XCTAssertTrue(pullUps.allSatisfy { $0.duration == 0 })
+        XCTAssertTrue(hollow.allSatisfy { $0.duration == 0 })
+        XCTAssertTrue(hollow.allSatisfy { $0.instruction.contains("hollow rocks") && $0.instruction.contains("pause about 10 seconds") })
     }
 
     func testPlanSemanticMappingsRemainAuthoritativeDuringValidation() {

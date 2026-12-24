@@ -1,23 +1,23 @@
 import SwiftUI
 
-enum GripCueSide {
-    case left
-    case right
-}
+typealias GripCueSide = HoldPrescription.Hand
 
 struct GripDiagramView: View {
     let hold: BoardHold
     let gripType: GripType?
     let fingerConfiguration: FingerConfiguration?
+    let hand: HoldPrescription.Hand?
 
     init(
         hold: BoardHold,
         gripType: GripType?,
-        fingerConfiguration: FingerConfiguration? = nil
+        fingerConfiguration: FingerConfiguration? = nil,
+        hand: HoldPrescription.Hand? = nil
     ) {
         self.hold = hold
         self.gripType = gripType
         self.fingerConfiguration = fingerConfiguration
+        self.hand = hand
     }
 
     var body: some View {
@@ -38,23 +38,19 @@ struct GripDiagramView: View {
             }
 
             HStack(spacing: 10) {
-                GripHandCueCard(
-                    posture: gripType,
-                    fingerConfiguration: fingerConfiguration,
-                    side: .left
-                )
-                GripHandCueCard(
-                    posture: gripType,
-                    fingerConfiguration: fingerConfiguration,
-                    side: .right
-                )
+                if hand != .right {
+                    GripHandCueCard(posture: gripType, fingerConfiguration: fingerConfiguration, side: .left)
+                }
+                if hand != .left {
+                    GripHandCueCard(posture: gripType, fingerConfiguration: fingerConfiguration, side: .right)
+                }
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(cueLabel), \(accessibilityCueLabel), both hands")
+        .accessibilityLabel("\(cueLabel), \(accessibilityCueLabel), \(hand.map { "\($0.rawValue) hand" } ?? "both hands")")
     }
 
     private var cueLabel: String {

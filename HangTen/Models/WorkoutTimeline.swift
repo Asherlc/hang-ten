@@ -75,15 +75,18 @@ struct WorkoutHoldCue: Equatable {
     let hold: BoardHold
     let gripType: GripType?
     let fingerConfiguration: FingerConfiguration?
+    let hand: HoldPrescription.Hand?
 
     init(
         hold: BoardHold,
         gripType: GripType? = nil,
-        fingerConfiguration: FingerConfiguration? = nil
+        fingerConfiguration: FingerConfiguration? = nil,
+        hand: HoldPrescription.Hand? = nil
     ) {
         self.hold = hold
         self.gripType = gripType
         self.fingerConfiguration = fingerConfiguration
+        self.hand = hand
     }
 }
 
@@ -119,7 +122,8 @@ enum WorkoutHoldCuePolicy {
         return WorkoutHoldCue(
             hold: hold,
             gripType: step.gripType,
-            fingerConfiguration: step.fingerConfiguration
+            fingerConfiguration: step.fingerConfiguration,
+            hand: target.prescription?.hand
         )
     }
 }
@@ -289,5 +293,27 @@ struct WorkoutTimeline {
 
         let finalIndex = steps.index(before: steps.endIndex)
         return (finalIndex, startOffsets[finalIndex])
+    }
+}
+
+enum F80SetEndPolicy {
+    static let planID = "research.force-feedback-f80"
+
+    struct EndTarget: Equatable {
+        let omittedStepIDs: Set<String>
+        let elapsed: TimeInterval
+    }
+
+    static func endTarget(steps: [WorkoutStep], currentRepStepID: String, timeline: WorkoutTimeline) -> EndTarget? {
+        guard currentRepStepID.contains("-rep-"),
+              let currentIndex = steps.firstIndex(where: { $0.id == currentRepStepID }) else { return nil }
+        let recoveryIndex = steps.indices.dropFirst(currentIndex + 1).first {
+            steps[$0].id.hasSuffix("-recovery")
+        } ?? steps.endIndex
+        let omitted = Set(steps[currentIndex..<recoveryIndex].map(\.id))
+        let elapsed = recoveryIndex < steps.endIndex
+            ? timeline.startOffset(for: steps[recoveryIndex].id) ?? timeline.duration
+            : timeline.duration
+        return EndTarget(omittedStepIDs: omitted, elapsed: elapsed)
     }
 }

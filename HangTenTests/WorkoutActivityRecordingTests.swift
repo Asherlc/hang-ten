@@ -448,6 +448,59 @@ final class WorkoutActivityRecordingTests: XCTestCase {
         }
     }
 
+    func testPrescribedTargetSelectsOneSymmetricPairAndRecorderUsesOnlyThatChoice() throws {
+        let target = HoldTarget.prescribed(.init(label: "Medium edge", kind: .edge, depth: 20...22))
+        let choice = try XCTUnwrap(BoardTargetResolver.choices(for: target, on: board).first)
+        XCTAssertEqual(choice.holdIDs, ["edge-left", "edge-right"])
+        XCTAssertFalse(choice.isSubstitution)
+        let recorded = try WorkoutActivityRecorder().segments(for: plan([
+            WorkoutSegment(kind: .work, target: target, timing: .fixed, duration: 10)
+        ]), on: board)
+        XCTAssertEqual(recorded.map(\.holdIDs), [["edge-left", "edge-right"]])
+    }
+
+    func testPrescribedUnilateralTargetFiltersTheSelectedPairByHand() {
+        let target = HoldTarget.prescribed(.init(label: "Right edge", kind: .edge, depth: 20...22, hand: .right))
+        XCTAssertEqual(BoardTargetResolver.resolveHoldIDs(for: target, on: board), ["edge-right"])
+    }
+
+    func testPrescribedChoicesIncludeDepthSubstitutionsInPreferenceOrder() {
+        let target = HoldTarget.prescribed(.init(label: "Edge", kind: .edge, depth: 21...26))
+        let choices = BoardTargetResolver.choices(for: target, on: board)
+        XCTAssertEqual(choices.map(\.holdIDs), [["edge-left", "edge-right"], ["edge-deep"]])
+        XCTAssertFalse(choices[0].isSubstitution)
+        XCTAssertTrue(choices[1].isSubstitution)
+    }
+
+    func testCompactIITwoFingerPocketChoicesKeepBothMirroredHandsPerDepth() throws {
+        let compact = try XCTUnwrap(BoardCatalog.all.first { $0.id == "metolius.wood-grips-compact-ii" })
+        let target = HoldTarget.prescribed(.init(label: "Two finger pocket", kind: .pocket, feature: .twoFingerPocket))
+        let choices = BoardTargetResolver.choices(for: target, on: compact)
+        XCTAssertGreaterThanOrEqual(choices.count, 2)
+        XCTAssertTrue(choices.allSatisfy { $0.holdIDs.count == 2 })
+        XCTAssertTrue(choices.allSatisfy { $0.label.contains("2-finger") })
+    }
+
+    func testGenericSloperChoicesDistinguishCenterHoldFromPairedSlopers() throws {
+        let compact = try XCTUnwrap(BoardCatalog.all.first { $0.id == "metolius.wood-grips-compact-ii" })
+        let choices = BoardTargetResolver.choices(for: .kind(.sloper), on: compact)
+        let center = try XCTUnwrap(choices.first { $0.holdIDs.count == 1 })
+        let pair = try XCTUnwrap(choices.first { $0.holdIDs.count == 2 })
+
+        XCTAssertNotEqual(center.label, pair.label)
+        XCTAssertTrue(center.label.localizedCaseInsensitiveContains("center"))
+        XCTAssertTrue(pair.label.localizedCaseInsensitiveContains("pair"))
+    }
+
+    func testMissingMediumPinchRecordsExternalBlockWithoutResolvingOtherTargets() throws {
+        let target = HoldTarget.prescribed(.init(label: "Medium pinch", feature: .mediumPinch))
+        let record = try XCTUnwrap(WorkoutActivityRecorder().segments(for: plan([
+            WorkoutSegment(kind: .work, target: target, timing: .fixed, duration: 8)
+        ]), on: board).first)
+        XCTAssertEqual(record.holdIDs, [])
+        XCTAssertEqual(record.holdType, HoldKind.pinch.rawValue)
+    }
+
     func testPartiallyUnresolvedMultiTargetThrowsItsSegmentKey() {
         let workout = plan([
             WorkoutSegment(

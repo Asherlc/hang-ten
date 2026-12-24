@@ -5,6 +5,22 @@ import UIKit
 @testable import HangTen
 
 final class WorkoutTimelineTests: XCTestCase {
+    func testPreparedF100HoldCueKeepsSelectedHandAt29Millimeters() throws {
+        let plan = try XCTUnwrap(PlanCatalog.plan(id: "research.force-feedback-f100"))
+        let board = BoardCatalog.defaultBoard
+        let prepared = plan.prepared(on: board, selections: ["prescription:12 mm edge": 1])
+
+        for hand in [HoldPrescription.Hand.right, .left] {
+            let step = try XCTUnwrap(prepared.steps.first { $0.targets.first?.prescription?.hand == hand })
+            let holdID = try XCTUnwrap(step.targets.first?.holdIDs.first)
+            let hold = try XCTUnwrap(board.holds.first { $0.id == holdID })
+            let cue = try XCTUnwrap(WorkoutHoldCuePolicy.resolve(step: step, hold: hold, on: board))
+
+            XCTAssertEqual(hold.sizeMillimeters, 29)
+            XCTAssertEqual(cue.hand, hand)
+        }
+    }
+
     func testHoldCuePrefersSingleTargetStepGripOverride() {
         let hold = BoardHold(
             id: "cue-edge",
@@ -1333,13 +1349,28 @@ final class MetoliusCatalogExpansionTests: XCTestCase {
         XCTAssertEqual(
             steps.prefix(2).map(\.targets),
             [
-                [.feature(.jug), .feature(.smallEdge)],
-                [.feature(.jug), .feature(.smallEdge)]
+                [.prescribed(.init(label: "High offset jug", feature: .jug, hand: .left)), .prescribed(.init(label: "Low offset edge", feature: .smallEdge, hand: .right))],
+                [.prescribed(.init(label: "High offset jug", feature: .jug, hand: .right)), .prescribed(.init(label: "Low offset edge", feature: .smallEdge, hand: .left))]
             ]
         )
-        XCTAssertTrue(steps[1].instruction.lowercased().contains("change hands"))
+        XCTAssertTrue(steps[1].instruction.lowercased().contains("switch sides"))
+        XCTAssertTrue(steps[0].instruction.lowercased().contains("jug high"))
+        XCTAssertTrue(steps[0].instruction.lowercased().contains("edge low"))
+        XCTAssertTrue(steps[1].instruction.lowercased().contains("jug high"))
+        XCTAssertTrue(steps[1].instruction.lowercased().contains("edge low"))
         XCTAssertTrue(steps[1].instruction.lowercased().contains("repeat"))
         XCTAssertEqual(steps[2].phase, .rest)
+    }
+
+    func testAdvancedOffsetPullsSwitchPrescribedSides() {
+        let steps = PlanCatalog.metoliusAdvanced.steps.filter { $0.id.hasPrefix("advanced.minute-6.") }
+        XCTAssertEqual(steps[0].targets, [.prescribed(.init(label: "Offset slope", feature: .largeSlope, hand: .left)), .prescribed(.init(label: "Offset pocket", feature: .threeFingerPocket, hand: .right))])
+        XCTAssertEqual(steps[1].targets, [.prescribed(.init(label: "Offset slope", feature: .largeSlope, hand: .right)), .prescribed(.init(label: "Offset pocket", feature: .threeFingerPocket, hand: .left))])
+    }
+
+    func testIntermediateMinuteNineUsesBroadSloperTarget() {
+        let step = PlanCatalog.metoliusIntermediate.steps.first { $0.id == "intermediate.minute-9.task-1" }!
+        XCTAssertEqual(step.targets, [.kind(.sloper)])
     }
 
     func testMaxEffortMetoliusStepsUseStopwatchTiming() {
@@ -1357,11 +1388,25 @@ final class MetoliusCatalogExpansionTests: XCTestCase {
         ])
     }
 
-    func testAdvancedMinuteFourLeavesTwentySecondsToRest() {
+    func testAdvancedMinuteFourIsUntargetedSelfDirectedCycle() {
         let steps = PlanCatalog.metoliusAdvanced.steps.filter { $0.id.hasPrefix("advanced.minute-4.") }
 
-        XCTAssertEqual(steps.map(\.duration), [40, 20])
-        XCTAssertEqual(steps.last?.phase, .rest)
+        XCTAssertEqual(steps.map(\.duration), [60])
+        XCTAssertEqual(steps[0].phase, .conditioning)
+        XCTAssertNil(steps[0].timedWorkDuration)
+        XCTAssertTrue(steps[0].instruction.contains("without coming off"))
+        XCTAssertTrue(steps[0].targets.isEmpty)
+    }
+
+    func testMethodEMOMOffsetIsOneSimultaneousTaskWithPrescribedTargets() {
+        let steps = PlanCatalog.methodEMOM.steps.filter { $0.id.hasPrefix("method-emom-minute-7") }
+        XCTAssertEqual(steps.map(\.duration), [15, 45])
+        XCTAssertEqual(steps[0].segments.count, 1)
+        XCTAssertEqual(steps[0].segments[0].targets, steps[0].targets)
+        XCTAssertEqual(steps[0].targets, [
+            .prescribed(.init(label: "Offset jug", feature: .jug, hand: .left)),
+            .prescribed(.init(label: "Offset edge", feature: .smallEdge, hand: .right))
+        ])
     }
 
     func testMetoliusPlansRemainTenMinutesAndAreMarkedAdapted() {
@@ -1371,7 +1416,7 @@ final class MetoliusCatalogExpansionTests: XCTestCase {
             PlanCatalog.metoliusAdvanced
         ]
 
-        XCTAssertEqual(plans.map(\.steps.count), [20, 26, 27])
+        XCTAssertEqual(plans.map(\.steps.count), [20, 26, 26])
         for plan in plans {
             XCTAssertEqual(plan.duration, 600)
             XCTAssertEqual(plan.provenance, .adapted)
@@ -1822,5 +1867,43 @@ final class WorkoutSessionStateTests: XCTestCase {
         XCTAssertEqual(state.pausedElapsed, 90)
         XCTAssertEqual(state.currentElapsed(planDuration: timeline.duration, at: now + 10), 90)
         XCTAssertFalse(state.canNavigate(planDuration: timeline.duration, at: now))
+    }
+}
+
+final class F80SetEndPolicyTests: XCTestCase {
+    private var plan: TrainingPlan { PlanCatalog.plan(id: "research.force-feedback-f80")! }
+
+    func testFirstAndMiddleSetsOmitFromCurrentRepThroughRecoveryAndKeepEarlierSteps() {
+        let timeline = WorkoutTimeline(steps: plan.steps)
+        for step in plan.steps.filter({ $0.id == "f80-set-1-rep-1.segment-1" || $0.id == "f80-set-2-rep-1.segment-1" }) {
+            let target = F80SetEndPolicy.endTarget(steps: plan.steps, currentRepStepID: step.id, timeline: timeline)!
+            XCTAssertFalse(target.omittedStepIDs.contains("f80-set-1-rep-1.segment-1") && step.id != "f80-set-1-rep-1.segment-1")
+            XCTAssertEqual(target.elapsed, timeline.startOffset(for: "f80-set-\(step.id.contains("set-1") ? 1 : 2)-recovery"))
+            XCTAssertTrue(target.omittedStepIDs.contains(step.id))
+            XCTAssertFalse(target.omittedStepIDs.contains("f80-set-1-recovery"))
+        }
+    }
+
+    func testLastSetTargetsPlanEnd() {
+        let lastRep = plan.steps.last(where: { $0.id.contains("-rep-") })!
+        let timeline = WorkoutTimeline(steps: plan.steps)
+        let target = F80SetEndPolicy.endTarget(steps: plan.steps, currentRepStepID: lastRep.id, timeline: timeline)!
+        XCTAssertEqual(target.elapsed, plan.duration)
+        XCTAssertTrue(target.omittedStepIDs.contains(lastRep.id))
+    }
+
+    func testCurrentShortRestPreservesCompletedRepByStartingAtNextStep() {
+        let timeline = WorkoutTimeline(steps: plan.steps)
+        let first = plan.steps.first(where: { $0.id == "f80-set-1-rep-1.segment-1" })!
+        let next = plan.steps[plan.steps.firstIndex(where: { $0.id == first.id })! + 1]
+        let target = F80SetEndPolicy.endTarget(steps: plan.steps, currentRepStepID: next.id, timeline: timeline)!
+        XCTAssertFalse(target.omittedStepIDs.contains(first.id))
+        XCTAssertTrue(target.omittedStepIDs.contains(next.id))
+    }
+
+    func testOtherOrMissingStepsAreIgnored() {
+        let timeline = WorkoutTimeline(steps: plan.steps)
+        XCTAssertNil(F80SetEndPolicy.endTarget(steps: plan.steps, currentRepStepID: "other-rep-1", timeline: timeline))
+        XCTAssertNil(F80SetEndPolicy.endTarget(steps: plan.steps, currentRepStepID: "missing-rep-1", timeline: timeline))
     }
 }

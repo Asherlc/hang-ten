@@ -133,6 +133,7 @@ enum WorkoutTargetDefinition: Codable, Hashable {
     case holdIDs([String])
     case kind(HoldKind)
     case feature(HoldFeature, fallbacks: [HoldFeature])
+    case prescribed(HoldPrescription)
 
     private enum CodingKeys: String, CodingKey {
         case semantic
@@ -141,10 +142,16 @@ enum WorkoutTargetDefinition: Codable, Hashable {
         case kind
         case feature
         case fallbackFeatures
+        case prescription
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+
+        if let value = try container.decodeIfPresent(HoldPrescription.self, forKey: .prescription) {
+            self = .prescribed(value)
+            return
+        }
 
         if let value = try container.decodeIfPresent(String.self, forKey: .semantic) {
             self = .semantic(value)
@@ -195,6 +202,8 @@ enum WorkoutTargetDefinition: Codable, Hashable {
             if !fallbacks.isEmpty {
                 try container.encode(fallbacks, forKey: .fallbackFeatures)
             }
+        case .prescribed(let value):
+            try container.encode(value, forKey: .prescription)
         }
     }
 }
@@ -374,6 +383,7 @@ extension WorkoutTargetDefinition {
         _ target: HoldTarget,
         semanticHoldID: (([String]) -> String?)? = nil
     ) -> WorkoutTargetDefinition {
+        if let prescription = target.prescription { return .prescribed(prescription) }
         if let kind = target.kind {
             return .kind(kind)
         }
@@ -723,7 +733,8 @@ enum PlanLibraryValidator {
         if step.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             issues.append(PlanValidationIssue(path: "\(path).id", message: "Step ID cannot be empty."))
         }
-        if !step.duration.isFinite || step.duration <= 0 {
+        let isUntimedConditioningGuide = step.duration == 0 && step.phase == .conditioning && step.segments.isEmpty && step.targets.isEmpty && step.activeDuration == nil && step.gripType == nil && step.fingerConfiguration == nil
+        if !step.duration.isFinite || (step.duration <= 0 && !isUntimedConditioningGuide) {
             issues.append(PlanValidationIssue(path: "\(path).duration", message: "Duration must be finite and greater than zero."))
         }
         if let activeDuration = step.activeDuration {
@@ -1025,6 +1036,13 @@ enum PlanLibraryValidator {
                         )
                     )
                 }
+            case .prescribed(let prescription):
+                if prescription.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    issues.append(PlanValidationIssue(path: targetPath, message: "A prescribed target label cannot be empty."))
+                }
+                if let depth = prescription.depth, depth.lowerBound <= 0 || depth.upperBound <= 0 {
+                    issues.append(PlanValidationIssue(path: targetPath, message: "Prescribed target depths must be positive."))
+                }
             }
         }
     }
@@ -1178,6 +1196,8 @@ struct PlanDefinitionResolver {
                         fallbackFeatures: fallbacks
                     )
                 )
+            case .prescribed(let prescription):
+                resolved.append(.prescribed(prescription))
             }
         }
 
@@ -1513,27 +1533,27 @@ enum BuiltInPlanLibraryDefinition {
         } else if plan.id == LegacyPlanSeedCatalog.latticeLiteHomeAdaptations.id {
             notes = [
                 "Weekly-template frequencies are preserved exactly from the source sample week.",
-                "The app uses 60-second manual/coach-guided preview rows because the source template does not prescribe task durations or counts."
+                "This is a readable reference guide; rows have no timers, targets, or prescribed grip."
             ]
         } else if plan.id == LegacyPlanSeedCatalog.hoopersBetaIntroductory.id {
             notes = [
-                "Exact round order, counts, hold durations, rest intervals, and optional Round 5 guidance are retained.",
-                "The app uses manual 60-second conditioning rows where Hooper's Beta gives a rep range or coach-guided movement rather than a standalone timer."
+                "Hooper's Beta introductory routine edition; round order, counts, hold durations, recovery guidance, and optional Round 5 are retained.",
+                "Untimed conditioning rows present source rep-range and coach-guided movements as instructions. App hand alternation is a presentation order; it does not add source rest timing."
             ]
         } else if plan.id == LegacyPlanSeedCatalog.methodRepeaters.id || plan.id == LegacyPlanSeedCatalog.methodEMOM.id {
             notes = [
-                "Both Method Climbing workouts are included; source ranges and exact EMOM order are retained.",
-                "The app defaults repeater ranges to 7s/7s and 105s recovery, and uses 5 seconds per pull-up or 1 second per knee raise where the source gives no movement duration."
+                "Both Method Climbing workouts are included; the repeater edge minimum, source timing ranges, and exact EMOM order are retained.",
+                "The app defaults repeaters to 7s/7s and 105s recovery; the final short rest is omitted before longer recovery. Pull-ups use 5 seconds and knee raises use 1 second where the source gives no movement duration."
             ]
         } else if plan.id == LegacyPlanSeedCatalog.latticeBeginnerGuide.id {
             notes = [
                 "Reference-plan guidance is preserved without inventing counts or a weekly schedule.",
-                "The app uses coach-guided preview rows; the 20-second foot-supported hang remains explicitly an example, not a universal prescription."
+                "This is a readable reference guide; the light supported 20-second hang remains an example only, not a prescribed hold duration."
             ]
         } else if plan.id == LegacyPlanSeedCatalog.reiHangboardSample.id {
             notes = [
                 "Source warm-up alternatives, five grip groups, 7–10s/5s interval guidance, six repeats, recovery, and pain warning are retained.",
-                "The app defaults the source ranges to 7 seconds and uses a manual 25-minute warm-up preview."
+                "The app presets hangs to 7 seconds within the source's 7–10-second range. Warm-up is presented as untimed choices: 20–30 minutes of easy climbing/traversing or 20-/30-second big-hold hangs plus pull-up sets."
             ]
         } else {
             notes = ["Preserved from the original Hang Ten routine catalog."]
