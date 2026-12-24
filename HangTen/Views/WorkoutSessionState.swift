@@ -90,14 +90,16 @@ enum WorkoutAudioCuePolicy {
 		endsWork: Bool = false,
 		followingShortIntervals: [CountdownAudioSchedule.ShortInterval] = [],
 		isComplete: Bool,
-		countdownKind: WorkoutCountdownKind? = nil
+		countdownKind: WorkoutCountdownKind? = nil,
+		countdownSound: WorkoutCountdownSound = .voice
 	) -> WorkoutAudioMoment? {
 		if initialCountdown == 0,
 		   let intervalDuration,
 		   intervalDuration <= 3 {
 			return nil
 		}
-		if initialCountdown == 0, intervalSecondsRemaining == 4, !isComplete {
+		let armThreshold = countdownSound == .beeps ? 3 : 4
+		if initialCountdown == 0, intervalSecondsRemaining == armThreshold, !isComplete {
 			let schedule = CountdownAudioSchedule(remainingFrom: "3", endsWork: endsWork)
 				.appendingShortIntervals(
 					followingShortIntervals,
@@ -368,6 +370,11 @@ enum WorkoutSessionPolicy {
     }
 }
 
+struct WorkoutLiveActivityWindow: Equatable {
+    let current: ClosedRange<TimeInterval>
+    let following: [ClosedRange<TimeInterval>]
+}
+
 struct WorkoutSessionState: Equatable {
     var activeStartUptime: TimeInterval?
     var countdownKind: WorkoutCountdownKind?
@@ -406,12 +413,42 @@ struct WorkoutSessionState: Equatable {
         return min(pausedElapsed + activeElapsed, elapsedLimit(planDuration: planDuration))
     }
 
-    func liveActivityWindow(planDuration: TimeInterval, at uptime: TimeInterval) -> ClosedRange<TimeInterval>? {
+    /// Stable monotonic live-activity window for the current and upcoming phases,
+    /// anchored at `activeStartUptime - pausedElapsed` so pauses/resumes
+    /// preserve fractions correctly.
+    func liveActivityWindow(in timeline: WorkoutTimeline, at uptime: TimeInterval) -> WorkoutLiveActivityWindow? {
         guard let start = activeStartUptime else { return nil }
-        let remainingAtStart = elapsedLimit(planDuration: planDuration) - pausedElapsed
-        let end = start + remainingAtStart
-        guard remainingAtStart > 0, end > uptime else { return nil }
-        return start...end
+        let anchor = start - pausedElapsed
+        let limit = elapsedLimit(planDuration: timeline.duration)
+        func phase(at elapsed: TimeInterval) -> ClosedRange<TimeInterval>? {
+            guard elapsed < limit,
+                  let step = timeline.step(at: elapsed),
+                  !step.requiresManualAdvance,
+                  let offset = timeline.startOffset(for: step.id) else { return nil }
+            let end = min(offset + step.duration, limit)
+            let split = cycleRestWindows[step.id]?.lowerBound ?? (step.hasRestInterval ? offset + step.activeDuration : end)
+            if elapsed < split { return offset...min(split, end) }
+            return split...end
+        }
+        func uptimeRange(_ span: ClosedRange<TimeInterval>) -> ClosedRange<TimeInterval> {
+            (anchor + span.lowerBound)...(anchor + span.upperBound)
+        }
+        var elapsed = currentElapsed(planDuration: timeline.duration, at: uptime)
+        let current: ClosedRange<TimeInterval>
+        if let countdownKind, uptime < start {
+            current = (start - WorkoutSessionPolicy.countdownDuration(for: countdownKind))...start
+        } else {
+            guard let span = phase(at: elapsed) else { return nil }
+            current = uptimeRange(span)
+            elapsed = span.upperBound
+        }
+        var following: [ClosedRange<TimeInterval>] = []
+        // Bound archived timer views while covering a typical repeater set and rest.
+        while following.count < 15, let span = phase(at: elapsed), span.upperBound > elapsed {
+            following.append(uptimeRange(span))
+            elapsed = span.upperBound
+        }
+        return WorkoutLiveActivityWindow(current: current, following: following)
     }
 
     func countdownRemaining(at uptime: TimeInterval) -> Int {

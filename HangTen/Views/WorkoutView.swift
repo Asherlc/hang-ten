@@ -478,9 +478,7 @@ struct WorkoutView: View {
 		}
 		.onChange(of: scenePhase) { _, phase in
             let uptime = WorkoutClock.continuousTime
-            if phase == .active {
-                liveActivity.sync(window: liveActivityWindow(at: uptime), planTitle: plan.title, canStart: true)
-            } else {
+            if phase != .active {
                 // Stopping audio resets preparation. Take ownership of any
                 // waiting countdown before its task or preparation callback can start it.
                 let pending = pendingCountdownStart
@@ -494,6 +492,7 @@ struct WorkoutView: View {
                     beginVisibleCountdown(pending, at: uptime)
                 }
             }
+            liveActivity.sync(window: liveActivityWindow(at: uptime), planTitle: plan.title, canStart: phase == .active)
 		}
 		.onChange(of: audioCoach.countdownPreparationState) { _, state in
 			guard let pendingCountdownStart else { return }
@@ -1840,9 +1839,9 @@ struct WorkoutView: View {
 		didInterruptRecorder = true
 	}
 
-    private func liveActivityWindow(at uptime: TimeInterval) -> ClosedRange<TimeInterval>? {
+    private func liveActivityWindow(at uptime: TimeInterval) -> WorkoutLiveActivityWindow? {
         guard !didComplete else { return nil }
-        return sessionState.liveActivityWindow(planDuration: sessionDuration, at: uptime)
+        return sessionState.liveActivityWindow(in: timeline, at: uptime)
     }
 
     private func currentElapsed(at uptime: TimeInterval) -> TimeInterval {
@@ -2073,7 +2072,8 @@ struct WorkoutView: View {
 				in: activeSteps,
 				startingAt: intervalEndElapsed
 			),
-			isComplete: isComplete
+			isComplete: isComplete,
+			countdownSound: audioCoach.countdownSound
 		)
 	}
 

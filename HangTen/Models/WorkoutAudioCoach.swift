@@ -244,7 +244,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     private let sleep: (Duration) async throws -> Void
     private let logger = Logger(subsystem: "com.hangten.training", category: "WorkoutAudio")
     private var configuredAudioSession = false
-    private var countdownSound: WorkoutCountdownSound
+    private(set) var countdownSound: WorkoutCountdownSound
     private var ownsCountdownSchedule = false
     private var countdownPreparationGeneration = 0
     private var pendingCountdownRequest: PendingCountdownRequest?
@@ -425,15 +425,17 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         guard configureAudioSessionIfNeeded() else { return false }
 
         let startHostTime = AVAudioTime.hostTime(forSeconds: startUptime)
-        guard countdownScheduler.schedule(schedule, startHostTime: startHostTime) else {
-            let phrases = schedule.cues.map(\.phrase).joined(separator: ",")
+        let playbackSchedule = countdownSound == .beeps ? schedule.forBeeps() : schedule
+
+        guard countdownScheduler.schedule(playbackSchedule, startHostTime: startHostTime) else {
+            let phrases = playbackSchedule.cues.map(\.phrase).joined(separator: ",")
             logger.error("Unable to pre-schedule numeric countdown \(phrases, privacy: .public)")
             deactivateAudioSessionIfSpeechStopped()
             return false
         }
 
         ownsCountdownSchedule = true
-        let sequenceEndUptime = startUptime + schedule.endOffset
+        let sequenceEndUptime = startUptime + playbackSchedule.endOffset
         countdownCompletionScheduler.schedule(atUptime: sequenceEndUptime) { [weak self] in
             self?.finishOwnedCountdownSchedule()
         }

@@ -19,6 +19,36 @@ final class SettingsUITests: XCTestCase {
         XCTAssertFalse(app.segmentedControls["settings.loadAdjustmentUnit"].exists)
     }
 
+    func testCountdownSoundSelectionChangesAndPersists() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["HANGTEN_REVIEW_SETTINGS"] = "1"
+        app.launch()
+
+        let control = app.segmentedControls["settings.countdownSound"]
+        XCTAssertTrue(control.waitForExistence(timeout: 15))
+
+        let voice = control.buttons["Voice"]
+        let beeps = control.buttons["Beeps"]
+
+        let (initial, other) = voice.isSelected ? (voice, beeps) : (beeps, voice)
+        XCTAssertTrue(initial.isSelected)
+
+        other.tap()
+        XCTAssertFalse(initial.isSelected)
+        XCTAssertTrue(other.isSelected)
+
+        app.terminate()
+        app.launch()
+
+        XCTAssertTrue(control.waitForExistence(timeout: 15))
+        XCTAssertTrue(other.isSelected)
+        XCTAssertFalse(initial.isSelected)
+
+        initial.tap()
+        XCTAssertTrue(initial.isSelected)
+        XCTAssertFalse(other.isSelected)
+    }
+
     func testPlansPageDoesNotShowLearnMoreCard() {
         let app = XCUIApplication()
         app.launchEnvironment["HANGTEN_REVIEW_PLANS"] = "1"

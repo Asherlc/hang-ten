@@ -83,6 +83,32 @@ struct CountdownAudioSchedule: Hashable {
     }
 }
 
+extension CountdownAudioSchedule {
+    /// Returns a beep schedule where each cue's buffers are scheduled to START
+    /// at the end of its slot (the next cue's offset, or the end offset for
+    /// the last cue), with the end offset extended so the last buffer can
+    /// fully play before the countdown sequence is torn down.
+    func forBeeps() -> CountdownAudioSchedule {
+        let endOffset = self.endOffset
+        var beeps: [Cue] = []
+        for (index, cue) in self.cues.enumerated() {
+            let offset: TimeInterval
+            if index + 1 < self.cues.count {
+                offset = self.cues[index + 1].offset
+            } else {
+                offset = endOffset
+            }
+            beeps.append(Cue(phrase: cue.phrase, offset: offset, endsWork: cue.endsWork))
+        }
+        return CountdownAudioSchedule(
+            cues: beeps,
+            endOffset: endOffset + Self.beepTailPadding
+        )
+    }
+
+    private static let beepTailPadding: TimeInterval = 0.2
+}
+
 struct CountdownAudioRenderAttemptPolicy {
     static let maximumAttempts = 3
 
@@ -397,7 +423,8 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
                 buffersByPhrase: buffersByPhrase,
                 startHostTime: startHostTime
               ),
-              currentHostTime() < startHostTime else {
+              let firstBufferHostTime = scheduledBuffers.first?.hostTime,
+              currentHostTime() < firstBufferHostTime else {
             return false
         }
 
@@ -409,7 +436,7 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
             return false
         }
 
-        guard currentHostTime() < startHostTime else {
+        guard currentHostTime() < firstBufferHostTime else {
             stop()
             return false
         }
@@ -422,7 +449,7 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
             )
         }
 
-        guard currentHostTime() < startHostTime else {
+        guard currentHostTime() < firstBufferHostTime else {
             stop()
             return false
         }

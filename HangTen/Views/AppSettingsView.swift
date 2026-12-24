@@ -1,6 +1,34 @@
 import SwiftUI
 import UIKit
 
+private struct SettingsSegmentedControl<Choice: Equatable>: UIViewRepresentable {
+    let choices: [Choice]
+    @Binding var selection: Choice
+    let label: KeyPath<Choice, String>
+    let accessibilityIdentifier: String
+
+    func makeUIView(context: Context) -> UISegmentedControl {
+        let control = UISegmentedControl(items: choices.map { $0[keyPath: label] })
+        control.selectedSegmentTintColor = UIColor(Color.hangGreenDark)
+        control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
+        control.setTitleTextAttributes([.foregroundColor: UIColor(Color.hangInk)], for: .normal)
+        control.accessibilityIdentifier = accessibilityIdentifier
+        control.addAction(
+            UIAction { [choices, selection = $selection] action in
+                guard let control = action.sender as? UISegmentedControl,
+                      choices.indices.contains(control.selectedSegmentIndex) else { return }
+                selection.wrappedValue = choices[control.selectedSegmentIndex]
+            },
+            for: .valueChanged
+        )
+        return control
+    }
+
+    func updateUIView(_ uiView: UISegmentedControl, context: Context) {
+        uiView.selectedSegmentIndex = choices.firstIndex(of: selection) ?? UISegmentedControl.noSegment
+    }
+}
+
 struct AppSettingsView: View {
     @EnvironmentObject private var store: AppStore
     @EnvironmentObject private var motherboardBluetoothService: MotherboardBluetoothService
@@ -85,26 +113,26 @@ struct AppSettingsView: View {
                 Text("Weight unit")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
                     .foregroundStyle(Color.hangInk)
-                Picker("Weight unit", selection: $motherboardSettingsStore.loadAdjustmentUnit) {
-                    ForEach(WorkoutLoadAdjustmentDisplayUnit.allCases) { unit in
-                        Text(unit.label).tag(unit)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("settings.loadAdjustmentUnit")
+                SettingsSegmentedControl(
+                    choices: WorkoutLoadAdjustmentDisplayUnit.allCases,
+                    selection: $motherboardSettingsStore.loadAdjustmentUnit,
+                    label: \.label,
+                    accessibilityIdentifier: "settings.loadAdjustmentUnit"
+                )
+                .frame(maxWidth: .infinity)
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Force unit")
                     .font(.system(.subheadline, design: .rounded, weight: .bold))
                     .foregroundStyle(Color.hangInk)
-                Picker("Force unit", selection: $motherboardSettingsStore.forceUnit) {
-                    ForEach(MotherboardForceUnit.allCases) { unit in
-                        Text(unit.label).tag(unit)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("settings.forceUnit")
+                SettingsSegmentedControl(
+                    choices: MotherboardForceUnit.allCases,
+                    selection: $motherboardSettingsStore.forceUnit,
+                    label: \.label,
+                    accessibilityIdentifier: "settings.forceUnit"
+                )
+                .frame(maxWidth: .infinity)
             }
         }
         .hangCard()
@@ -115,13 +143,13 @@ struct AppSettingsView: View {
             Text("Countdown sound")
                 .font(.system(.subheadline, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.hangInk)
-            Picker("Countdown sound", selection: $countdownSound) {
-                ForEach(WorkoutCountdownSound.allCases) { sound in
-                    Text(sound.label).tag(sound)
-                }
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("settings.countdownSound")
+            SettingsSegmentedControl(
+                choices: WorkoutCountdownSound.allCases,
+                selection: $countdownSound,
+                label: \.label,
+                accessibilityIdentifier: "settings.countdownSound"
+            )
+            .frame(maxWidth: .infinity)
             Text("Other workout cues still use voice.")
                 .font(.system(.footnote, design: .rounded, weight: .medium))
                 .foregroundStyle(Color.hangMuted)

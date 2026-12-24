@@ -97,12 +97,18 @@ struct FreeWorkoutGuidedHangCountdown: Equatable {
     /// original planned duration was ≤3 (matching `WorkoutAudioCuePolicy`).
     static func endCountdownAudio(
         plannedDuration: TimeInterval,
-        remaining: TimeInterval
+        remaining: TimeInterval,
+        sound: WorkoutCountdownSound = .voice
     ) -> (schedule: CountdownAudioSchedule, delay: TimeInterval)? {
         guard plannedDuration > 3, remaining > 0 else { return nil }
 
         if remaining > 3 {
             return (CountdownAudioSchedule(remainingFrom: "3", endsWork: true), remaining - 3)
+        }
+
+        if sound == .beeps, remaining < 3 {
+            let schedule = CountdownAudioSchedule(remainingFrom: String(Int(ceil(remaining))), endsWork: true)
+            return (schedule, remaining - schedule.endOffset)
         }
 
         let firstNumber = min(3, max(1, Int(ceil(remaining))))

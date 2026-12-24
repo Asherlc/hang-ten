@@ -7,7 +7,7 @@ final class WorkoutLiveActivityController {
     private static let launchID = UUID()
     private static let logger = Logger(subsystem: "com.hangten.training", category: "WorkoutLiveActivity")
     private var activity: Activity<WorkoutLiveActivityAttributes>?
-    private var publishedWindow: ClosedRange<TimeInterval>?
+    private var publishedWindow: WorkoutLiveActivityWindow?
     private var pendingUpdate: Task<Void, Never>?
 
     static func endPreviousLaunchActivities() async {
@@ -17,7 +17,7 @@ final class WorkoutLiveActivityController {
         }
     }
 
-    func sync(window: ClosedRange<TimeInterval>?, planTitle: String, canStart: Bool) {
+    func sync(window: WorkoutLiveActivityWindow?, planTitle: String, canStart: Bool) {
         guard let window else {
             end()
             return
@@ -37,15 +37,18 @@ final class WorkoutLiveActivityController {
 
         let now = Date()
         let uptime = WorkoutClock.continuousTime
-        guard window.upperBound > uptime else {
+        guard window.current.upperBound > uptime else {
             end()
             return
         }
-        let start = now.addingTimeInterval(window.lowerBound - uptime)
-        let end = now.addingTimeInterval(window.upperBound - uptime)
-        let interval = start...end
+        func dates(_ range: ClosedRange<TimeInterval>) -> ClosedRange<Date> {
+            let start = now.addingTimeInterval(range.lowerBound - uptime)
+            let end = now.addingTimeInterval(range.upperBound - uptime)
+            return start...end
+        }
+        let interval = dates(window.current)
         let content = ActivityContent(
-            state: WorkoutLiveActivityAttributes.ContentState(interval: interval),
+            state: WorkoutLiveActivityAttributes.ContentState(interval: interval, following: window.following.map(dates)),
             staleDate: interval.upperBound
         )
 
