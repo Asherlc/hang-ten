@@ -2028,16 +2028,15 @@ struct TrainingPlan: Identifiable, Hashable {
 /// plan retains its semantic target; the session narrows it without changing the
 /// catalog or recording a different hold from the one shown in the preview.
 enum TrainingEdgeSelection {
-    static func requiresDepthChoice(for plan: TrainingPlan) -> Bool {
-        [
-            "warmup.entralpi.max-hang-ramp",
+    static func requiresDepthChoice(for plan: TrainingPlan, hasMeasuredEdges: Bool = true) -> Bool {
+        if plan.id == "warmup.entralpi.max-hang-ramp" { return true }
+        return hasMeasuredEdges && [
             "research.eva-int-hangs",
-            "method.intermediate-hangboarding.repeaters"
+            "method.intermediate-hangboarding.repeaters",
+            "lattice.7-3.aerobic-capacity",
+            "lattice.7-3.aerobic-power",
+            "lattice.7-3.anaerobic-capacity"
         ].contains(plan.id)
-    }
-
-    static func shouldRequestDepthChoice(for plan: TrainingPlan, hasMeasuredDepths: Bool) -> Bool {
-        requiresDepthChoice(for: plan) && (hasMeasuredDepths || plan.id == "warmup.entralpi.max-hang-ramp")
     }
 
     static func supports(_ plan: TrainingPlan) -> Bool {

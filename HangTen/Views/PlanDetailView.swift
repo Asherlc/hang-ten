@@ -161,6 +161,8 @@ struct PlanDetailView: View {
     @State private var initialWeightSource = WorkoutInitialWeightSource.untracked
     @State private var manualWeight = 0.0
     @State private var manualWeightIncludesBodyweight = false
+    @State private var targetLoadTestedMaxTotal: Double?
+    @FocusState private var targetLoadFieldFocused: Bool
 
     @State private var selectedTrainingDepth: Double?
     @State private var resolvedTrainingEdgeInput: TrainingEdgeResolutionInput?
@@ -190,8 +192,7 @@ struct PlanDetailView: View {
 
     private var needsTrainingDepthChoice: Bool {
         guard let basePlan,
-              TrainingEdgeSelection.shouldRequestDepthChoice(for: basePlan, hasMeasuredDepths: !trainingEdgeDepths.isEmpty)
-        else { return false }
+              TrainingEdgeSelection.requiresDepthChoice(for: basePlan, hasMeasuredEdges: !trainingEdgeDepths.isEmpty) else { return false }
         return selectedTrainingDepth.map { !trainingEdgeDepths.contains($0) } ?? true
     }
 
@@ -201,7 +202,7 @@ struct PlanDetailView: View {
             return "Choose an edge for this session. Aim to approach failure on the last hang of the last set."
         case "method.intermediate-hangboarding.repeaters":
             return "Choose an edge you can hold for at least 5 seconds."
-        case "warmup.entralpi.max-hang-ramp":
+        case _ where TrainingEdgeSelection.requiresDepthChoice(for: plan):
             return trainingEdgeDepths.isEmpty
                 ? "No measured training-edge depth is available on this board."
                 : "Use the edge and grip you will train."
@@ -214,13 +215,10 @@ struct PlanDetailView: View {
         guard let basePlan else { return nil }
         guard TrainingEdgeSelection.supports(basePlan) else { return basePlan }
         guard resolvedTrainingEdgeInput == trainingEdgeResolutionInput else { return nil }
-        let requiresSelection = TrainingEdgeSelection.shouldRequestDepthChoice(
-            for: basePlan, hasMeasuredDepths: !trainingEdgeDepths.isEmpty
-        )
         return PlanDetailPlanResolver.trainingEdgeVariant(
             from: resolvedTrainingEdgePlans,
             selectedDepth: selectedTrainingDepth,
-            requiresSelection: requiresSelection
+            requiresSelection: TrainingEdgeSelection.requiresDepthChoice(for: basePlan)
         ) ?? basePlan
     }
 
@@ -281,6 +279,7 @@ struct PlanDetailView: View {
             }
         }
         .onChange(of: trainingEdgeResolutionInput, initial: true) { _, input in
+            targetLoadTestedMaxTotal = nil
             resolvedTrainingEdgePlans = input.map {
                 TrainingEdgeSelection.resolvedPlans(for: $0.plan, on: $0.board)
             } ?? [:]
@@ -291,6 +290,7 @@ struct PlanDetailView: View {
             resolvedTrainingEdgeInput = input
         }
         .onChange(of: selectedTrainingDepth) { _, depth in
+            targetLoadTestedMaxTotal = nil
             guard let input = trainingEdgeResolutionInput,
                   resolvedTrainingEdgeInput == input else { return }
             store.rememberTrainingEdgeDepth(depth, for: input.plan, on: input.board,
@@ -307,6 +307,7 @@ struct PlanDetailView: View {
             resolveSubstitutedSession()
         }
         .onChange(of: substitutionSelections) { _, _ in
+            targetLoadTestedMaxTotal = nil
             resolveSubstitutedSession()
             if resolvedSubstitutionInput == substitutionInput, let preparedSubstitutions {
                 store.rememberHoldSubstitutions(substitutionSelections, for: preparedSubstitutions)
@@ -365,6 +366,9 @@ struct PlanDetailView: View {
                     .font(.system(.footnote, design: .rounded, weight: .bold))
                     .foregroundStyle(Color.hangMuted)
             }
+            if let groupTitle = store.metadata(for: currentPlan).groupTitle {
+                Text(groupTitle).font(.subheadline).foregroundStyle(Color.hangMuted)
+            }
             Text(currentPlan.title)
                 .font(.system(.largeTitle, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.hangInk)
@@ -422,23 +426,18 @@ struct PlanDetailView: View {
             }
 
             if TrainingEdgeSelection.supports(currentPlan),
-               TrainingEdgeSelection.shouldRequestDepthChoice(
-                    for: currentPlan, hasMeasuredDepths: !trainingEdgeDepths.isEmpty
-               ) || !trainingEdgeDepths.isEmpty {
+               !trainingEdgeDepths.isEmpty || needsTrainingDepthChoice {
                 VStack(alignment: .leading, spacing: 8) {
                     SectionLabel(title: "Training edge")
                     Picker("Edge depth", selection: Binding(
                         get: {
                             selectedTrainingDepth.flatMap { trainingEdgeDepths.contains($0) ? $0 : nil }
-                                ?? (TrainingEdgeSelection.shouldRequestDepthChoice(
-                                    for: currentPlan, hasMeasuredDepths: !trainingEdgeDepths.isEmpty
-                                ) ? nil : trainingEdgeDepths.first)
+                                ?? (TrainingEdgeSelection.requiresDepthChoice(for: currentPlan)
+                                    ? nil : trainingEdgeDepths.first)
                         },
                         set: { selectedTrainingDepth = $0 }
                     )) {
-                        if TrainingEdgeSelection.shouldRequestDepthChoice(
-                            for: currentPlan, hasMeasuredDepths: !trainingEdgeDepths.isEmpty
-                        ) {
+                        if TrainingEdgeSelection.requiresDepthChoice(for: currentPlan) {
                             Text("Choose depth").tag(nil as Double?)
                         }
                         ForEach(trainingEdgeDepths, id: \.self) { depth in
@@ -454,6 +453,7 @@ struct PlanDetailView: View {
                         .foregroundStyle(Color.hangMuted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .hangCard()
             }
 
@@ -465,6 +465,9 @@ struct PlanDetailView: View {
                 )
             }
 
+            if let percent = store.metadata(for: currentPlan).targetPercentOfMax {
+                targetLoadCard(percent: percent, metadata: store.metadata(for: currentPlan))
+            }
             initialWeightSetupCard
 
             switch PlanStartAvailabilityPolicy.availability(
@@ -538,6 +541,51 @@ struct PlanDetailView: View {
         .hangCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("plan.initialWeight.setup")
+    }
+
+    private func targetLoadCard(percent: Int, metadata: PlanMetadata) -> some View {
+        let unit = motherboardSettingsStore.loadAdjustmentUnit.label
+        return VStack(alignment: .leading, spacing: 14) {
+            SectionLabel(title: "Target total · \(percent)% of max")
+            Text("Enter your tested maximum for this hold and grip, including bodyweight.")
+                .font(.system(.footnote, design: .rounded, weight: .medium))
+                .foregroundStyle(Color.hangMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack {
+                Text("Tested max")
+                TextField("Optional", value: $targetLoadTestedMaxTotal, format: .number)
+                    .keyboardType(.decimalPad)
+                    .focused($targetLoadFieldFocused)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Tested max total load")
+                    .accessibilityIdentifier("plan.targetLoad.maxTotal")
+                Text(unit).font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Color.hangMuted)
+            }
+
+            if let testedMaxTotal = targetLoadTestedMaxTotal,
+               let targetTotal = metadata.targetTotalLoad(from: testedMaxTotal) {
+                HStack {
+                    Text("Target total")
+                    Spacer()
+                    Text("\(targetTotal, format: .number.precision(.fractionLength(1))) \(unit)")
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.hangGreenDark)
+            }
+        }
+        .hangCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("plan.targetLoad.setup")
+        .toolbar {
+            if targetLoadFieldFocused {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { targetLoadFieldFocused = false }
+                }
+            }
+        }
     }
 
     private var manualWeightSetup: some View {

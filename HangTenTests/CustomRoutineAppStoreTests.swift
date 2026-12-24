@@ -321,16 +321,15 @@ final class CustomRoutineAppStoreTests: XCTestCase {
         for planID in ["research.eva-int-hangs", "method.intermediate-hangboarding.repeaters"] {
             let plan = try XCTUnwrap(PlanCatalog.plan(id: planID))
             XCTAssertTrue(TrainingEdgeSelection.supports(plan))
-            XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: plan))
-            XCTAssertTrue(TrainingEdgeSelection.shouldRequestDepthChoice(for: plan, hasMeasuredDepths: true))
-            XCTAssertFalse(TrainingEdgeSelection.shouldRequestDepthChoice(for: plan, hasMeasuredDepths: false))
+            XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: plan, hasMeasuredEdges: true))
+            XCTAssertFalse(TrainingEdgeSelection.requiresDepthChoice(for: plan, hasMeasuredEdges: false))
 
             let variants = TrainingEdgeSelection.resolvedPlans(for: plan, on: board)
             XCTAssertNotNil(variants[19])
             let selected = try XCTUnwrap(variants[29])
             XCTAssertEqual(PlanDetailPlanResolver.trainingEdgeVariant(
                 from: variants, selectedDepth: 29,
-                requiresSelection: TrainingEdgeSelection.shouldRequestDepthChoice(for: plan, hasMeasuredDepths: true)
+                requiresSelection: TrainingEdgeSelection.requiresDepthChoice(for: plan, hasMeasuredEdges: true)
             ), selected)
             let expected = PlanContactPredicate(kind: .edge, depth: .measured(.init(minimum: 29, maximum: 29)))
             for step in selected.steps where !step.isRestStep {
@@ -358,7 +357,6 @@ final class CustomRoutineAppStoreTests: XCTestCase {
 
         let entralpi = try XCTUnwrap(PlanCatalog.plan(id: "warmup.entralpi.max-hang-ramp"))
         XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: entralpi))
-        XCTAssertTrue(TrainingEdgeSelection.shouldRequestDepthChoice(for: entralpi, hasMeasuredDepths: false))
         XCTAssertTrue(TrainingEdgeSelection.supports(entralpi))
     }
 

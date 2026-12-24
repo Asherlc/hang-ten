@@ -91,6 +91,9 @@ final class PlanStorageTests: XCTestCase {
             "research.max-hangs": "219bcf2112f203a4732d831665f0cc00c395e0ee287e4618bdbfb93a34720903",
             "research.megos-one-arm-7-3": "069b713030fd32fbae5b5e47c2f1797fe1ed36a8da41d8282307b98fc76c8538",
             "research.seven-three-repeaters": "3fda2dfbe46c33b325977c3b931ef0c1359a0208129db60a236786cd128a028e",
+            "lattice.7-3.aerobic-capacity": "0f54555fbb802a4982bd774fcca24917cd9dc0caa942040a75429e4202c22b00",
+            "lattice.7-3.aerobic-power": "439134092eeb2ed132369081bbab3ca4d4a8d239768e86b45b1c52d363cb65db",
+            "lattice.7-3.anaerobic-capacity": "68eb7f9ff472f9f9cd8b9ab58c95828d7bd254e2d07b450a42bc6d81ead1239b",
             "rock-prodigy.original-advanced": "fd39b9ace30c97dfad1cf092d53bffbcf74dfaeaf6c84d83c1d21fde087acbb8",
             "rock-prodigy.original-beginner": "6f2d1013077d583e7268b8b4e4ea2382db4344f1bc554c3d92994730b18b3298",
             "rock-prodigy.pivot-intermediate": "6d3c228cf46f04cbf5ebd3f517ab6540820271e2315d204a500a9f19ab324999",
@@ -138,6 +141,64 @@ final class PlanStorageTests: XCTestCase {
             let actual = SHA256.hash(data: canonical).map { String(format: "%02x", $0) }.joined()
             XCTAssertEqual(actual, expected[plan["id"] as! String], plan["id"] as! String)
         }
+    }
+
+    func testLatticeSevenThreePlansPreserveSourceTimingTargetsAndEdgeChoice() throws {
+        let expected: [(String, Int, Int, Int, Int, Int)] = [
+            ("lattice.7-3.aerobic-capacity", 5, 18, 30, 240, 1860),
+            ("lattice.7-3.aerobic-power", 6, 12, 50, 240, 1920),
+            ("lattice.7-3.anaerobic-capacity", 6, 5, 70, 180, 1200)
+        ]
+        for (id, setCount, reps, percent, recovery, duration) in expected {
+            let plan = try XCTUnwrap(PlanCatalog.plan(id: id))
+            let metadata = try XCTUnwrap(PlanCatalog.metadata(for: id))
+            XCTAssertNil(plan.boardID)
+            XCTAssertEqual(metadata.category, "manufacturer")
+            XCTAssertEqual(metadata.focus, .fingerEndurance)
+            XCTAssertEqual(metadata.level, "Endurance")
+            XCTAssertEqual(metadata.provenance, .official)
+            XCTAssertEqual(metadata.targetPercentOfMax, percent)
+            XCTAssertEqual(metadata.groupID, "lattice.7-3")
+            XCTAssertEqual(metadata.groupTitle, "Lattice · 7/3 Repeaters")
+            XCTAssertEqual(metadata.tags, ["built-in", "manufacturer"])
+            XCTAssertEqual(plan.duration, TimeInterval(duration))
+            XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: plan))
+            XCTAssertEqual(plan.steps.filter { !$0.isRestStep }.count, setCount * reps)
+            let work = plan.steps.filter { !$0.isRestStep }
+            XCTAssertTrue(work.allSatisfy { $0.duration == 7 && $0.handUse == .double })
+            XCTAssertTrue(work.allSatisfy { $0.fingerConfiguration == nil && $0.gripType == nil })
+            XCTAssertTrue(work.allSatisfy { $0.segments.first?.duration == 7 && $0.segments.first?.timing == .fixed })
+            var expectedDurations: [TimeInterval] = []
+            for set in 0..<setCount {
+                for _ in 0..<reps { expectedDurations += [7, 3] }
+                if set < setCount - 1 { expectedDurations.append(TimeInterval(recovery)) }
+            }
+            XCTAssertEqual(plan.steps.map(\.duration), expectedDurations)
+            let expectedPhases: [WorkoutPhase] = expectedDurations.map { $0 == 7 ? .hang : .rest }
+            XCTAssertEqual(plan.steps.map(\.phase), expectedPhases)
+            XCTAssertTrue(work.allSatisfy { step in
+                guard case .tasks(let tasks)? = step.segments.first?.target else { return false }
+                return tasks.count == 1 && tasks[0].count == 2 && tasks[0].allSatisfy {
+                    $0.target?.kind == .edge && $0.target?.depth == nil
+                }
+            })
+        }
+
+        let canonical = try XCTUnwrap(PlanCatalog.plan(id: "lattice.7-3.aerobic-capacity"))
+        let selected = try XCTUnwrap(TrainingEdgeSelection.selecting(19, in: canonical, on: BoardCatalog.defaultBoard))
+        XCTAssertEqual(PlanCatalog.plan(id: canonical.id), canonical)
+        XCTAssertNotEqual(selected, canonical)
+        XCTAssertTrue(selected.steps.filter { !$0.isRestStep }.allSatisfy { step in
+            guard case .tasks(let tasks)? = step.segments.first?.target else { return false }
+            return tasks.flatMap { $0 }.allSatisfy {
+                $0.target?.depth == .measured(.init(minimum: 19, maximum: 19))
+            }
+        })
+
+        let tripleRung = try XCTUnwrap(BoardCatalog.packageStore.board(id: "lattice-triple-rung"))
+        XCTAssertEqual(TrainingEdgeSelection.availableDepths(for: canonical, on: tripleRung), [45, 20, 10])
+        let selected20 = try XCTUnwrap(TrainingEdgeSelection.selecting(20, in: canonical, on: tripleRung))
+        XCTAssertTrue(PlanHoldSubstitutions.requests(for: selected20, on: tripleRung).isEmpty)
     }
 
     func testImportedHangboardWarmUpsResolveAndAppearInFocusSearch() throws {
@@ -2791,10 +2852,16 @@ final class PlanStorageTests: XCTestCase {
     }
 
     func testShippedRoutineSeedsExceptRPTCExpandToTerminalWorkSteps() throws {
+        let terminalRestPlanIDs = [
+            "research.megos-one-arm-7-3",
+            "lattice.7-3.aerobic-capacity",
+            "lattice.7-3.aerobic-power",
+            "lattice.7-3.anaerobic-capacity"
+        ]
         let terminalSteps = try CanonicalPlanSourceFixture.all
             .filter {
                 $0.id != "rptc.seven-three-repeaters" &&
-                    $0.id != "research.megos-one-arm-7-3" &&
+                    !terminalRestPlanIDs.contains($0.id) &&
                     !["beastmaker-repeaters", "tension-6-and-10", "rock-prodigy.pivot-introductory", "rock-prodigy.pivot-intermediate"].contains($0.id) &&
                     $0.id != "research.abrahangs"
             }
@@ -2804,13 +2871,16 @@ final class PlanStorageTests: XCTestCase {
 
         XCTAssertTrue(terminalSteps.allSatisfy { $0.phase != .rest })
 
-        let megoTerminalStep = try XCTUnwrap(
-            CanonicalPlanSourceFixture.plan("research.megos-one-arm-7-3").steps
-                .flatMap(WorkoutStepNormalizer.expand)
-                .last
-        )
-        XCTAssertEqual(megoTerminalStep.phase, .rest)
-        XCTAssertEqual(megoTerminalStep.duration, 3)
+        for id in terminalRestPlanIDs {
+            let terminalStep = try XCTUnwrap(
+                CanonicalPlanSourceFixture.plan(id).steps
+                    .flatMap(WorkoutStepNormalizer.expand)
+                    .last,
+                id
+            )
+            XCTAssertEqual(terminalStep.phase, .rest, id)
+            XCTAssertEqual(terminalStep.duration, 3, id)
+        }
     }
 
     func testAbrahangsSecondGripKeepsOriginalThreeFingerPocketCue() throws {

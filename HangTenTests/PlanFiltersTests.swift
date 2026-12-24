@@ -46,7 +46,10 @@ final class PlanFiltersTests: XCTestCase {
         provenance: RoutineProvenance = .official,
         category: String = "manufacturer",
         workoutLabels: [String] = [],
-        tags: [String] = ["built-in", "manufacturer"]
+        tags: [String] = ["built-in", "manufacturer"],
+        groupID: String? = nil,
+        groupTitle: String? = nil,
+        targetPercentOfMax: Int? = nil
     ) -> PlanMetadata {
         PlanMetadata(
             title: "Test plan",
@@ -57,7 +60,10 @@ final class PlanFiltersTests: XCTestCase {
             provenance: provenance,
             category: category,
             workoutLabels: workoutLabels,
-            tags: tags
+            tags: tags,
+            groupID: groupID,
+            groupTitle: groupTitle,
+            targetPercentOfMax: targetPercentOfMax
         )
     }
 
@@ -89,7 +95,9 @@ final class PlanFiltersTests: XCTestCase {
     }
 
     private func workout(
+        id: String = "test",
         title: String = "Test workout",
+        subtitle: String = "Source-backed description",
         duration: TimeInterval = 600,
         phase: WorkoutPhase = .hang,
         stepTitle: String = "Hang",
@@ -97,7 +105,7 @@ final class PlanFiltersTests: XCTestCase {
         instruction: String = "Complete this task."
     ) -> TrainingPlan {
         TrainingPlan(
-            id: "test", title: title, subtitle: "Source-backed description",
+            id: id, title: title, subtitle: subtitle,
             level: "Intermediate", sourceLabel: "Test", sourceURL: nil,
             provenance: .custom, boardID: nil,
             steps: [WorkoutStep(
@@ -236,6 +244,70 @@ final class PlanFiltersTests: XCTestCase {
         XCTAssertEqual(lookup["method.intermediate-hangboarding.emom"]?.focus, .mixed)
         XCTAssertNil(lookup["research.abrahangs"]?.focus)
         XCTAssertFalse(lookup.values.contains { $0.focus == .pullingStrength })
+    }
+
+    func testGroupMetadataDecodesRoundTripWithDefaults() throws {
+        let decoded = try JSONDecoder().decode(PlanMetadata.self, from: JSONEncoder().encode(
+            metadata(groupID: "lattice.7-3", groupTitle: "Lattice · 7/3 Repeaters", targetPercentOfMax: 30)
+        ))
+        XCTAssertEqual(decoded.groupID, "lattice.7-3")
+        XCTAssertEqual(decoded.groupTitle, "Lattice · 7/3 Repeaters")
+        XCTAssertEqual(decoded.targetPercentOfMax, 30)
+        XCTAssertEqual(try JSONDecoder().decode(PlanMetadata.self, from: JSONEncoder().encode(decoded)), decoded)
+    }
+
+    func testGroupMetadataOmitsEmptyFieldsOnEncode() throws {
+        let empty = metadata()
+        let encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(empty)) as? [String: Any])
+        XCTAssertNil(encoded["groupID"])
+        XCTAssertNil(encoded["groupTitle"])
+        XCTAssertNil(encoded["targetPercentOfMax"])
+    }
+
+    func testInvalidTargetPercentOfMaxDoesNotYieldLoad() throws {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(metadata())) as? [String: Any])
+        json["targetPercentOfMax"] = 0
+        XCTAssertNil(try JSONDecoder().decode(PlanMetadata.self, from: JSONSerialization.data(withJSONObject: json)).targetPercentOfMax)
+        json["targetPercentOfMax"] = 101
+        XCTAssertNil(try JSONDecoder().decode(PlanMetadata.self, from: JSONSerialization.data(withJSONObject: json)).targetPercentOfMax)
+        json["targetPercentOfMax"] = 30
+        XCTAssertEqual(try JSONDecoder().decode(PlanMetadata.self, from: JSONSerialization.data(withJSONObject: json)).targetPercentOfMax, 30)
+    }
+
+    func testWorkoutSearchMatchesGroupTitle() throws {
+        let plan = workout(title: "Aerobic Capacity", subtitle: "5 × 18 reps · 30% max")
+        XCTAssertTrue(plan.matchesWorkoutSearch("Aerobic", metadata: nil))
+        XCTAssertTrue(plan.matchesWorkoutSearch("Lattice capacity", metadata: metadata(groupTitle: "Lattice · Aerobic Capacity")))
+        XCTAssertFalse(plan.matchesWorkoutSearch("lattice", metadata: metadata(groupID: "lattice.7-3")))
+    }
+
+    func testOrderedBrowserEntriesKeepFirstOccurrenceAndGroupMembers() {
+        let first = workout(id: "first", title: "First", subtitle: "")
+        let second = workout(id: "second", title: "Second", subtitle: "")
+        let middle = workout(id: "middle", title: "Middle", subtitle: "")
+        let last = workout(id: "last", title: "Last", subtitle: "")
+        let values: [String: PlanMetadata] = [
+            first.id: metadata(groupID: "a", groupTitle: "Group A"),
+            second.id: metadata(groupID: "a", groupTitle: "Group A"),
+            middle.id: metadata(),
+            last.id: metadata(groupID: "b", groupTitle: "Group B")
+        ]
+
+        let entries = WorkoutBrowserEntry.ordered([first, middle, second, last]) { values[$0.id] ?? metadata() }
+
+        XCTAssertEqual(entries.map(\.id), ["group:a", "plan:\(middle.id)", "group:b"])
+        XCTAssertEqual(entries[0].plans.map(\.id), [first.id, second.id])
+        XCTAssertEqual(entries[2].groupTitle, "Group B")
+        XCTAssertTrue(first.matchesWorkoutSearch("Lattice capacity", metadata: metadata(groupTitle: "Lattice · Aerobic Capacity")))
+    }
+
+    func testTargetTotalLoadRequiresPositiveFiniteTestedMaximum() {
+        let target = metadata(targetPercentOfMax: 30)
+        XCTAssertEqual(target.targetTotalLoad(from: 100), 30)
+        XCTAssertNil(target.targetTotalLoad(from: 0))
+        XCTAssertNil(target.targetTotalLoad(from: -10))
+        XCTAssertNil(target.targetTotalLoad(from: .infinity))
+        XCTAssertNil(metadata().targetTotalLoad(from: 100))
     }
 
 }
