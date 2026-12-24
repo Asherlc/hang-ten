@@ -422,6 +422,12 @@ the choice removes its saved default. Workout deep links enter plan detail for
 this routine so they cannot bypass the training-edge setup. A board without a
 resolvable measured depth leaves Start unavailable. The existing López MAW
 session retains its source-backed 8–20 mm range and existing default behavior.
+Lattice’s three Triple Rung 7/3 plans use the same measured-edge choice flow.
+The group shows Aerobic Capacity, Aerobic Power, and Anaerobic Capacity. Their
+percentages use tested maximum load, calculated as bodyweight plus added load.
+The load entry may remain blank and is never logged automatically. If no
+measured edge resolves, athletes can use explicit hold substitutions. The 20 mm
+two-arm test is for testing only and does not set training depth.
 The resulting session retains the source link and original
 instructions without adding substitution descriptions, preserves interval and
 task structure, and records the actual chosen holds. It does not edit the
@@ -430,7 +436,9 @@ Plans remain visible
 in focus browsing when substitutions are needed. Workout deep links enter plan
 detail when holds are missing, so they require the same explicit choices before
 launching; other compatible deep links retain their direct workout launch,
-except routines that require the training-edge choice described above.
+except routines that require the training-edge choice described above, including
+`warmup.entralpi.max-hang-ramp` and the three `lattice.7-3.*` plans when measured
+edges are available.
 
 Resolved work retains board/revision identity, optional model hash, the factual
 requirement or per-hand targets, resolved contact IDs and applicable position.

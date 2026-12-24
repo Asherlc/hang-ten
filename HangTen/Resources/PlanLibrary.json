@@ -6622,6 +6622,103 @@
       "title": "IntHang"
     },
     {
+      "id": "lattice.7-3.rep",
+      "title": "Repeater",
+      "steps": [
+        {
+          "id": "lattice.7-3.hang",
+          "title": "Hang",
+          "instruction": "Hang for 7 seconds.",
+          "accessory": "",
+          "duration": 7,
+          "phase": "hang",
+          "action": "hang",
+          "handUse": "double",
+          "side": "both",
+          "segments": [
+            {
+              "kind": "work",
+              "target": {
+                "tasks": [
+                  [
+                    {
+                      "target": {
+                        "kind": "edge"
+                      }
+                    },
+                    {
+                      "target": {
+                        "kind": "edge"
+                      }
+                    }
+                  ]
+                ]
+              },
+              "timing": "fixed",
+              "duration": 7
+            }
+          ]
+        },
+        {
+          "id": "lattice.7-3.rest",
+          "title": "Rest",
+          "instruction": "Rest for 3 seconds.",
+          "accessory": "",
+          "duration": 3,
+          "phase": "rest",
+          "segments": [
+            {
+              "kind": "rest",
+              "timing": "fixed",
+              "duration": 3
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lattice.7-3.recovery-180",
+      "title": "3-minute recovery",
+      "steps": [
+        {
+          "id": "lattice.7-3.recovery-180.step",
+          "title": "Recovery",
+          "instruction": "Rest for 3 minutes between sets.",
+          "accessory": "",
+          "duration": 180,
+          "phase": "rest",
+          "segments": [
+            {
+              "kind": "rest",
+              "timing": "fixed",
+              "duration": 180
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lattice.7-3.recovery-240",
+      "title": "4-minute recovery",
+      "steps": [
+        {
+          "id": "lattice.7-3.recovery-240.step",
+          "title": "Recovery",
+          "instruction": "Rest for 4 minutes between sets.",
+          "accessory": "",
+          "duration": 240,
+          "phase": "rest",
+          "segments": [
+            {
+              "kind": "rest",
+              "timing": "fixed",
+              "duration": 240
+            }
+          ]
+        }
+      ]
+    },
+    {
       "id": "research.seven-three-repeaters.sequence-1",
       "steps": [
         {
@@ -22533,6 +22630,384 @@
           "research"
         ],
         "title": "Eva Intermittent Dead-Hangs"
+      }
+    },
+    {
+      "id": "lattice.7-3.aerobic-capacity",
+      "blocks": [
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 18,
+          "stepIDs": [
+            "aerobic-capacity.set-1.hang",
+            "aerobic-capacity.set-1.rest"
+          ],
+          "stepTitles": [
+            "Set 1 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-capacity.after-set-1"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 18,
+          "stepIDs": [
+            "aerobic-capacity.set-2.hang",
+            "aerobic-capacity.set-2.rest"
+          ],
+          "stepTitles": [
+            "Set 2 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-capacity.after-set-2"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 18,
+          "stepIDs": [
+            "aerobic-capacity.set-3.hang",
+            "aerobic-capacity.set-3.rest"
+          ],
+          "stepTitles": [
+            "Set 3 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-capacity.after-set-3"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 18,
+          "stepIDs": [
+            "aerobic-capacity.set-4.hang",
+            "aerobic-capacity.set-4.rest"
+          ],
+          "stepTitles": [
+            "Set 4 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-capacity.after-set-4"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 18,
+          "stepIDs": [
+            "aerobic-capacity.set-5.hang",
+            "aerobic-capacity.set-5.rest"
+          ],
+          "stepTitles": [
+            "Set 5 · Hang",
+            "Rest"
+          ]
+        }
+      ],
+      "metadata": {
+        "category": "manufacturer",
+        "focus": "fingerEndurance",
+        "level": "Endurance",
+        "provenance": "official",
+        "sourceLabel": "Lattice Triple Rung Wooden Hangboard instructions",
+        "sourceURL": "https://latticetraining.com/app/uploads/2020/07/Triple-Run-Instructions-130x500mm-Folded-Print-Ready-PDF.pdf#page=2",
+        "title": "Aerobic Capacity",
+        "subtitle": "5 × 18 reps · 30% max",
+        "groupID": "lattice.7-3",
+        "groupTitle": "Lattice · 7/3 Repeaters",
+        "targetPercentOfMax": 30,
+        "workoutLabels": [
+          "repeaters"
+        ],
+        "notes": [
+          "7 seconds hanging and 3 seconds resting per rep, including the final rest.",
+          "Rest 4 minutes between sets.",
+          "Load is a percentage of tested maximum total load (bodyweight plus added load). Select the training edge."
+        ],
+        "tags": [
+          "built-in",
+          "manufacturer"
+        ]
+      }
+    },
+    {
+      "id": "lattice.7-3.aerobic-power",
+      "blocks": [
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 12,
+          "stepIDs": [
+            "aerobic-power.set-1.hang",
+            "aerobic-power.set-1.rest"
+          ],
+          "stepTitles": [
+            "Set 1 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-power.after-set-1"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 12,
+          "stepIDs": [
+            "aerobic-power.set-2.hang",
+            "aerobic-power.set-2.rest"
+          ],
+          "stepTitles": [
+            "Set 2 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-power.after-set-2"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 12,
+          "stepIDs": [
+            "aerobic-power.set-3.hang",
+            "aerobic-power.set-3.rest"
+          ],
+          "stepTitles": [
+            "Set 3 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-power.after-set-3"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 12,
+          "stepIDs": [
+            "aerobic-power.set-4.hang",
+            "aerobic-power.set-4.rest"
+          ],
+          "stepTitles": [
+            "Set 4 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-power.after-set-4"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 12,
+          "stepIDs": [
+            "aerobic-power.set-5.hang",
+            "aerobic-power.set-5.rest"
+          ],
+          "stepTitles": [
+            "Set 5 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-240",
+          "stepIDs": [
+            "aerobic-power.after-set-5"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 12,
+          "stepIDs": [
+            "aerobic-power.set-6.hang",
+            "aerobic-power.set-6.rest"
+          ],
+          "stepTitles": [
+            "Set 6 · Hang",
+            "Rest"
+          ]
+        }
+      ],
+      "metadata": {
+        "category": "manufacturer",
+        "focus": "fingerEndurance",
+        "level": "Endurance",
+        "provenance": "official",
+        "sourceLabel": "Lattice Triple Rung Wooden Hangboard instructions",
+        "sourceURL": "https://latticetraining.com/app/uploads/2020/07/Triple-Run-Instructions-130x500mm-Folded-Print-Ready-PDF.pdf#page=2",
+        "title": "Aerobic Power",
+        "subtitle": "6 × 12 reps · 50% max",
+        "groupID": "lattice.7-3",
+        "groupTitle": "Lattice · 7/3 Repeaters",
+        "targetPercentOfMax": 50,
+        "workoutLabels": [
+          "repeaters"
+        ],
+        "notes": [
+          "7 seconds hanging and 3 seconds resting per rep, including the final rest.",
+          "Rest 4 minutes between sets.",
+          "Load is a percentage of tested maximum total load (bodyweight plus added load). Select the training edge."
+        ],
+        "tags": [
+          "built-in",
+          "manufacturer"
+        ]
+      }
+    },
+    {
+      "id": "lattice.7-3.anaerobic-capacity",
+      "blocks": [
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 5,
+          "stepIDs": [
+            "anaerobic-capacity.set-1.hang",
+            "anaerobic-capacity.set-1.rest"
+          ],
+          "stepTitles": [
+            "Set 1 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-180",
+          "stepIDs": [
+            "anaerobic-capacity.after-set-1"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 5,
+          "stepIDs": [
+            "anaerobic-capacity.set-2.hang",
+            "anaerobic-capacity.set-2.rest"
+          ],
+          "stepTitles": [
+            "Set 2 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-180",
+          "stepIDs": [
+            "anaerobic-capacity.after-set-2"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 5,
+          "stepIDs": [
+            "anaerobic-capacity.set-3.hang",
+            "anaerobic-capacity.set-3.rest"
+          ],
+          "stepTitles": [
+            "Set 3 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-180",
+          "stepIDs": [
+            "anaerobic-capacity.after-set-3"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 5,
+          "stepIDs": [
+            "anaerobic-capacity.set-4.hang",
+            "anaerobic-capacity.set-4.rest"
+          ],
+          "stepTitles": [
+            "Set 4 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-180",
+          "stepIDs": [
+            "anaerobic-capacity.after-set-4"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 5,
+          "stepIDs": [
+            "anaerobic-capacity.set-5.hang",
+            "anaerobic-capacity.set-5.rest"
+          ],
+          "stepTitles": [
+            "Set 5 · Hang",
+            "Rest"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.recovery-180",
+          "stepIDs": [
+            "anaerobic-capacity.after-set-5"
+          ]
+        },
+        {
+          "blockID": "lattice.7-3.rep",
+          "repeatCount": 5,
+          "stepIDs": [
+            "anaerobic-capacity.set-6.hang",
+            "anaerobic-capacity.set-6.rest"
+          ],
+          "stepTitles": [
+            "Set 6 · Hang",
+            "Rest"
+          ]
+        }
+      ],
+      "metadata": {
+        "category": "manufacturer",
+        "focus": "fingerEndurance",
+        "level": "Endurance",
+        "provenance": "official",
+        "sourceLabel": "Lattice Triple Rung Wooden Hangboard instructions",
+        "sourceURL": "https://latticetraining.com/app/uploads/2020/07/Triple-Run-Instructions-130x500mm-Folded-Print-Ready-PDF.pdf#page=2",
+        "title": "Anaerobic Capacity",
+        "subtitle": "6 × 5 reps · 70% max",
+        "groupID": "lattice.7-3",
+        "groupTitle": "Lattice · 7/3 Repeaters",
+        "targetPercentOfMax": 70,
+        "workoutLabels": [
+          "repeaters"
+        ],
+        "notes": [
+          "7 seconds hanging and 3 seconds resting per rep, including the final rest.",
+          "Rest 3 minutes between sets.",
+          "Load is a percentage of tested maximum total load (bodyweight plus added load). Select the training edge."
+        ],
+        "tags": [
+          "built-in",
+          "manufacturer"
+        ]
       }
     },
     {

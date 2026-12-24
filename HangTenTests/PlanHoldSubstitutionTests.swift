@@ -2,6 +2,46 @@ import XCTest
 @testable import HangTen
 
 final class PlanHoldSubstitutionTests: XCTestCase {
+    func testLatticeFallsBackToExplicitPocketSubstitutionWithoutMeasuredEdges() throws {
+        let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "metolius.rock-rings-3d"))
+        let source = try XCTUnwrap(PlanCatalog.plan(id: "lattice.7-3.aerobic-power"))
+        let originalURL = source.sourceURL
+        let edgeDepths = TrainingEdgeSelection.availableDepths(for: source, on: board)
+        XCTAssertTrue(edgeDepths.isEmpty)
+        XCTAssertFalse(TrainingEdgeSelection.requiresDepthChoice(for: source, hasMeasuredEdges: false))
+        let entralpi = try XCTUnwrap(PlanCatalog.plan(id: "warmup.entralpi.max-hang-ramp"))
+        XCTAssertTrue(TrainingEdgeSelection.requiresDepthChoice(for: entralpi, hasMeasuredEdges: false))
+
+        let requests = PlanHoldSubstitutions.requests(for: source, on: board)
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertNil(PlanHoldSubstitutions.applying([:], to: source, on: board))
+        let option = try XCTUnwrap(request.options.first { option in
+            option.target.planTasks?.flatMap { $0 }.allSatisfy {
+                $0.target?.kind == .pocket && $0.target?.fingerCapacity == 4
+            } == true
+        })
+        let session = try XCTUnwrap(PlanHoldSubstitutions.applying([request.id: option.id], to: source, on: board))
+
+        XCTAssertEqual(session.provenance, .adapted)
+        XCTAssertEqual(session.duration, source.duration)
+        XCTAssertEqual(session.steps.map(\.id), source.steps.map(\.id))
+        XCTAssertEqual(session.steps.map(\.title), source.steps.map(\.title))
+        XCTAssertEqual(session.steps.map(\.duration), source.steps.map(\.duration))
+        XCTAssertEqual(session.steps.map(\.instruction), source.steps.map(\.instruction))
+        XCTAssertEqual(session.stepRepeats, source.stepRepeats)
+        XCTAssertEqual(session.sourceURL, originalURL)
+        XCTAssertEqual(source.sourceURL, originalURL)
+        XCTAssertTrue(source.steps.flatMap(\.segments).filter { $0.kind == .work }.allSatisfy {
+            $0.target?.planTasks?.flatMap { $0 }.allSatisfy { $0.target?.kind == .edge } == true
+        })
+        XCTAssertTrue(session.steps.flatMap(\.segments).filter { $0.kind == .work }.allSatisfy {
+            $0.target?.planTasks?.flatMap { $0 }.allSatisfy {
+                $0.target?.kind == .pocket && $0.target?.fingerCapacity == 4
+            } == true
+        })
+    }
+
     func testMatchingHoldChoiceIsSharedAcrossLeftRightAndBilateralTasks() throws {
         let board = fixtureBoard()
         let source = fixturePlan(steps: [

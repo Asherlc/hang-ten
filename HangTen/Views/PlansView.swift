@@ -180,13 +180,15 @@ private struct WorkoutBrowserResultsView: View {
     }
 
     private var results: [TrainingPlan] {
-        candidates.filter {
-            filters.matches($0, metadata: store.metadata(for: $0))
-                && $0.matchesWorkoutSearch(search, metadata: store.metadata(for: $0))
+        candidates.filter { plan in
+            filters.matches(plan, metadata: store.metadata(for: plan))
+                && plan.matchesWorkoutSearch(search, metadata: store.metadata(for: plan))
         }
     }
 
     var body: some View {
+        let matches = results
+        let entries = WorkoutBrowserEntry.ordered(matches, metadata: store.metadata(for:))
         List {
             if !filters.isEmpty {
                 Section {
@@ -206,16 +208,28 @@ private struct WorkoutBrowserResultsView: View {
                         Label("Create routine", systemImage: "plus")
                     }
                     .accessibilityIdentifier("customRoutine.create")
-                } else if results.isEmpty {
+                } else if matches.isEmpty {
                     WorkoutBrowserEmptyView(isSearching: !search.isEmpty)
                     if !filters.isEmpty {
                         Button("Clear filters") { filters.clear() }
                     }
                 } else {
-                    ForEach(results) { plan in WorkoutBrowserRow(plan: plan) }
+                    if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       destination != .myRoutines,
+                       entries.contains(where: { $0.groupTitle != nil }) {
+                        ForEach(entries) { entry in
+                            if let title = entry.groupTitle {
+                                WorkoutBrowserGroup(id: entry.id, title: title, plans: entry.plans)
+                            } else if let plan = entry.plans.first {
+                                WorkoutBrowserRow(plan: plan)
+                            }
+                        }
+                    } else {
+                        ForEach(matches) { plan in WorkoutBrowserRow(plan: plan) }
+                    }
                 }
             } header: {
-                Text("\(results.count) \(results.count == 1 ? "workout" : "workouts")")
+                Text("\(matches.count) \(matches.count == 1 ? "workout" : "workouts")")
             }
         }
         .tint(.workoutBrowserAccent)
@@ -287,10 +301,32 @@ private struct WorkoutBrowserResultsView: View {
     }
 }
 
+private struct WorkoutBrowserGroup: View {
+    let id: String
+    let title: String
+    let plans: [TrainingPlan]
+    @State private var isExpanded = true
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $isExpanded) {
+            ForEach(plans) { plan in WorkoutBrowserRow(plan: plan, grouped: true) }
+        } label: {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Text("\(plans.count) \(plans.count == 1 ? "workout" : "workouts")")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("workouts.group.\(id.dropFirst("group:".count))")
+        }
+    }
+}
+
 private struct WorkoutBrowserRow: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let plan: TrainingPlan
+    var grouped = false
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
@@ -302,19 +338,30 @@ private struct WorkoutBrowserRow: View {
             } label: {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(plan.title).font(.headline)
-                    Text("\(plan.browserDurationLabel) · \(plan.level)")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                    if !grouped {
+                        Text("\(plan.browserDurationLabel) · \(plan.level)")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     if store.isIncompatible(plan, on: store.selectedBoard) {
                         Label("Needs hold substitutes", systemImage: "arrow.triangle.swap")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    if !plan.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if grouped {
+                        Text([plan.subtitle, plan.browserDurationLabel].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !plan.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(plan.subtitle).font(.subheadline).foregroundStyle(.secondary)
                     }
-                    let exercises = WorkoutExercise.allCases.filter { plan.workoutExercises.contains($0) }
-                    if !exercises.isEmpty {
-                        Text(exercises.map(\.title).joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
+                    if !grouped, let groupTitle = store.metadata(for: plan).groupTitle {
+                        Text(groupTitle).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if !grouped {
+                        let exercises = WorkoutExercise.allCases.filter { plan.workoutExercises.contains($0) }
+                        if !exercises.isEmpty {
+                            Text(exercises.map(\.title).joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -457,6 +504,7 @@ private struct WorkoutBrowserFilterSheet: View {
 }
 
 private struct PlanCard: View {
+    @EnvironmentObject private var store: AppStore
     let plan: TrainingPlan
     var isIncompatible: Bool = false
 
@@ -468,6 +516,12 @@ private struct PlanCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.trailing, 44)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if let groupTitle = store.metadata(for: plan).groupTitle {
+                Text(groupTitle)
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.hangMuted)
+            }
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { metadata }
