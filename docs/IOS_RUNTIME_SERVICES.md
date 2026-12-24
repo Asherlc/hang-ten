@@ -296,11 +296,12 @@ audio cues, pauses independent stopwatches, and closes active force-recording
 intervals. Audio scheduling converts the routine deadline to awake host uptime.
 
 On iPhone, the guided timer publishes a Live Activity with a draining ring in
-the Dynamic Island and the remaining time on the Lock Screen. This countdown
-shows the timed portion up to the next self-paced step or completion and uses a
-date range that iOS renders during suspension. Pause, completion and leaving the
-workout end the activity. If the deadline passes while suspended, iOS shows the
-empty timer until the app resumes and reconciles it. App Store archives use the
+the Dynamic Island and the remaining time on the Lock Screen. It shows only the
+current work or rest phase and caches up to 16 timed phases through the next
+manual step or completion. Date-based progress masks handle scheduled phase
+boundaries even if stale updates are delayed. At the end of cached intervals
+during full suspension, it shows zero until the app resumes and reconciles it.
+Pause, completion and leaving the workout end the activity. App Store archives use the
 separate provisioning profile for `com.hangten.training.WorkoutLiveActivity`.
 
 `WorkoutAudioCoach` applies `.playback` / default mode / `.mixWithOthers` before
@@ -311,21 +312,26 @@ active cue preserves that cue's session configuration. A preparation
 configuration failure leaves numeric cues silent and can be retried. The coach
 uses the persisted speaker preference. Settings → Workout audio → Countdown
 sound selects Voice (the default) or Beeps for routine and guided-hang
-countdowns. Both prepare numeric 3-2-1 buffers ahead of the monotonic boundary
-and schedule them together using host time. Voice prefers reviewed bundled
-audio and falls back to Apple's PCM speech renderer with bounded retries for
-empty renders. Beeps use two matching ticks. The last beep is lower when work
-is ending and higher before a start or at the end of rest. Failed
-preparation leaves numeric cues silent. Nonnumeric cues use normal speech
+countdowns. Both modes schedule buffers against the same host clock. Voice
+speaks at 3, 2 and 1 seconds remaining. It prefers reviewed bundled audio and
+falls back to Apple's PCM speech renderer with bounded retries for empty renders.
+Beeps sound at 2, 1 and 0 seconds remaining. Two matching ticks precede a lower
+tone when work ends or a higher tone before a start or at the end of rest.
+Playback stays active for another 0.2 seconds so the final tone can finish.
+Overlapping boundary tones coalesce to the later phase end, and a tick that
+would overlap a boundary tone is omitted. During the final tone tail, the coach
+accepts one later beep phase and starts it at its original scheduled anchor
+when the current schedule completes. Duplicates and voice requests are rejected.
+Failed preparation leaves numeric cues silent. Nonnumeric cues use normal speech
 synthesis in both modes, and the workout speaker control mutes all cues.
 
 Initial and skip countdowns wait for audio preparation while the scene is active.
 If the scene becomes inactive with a start pending, the visible countdown starts
-silently. Fixed segments arm final-three audio at the preceding 4 tick.
-A following fixed segment of three seconds or less
-joins the same schedule. Stable audio-moment keys prevent repeat playback on
-timeline ticks. Pause, cue disabling and dismissal cancel scheduled audio;
-speech teardown waits for its delegate before deactivating the audio session.
+silently. Fixed segments arm voice at 4 seconds remaining and beeps at 3 seconds
+remaining. A following fixed segment of three seconds or less joins the same
+schedule. Stable audio-moment keys prevent repeat playback on timeline ticks.
+Pause, cue disabling and dismissal cancel scheduled audio; speech teardown waits
+for its delegate before deactivating the audio session.
 Apple's [mixing option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/mixwithothers)
 and [temporary ducking option](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/duckothers)
 define the session behavior; Hang Ten omits spoken-audio interruption.

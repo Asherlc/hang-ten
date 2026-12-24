@@ -83,6 +83,39 @@ struct CountdownAudioSchedule: Hashable {
     }
 }
 
+extension CountdownAudioSchedule {
+    /// Returns a beep schedule where each cue's buffers are scheduled to START
+    /// at the end of its slot (the next cue's offset, or the end offset for
+    /// the last cue), with the end offset extended so the last buffer can
+    /// fully play before the countdown sequence is torn down.
+    func forBeeps() -> CountdownAudioSchedule {
+        let endOffset = self.endOffset
+        var beeps: [Cue] = []
+        for (index, cue) in self.cues.enumerated() {
+            let offset: TimeInterval
+            if index + 1 < self.cues.count {
+                offset = self.cues[index + 1].offset
+            } else {
+                offset = endOffset
+            }
+            if let previous = beeps.last,
+               previous.phrase == "1",
+               offset <= previous.offset + CountdownBeepAudio.boundaryDuration {
+                // When boundary tones overlap, keep the later boundary and drop colliding ticks.
+                guard cue.phrase == "1" else { continue }
+                beeps.removeLast()
+            }
+            beeps.append(Cue(phrase: cue.phrase, offset: offset, endsWork: cue.endsWork))
+        }
+        return CountdownAudioSchedule(
+            cues: beeps,
+            endOffset: endOffset + Self.beepTailPadding
+        )
+    }
+
+    private static let beepTailPadding: TimeInterval = 0.2
+}
+
 struct CountdownAudioRenderAttemptPolicy {
     static let maximumAttempts = 3
 
@@ -397,7 +430,8 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
                 buffersByPhrase: buffersByPhrase,
                 startHostTime: startHostTime
               ),
-              currentHostTime() < startHostTime else {
+              let firstBufferHostTime = scheduledBuffers.first?.hostTime,
+              currentHostTime() < firstBufferHostTime else {
             return false
         }
 
@@ -409,7 +443,7 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
             return false
         }
 
-        guard currentHostTime() < startHostTime else {
+        guard currentHostTime() < firstBufferHostTime else {
             stop()
             return false
         }
@@ -422,7 +456,7 @@ final class CountdownAudioBufferSchedulingBackend: CountdownAudioSchedulingBacke
             )
         }
 
-        guard currentHostTime() < startHostTime else {
+        guard currentHostTime() < firstBufferHostTime else {
             stop()
             return false
         }
@@ -514,6 +548,7 @@ private final class SystemCountdownAudioBufferPlayback: CountdownAudioBufferPlay
 
 enum CountdownBeepAudio {
     private static let endWorkKey = "end-work"
+    static let boundaryDuration: TimeInterval = 0.150
 
     static func bufferKey(for cue: CountdownAudioSchedule.Cue) -> String {
         cue.endsWork ? endWorkKey : cue.phrase
@@ -521,8 +556,8 @@ enum CountdownBeepAudio {
 
     static func buffers() -> [String: [AVAudioPCMBuffer]]? {
         guard let tick = tone(frequency: 880, duration: 0.070),
-              let start = tone(frequency: 1175, duration: 0.150),
-              let finish = tone(frequency: 660, duration: 0.150) else {
+              let start = tone(frequency: 1175, duration: boundaryDuration),
+              let finish = tone(frequency: 660, duration: boundaryDuration) else {
             return nil
         }
         return ["3": [tick], "2": [tick], "1": [start], endWorkKey: [finish]]

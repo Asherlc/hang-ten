@@ -244,8 +244,8 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     private let sleep: (Duration) async throws -> Void
     private let logger = Logger(subsystem: "com.hangten.training", category: "WorkoutAudio")
     private var configuredAudioSession = false
-    private var countdownSound: WorkoutCountdownSound
-    private var ownsCountdownSchedule = false
+    private(set) var countdownSound: WorkoutCountdownSound
+    private var ownedCountdownPhaseEndUptime: TimeInterval?
     private var countdownPreparationGeneration = 0
     private var pendingCountdownRequest: PendingCountdownRequest?
     private var pendingCountdownRequestResult: Bool?
@@ -392,7 +392,15 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         _ schedule: CountdownAudioSchedule,
         startUptime: TimeInterval
     ) -> Bool {
-        guard !ownsCountdownSchedule else { return false }
+        if let ownedCountdownPhaseEndUptime {
+            guard countdownSound == .beeps,
+                  startUptime >= ownedCountdownPhaseEndUptime,
+                  !schedule.cues.isEmpty,
+                  pendingCountdownRequest == nil else { return false }
+            pendingCountdownRequestResult = nil
+            pendingCountdownRequest = PendingCountdownRequest(schedule: schedule, startUptime: startUptime)
+            return true
+        }
 
         switch countdownPreparationState {
         case .ready:
@@ -416,7 +424,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         _ schedule: CountdownAudioSchedule,
         startUptime: TimeInterval
     ) -> Bool {
-        guard !ownsCountdownSchedule,
+        guard ownedCountdownPhaseEndUptime == nil,
               countdownPreparationState == .ready,
               let countdownScheduler else { return false }
 
@@ -425,15 +433,17 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         guard configureAudioSessionIfNeeded() else { return false }
 
         let startHostTime = AVAudioTime.hostTime(forSeconds: startUptime)
-        guard countdownScheduler.schedule(schedule, startHostTime: startHostTime) else {
-            let phrases = schedule.cues.map(\.phrase).joined(separator: ",")
+        let playbackSchedule = countdownSound == .beeps ? schedule.forBeeps() : schedule
+
+        guard countdownScheduler.schedule(playbackSchedule, startHostTime: startHostTime) else {
+            let phrases = playbackSchedule.cues.map(\.phrase).joined(separator: ",")
             logger.error("Unable to pre-schedule numeric countdown \(phrases, privacy: .public)")
             deactivateAudioSessionIfSpeechStopped()
             return false
         }
 
-        ownsCountdownSchedule = true
-        let sequenceEndUptime = startUptime + schedule.endOffset
+        ownedCountdownPhaseEndUptime = startUptime + schedule.endOffset
+        let sequenceEndUptime = startUptime + playbackSchedule.endOffset
         countdownCompletionScheduler.schedule(atUptime: sequenceEndUptime) { [weak self] in
             self?.finishOwnedCountdownSchedule()
         }
@@ -455,7 +465,7 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
         deactivationRetryTask?.cancel()
         deactivationRetryTask = nil
         countdownScheduler?.stop()
-        ownsCountdownSchedule = false
+        ownedCountdownPhaseEndUptime = nil
         if countdownPreparationState == .preparing {
             countdownPreparationGeneration += 1
         }
@@ -486,10 +496,10 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     }
 
     private func cancelOwnedCountdownSchedule() {
-        guard ownsCountdownSchedule else { return }
+        guard ownedCountdownPhaseEndUptime != nil else { return }
         countdownCompletionScheduler.cancel()
         countdownScheduler?.stop()
-        ownsCountdownSchedule = false
+        ownedCountdownPhaseEndUptime = nil
         countdownPreparationState = .idle
     }
 
@@ -498,11 +508,14 @@ final class WorkoutAudioCoach: NSObject, ObservableObject {
     }
 
     private func finishOwnedCountdownSchedule() {
-        guard ownsCountdownSchedule else { return }
+        guard ownedCountdownPhaseEndUptime != nil else { return }
         countdownScheduler?.stop()
-        ownsCountdownSchedule = false
+        ownedCountdownPhaseEndUptime = nil
         deactivateAudioSessionIfSpeechStopped()
         countdownPreparationState = .idle
+        if pendingCountdownRequest != nil {
+            beginCountdownPrewarm()
+        }
     }
 
     private func beginCountdownPrewarm() {

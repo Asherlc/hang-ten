@@ -66,7 +66,7 @@ struct FreeWorkoutGuidedHangView: View {
         }
         .onAppear(perform: beginHang)
         .onDisappear {
-            audioCoach.stop()
+            if !didFinish { audioCoach.stop() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("freeWorkout.guidedHang")
@@ -119,7 +119,7 @@ struct FreeWorkoutGuidedHangView: View {
 
     private func beginHang() {
         countdown.start(duration: duration)
-        armEndCountdownAudio(remaining: duration, at: WorkoutClock.monotonicTime)
+        armEndCountdownAudio(remaining: duration, at: WorkoutClock.monotonicTime, sound: audioCoach.countdownSound)
     }
 
     private func togglePause(at now: Date) {
@@ -127,7 +127,8 @@ struct FreeWorkoutGuidedHangView: View {
             countdown.resume(at: now)
             armEndCountdownAudio(
                 remaining: countdown.remaining(at: now),
-                at: WorkoutClock.monotonicTime
+                at: WorkoutClock.monotonicTime,
+                sound: audioCoach.countdownSound
             )
         } else {
             audioCoach.stop()
@@ -146,19 +147,22 @@ struct FreeWorkoutGuidedHangView: View {
     private func finish(elapsed: TimeInterval) {
         guard !didFinish else { return }
         didFinish = true
-        audioCoach.stop()
+        if !countdown.isCompleted || audioCoach.countdownSound == .voice {
+            audioCoach.stop()
+        }
         countdown.complete()
         onComplete(max(1, elapsed))
     }
 
-    private func armEndCountdownAudio(remaining: TimeInterval, at monotonicNow: TimeInterval) {
+    private func armEndCountdownAudio(remaining: TimeInterval, at monotonicNow: TimeInterval, sound: WorkoutCountdownSound) {
         audioCoach.stop()
         guard audioCuesEnabled else { return }
         guard let plan = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
             plannedDuration: countdown.plannedDuration > 0
                 ? countdown.plannedDuration
                 : duration,
-            remaining: remaining
+            remaining: remaining,
+            sound: sound
         ) else { return }
 
         if audioCoach.countdownPreparationState == .idle

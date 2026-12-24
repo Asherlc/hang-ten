@@ -10,13 +10,48 @@ final class SettingsUITests: XCTestCase {
         settings.tap()
 
         XCTAssertTrue(app.staticTexts["UNITS"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.segmentedControls["settings.forceUnit"].exists)
-        XCTAssertTrue(app.segmentedControls["settings.loadAdjustmentUnit"].exists)
+        let forceUnit = app.segmentedControls["settings.forceUnit"]
+        let weightUnit = app.segmentedControls["settings.loadAdjustmentUnit"]
+        XCTAssertTrue(forceUnit.exists)
+        XCTAssertEqual(forceUnit.label, "Force unit")
+        XCTAssertTrue(weightUnit.exists)
+        XCTAssertEqual(weightUnit.label, "Weight unit")
 
         app.buttons["settings.sensor"].tap()
         XCTAssertTrue(app.navigationBars["Sensor settings"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.segmentedControls["settings.forceUnit"].exists)
         XCTAssertFalse(app.segmentedControls["settings.loadAdjustmentUnit"].exists)
+    }
+
+    func testCountdownSoundSelectionChangesAndPersists() throws {
+        let app = XCUIApplication()
+        app.launchEnvironment["HANGTEN_REVIEW_SETTINGS"] = "1"
+        app.launch()
+
+        let control = app.segmentedControls["settings.countdownSound"]
+        XCTAssertTrue(control.waitForExistence(timeout: 15))
+        XCTAssertEqual(control.label, "Countdown sound")
+
+        let voice = control.buttons["Voice"]
+        let beeps = control.buttons["Beeps"]
+
+        let (initial, other) = voice.isSelected ? (voice, beeps) : (beeps, voice)
+        XCTAssertTrue(initial.isSelected)
+
+        other.tap()
+        XCTAssertFalse(initial.isSelected)
+        XCTAssertTrue(other.isSelected)
+
+        app.terminate()
+        app.launch()
+
+        XCTAssertTrue(control.waitForExistence(timeout: 15))
+        XCTAssertTrue(other.isSelected)
+        XCTAssertFalse(initial.isSelected)
+
+        initial.tap()
+        XCTAssertTrue(initial.isSelected)
+        XCTAssertFalse(other.isSelected)
     }
 
     func testPlansPageDoesNotShowLearnMoreCard() {

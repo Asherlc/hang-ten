@@ -780,6 +780,41 @@ final class FreeWorkoutGuidedHangCountdownTests: XCTestCase {
         XCTAssertEqual(late?.schedule.cues.map(\.endsWork), [false, false, true])
     }
 
+    func testEndCountdownAudioWithSoundParameter() {
+        let voiceMid = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
+            plannedDuration: 10,
+            remaining: 7
+        )
+        XCTAssertEqual(voiceMid?.delay, 4)
+        XCTAssertEqual(voiceMid?.schedule.cues.map(\.phrase), ["3", "2", "1"])
+
+        // The 3-2-1 schedule starts when 3 seconds remain.
+        let beepsMid = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
+            plannedDuration: 10,
+            remaining: 7,
+            sound: .beeps
+        )
+        XCTAssertEqual(beepsMid?.delay, 4)
+        XCTAssertEqual(beepsMid?.schedule.cues.map(\.phrase), ["3", "2", "1"])
+
+        // Beeps with remaining < 3: anchored delay, schedule from ceil(remaining)
+        let beepsEarly = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
+            plannedDuration: 10,
+            remaining: 2.5,
+            sound: .beeps
+        )
+        XCTAssertEqual(beepsEarly?.delay, 2.5 - 3)
+        XCTAssertEqual(beepsEarly?.schedule.cues.map(\.phrase), ["3", "2", "1"])
+
+        // Voice with remaining < 3: no anchor, schedule from ceil
+        let voiceEarly = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
+            plannedDuration: 10,
+            remaining: 2.5,
+            sound: .voice
+        )
+        XCTAssertEqual(voiceEarly?.delay, 0)
+    }
+
     func testCancelDoesNotCompleteSetOnLog() {
         var log = FreeWorkoutLog()
         let exerciseID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
