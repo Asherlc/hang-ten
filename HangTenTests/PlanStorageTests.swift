@@ -62,16 +62,16 @@ final class PlanStorageTests: XCTestCase {
             "cameron-horst-two-handed-7-53": "e5ca641aa9a5724a85566cd8ea56e8e789c7830d3bd527d4483f85035d839e38",
             "coach.bechtel-three-six-nine": "8885ecbf75a6206bfa2ee148f39a8998528bb759b84d722cfa05571243988d99",
             "coach.density-hangs": "28492b0fa89e2cf65e83d8851f800c4ab11daae976af2d8ef3f69b79ede2c667",
-            "coach.horst-seven-fifty-three": "b351983dc8bd900680967c191dfc1c3b4ada7e9e9a0008c677fe62f7b4b6b87e",
+            "coach.horst-seven-fifty-three": "daaa43fab7290c5f5f75e2349cbdf974e6c43e470d77d182ce4d197d39a7a75b",
             "coach.nelson-density-hangs.expert": "ee1418baeb2064c826004ad5f43c32ddc2cd77a55cdb3a5a0fca386ae1971251",
             "coach.nelson-recruitment-pulls.beginner": "4c251749aa7ce0e206c136737c0bb7d60b3942a250d45a1f1099f2cb6a50937b",
             "coach.nelson-recruitment-pulls.expert": "25f752f28ef109633b45df3e3ada5660e11409872c4c4c6addb8dda746c3f65d",
             "coach.nelson-velocity-pulls.beginner": "bc9249693745a8d0e5de9cfa72f53b5762d30576bb9d9be3851094039890a868",
             "coach.nelson-velocity-pulls.expert": "4f9621797f2eb70c13c7510089cb421ad183aef790d0aca91d944c132bee7a24",
-            "device.zlagboard-sixty-sixty": "d8871c8cd3daee20f23971cd66dcb84e1f659c35c62a8a9ddfd4cda9f36c711e",
-            "hoopers-beta.introductory-home-hangboard": "f27464cec3c3997bf2327bdf928a8b9f7401db8b07b223934759b35b99056eb6",
-            "method.intermediate-hangboarding.emom": "8f292431f3363fd9d9e43b36d15030632d4120d7cc420172ef8309f1fcf3af0e",
-            "method.intermediate-hangboarding.repeaters": "c73ed40bf148696078eec86abc58c1d49b4a62b9da48b5ab922501f45ab8b909",
+            "device.zlagboard-sixty-sixty": "6f4b12b0115dedfb5cbf507bdadd3690ad910c18f7ce1256bd137995a490b90b",
+            "hoopers-beta.introductory-home-hangboard": "7fff61231fd250608c7e0bcbe39db2b54ae872e40dac6cf58236db13e9f9ffed",
+            "method.intermediate-hangboarding.emom": "f09cb96a1c296095e18a2102632ec7af9300f473957d9f878d0c840525483bd1",
+            "method.intermediate-hangboarding.repeaters": "b277bcc5423e69c5a16c3afe39ad11d89dd60d89f213b30bbb4d8401c66063f0",
             "metolius.contact.advanced": "d8b3b0863ca1906360575c6f482a1da4785f8c3a7eb7b09d6b9be5ff3cbccd4b",
             "metolius.contact.entry": "e55235ca48a5002aad918203e7a6999139818294ca3cfa858769aaf906d3a033",
             "metolius.contact.intermediate": "3ce6743ee62823fb27e2abb42a8e9b18c8b436213100ddde395cac9927ccd7c7",
@@ -83,11 +83,11 @@ final class PlanStorageTests: XCTestCase {
             "metolius.simulator-3d.entry": "0c1ebe18356ed3cafaf8510c74f9293b698e9561823a0daa926a9d07b2c152b4",
             "metolius.simulator-3d.intermediate": "6db5519b82f422d4e6cf127485448ab6ff1279a62babfab3173cbc39412a894f",
             "rei-hangboard-training-101": "f7f505a1e1c96673ede1c74f3fab2ba761f63917131414d4252d214ffc8e5902",
-            "rei.hangboard-sample-workout": "a9dba5b4b5d7d3ecb2afce4ae286aabc6e4da9da698d99a47d4e675ef1408c6c",
+            "rei.hangboard-sample-workout": "47895f549611501d6babc09488e6678505582c708abd6cb2e179a7f2626816f4",
             "research.abrahangs": "fbc3f6b6c5dbce69fcdaecd072e4f6d8e9206db051ff6fb97501d3fc84eebfd9",
-            "research.eva-int-hangs": "30aa76b3ddcffbf3e4ca9becf4a29862535190786ecf98e04a3116a2a4ac88ee",
-            "research.force-feedback-f100": "31dac2f62ae6f91db25db14bab22c747d3a21f8a770e4238989ed74362b20375",
-            "research.force-feedback-f80": "d6d415aeb5a3e89aa16efc9f81c81c45fe945d8c17b7ff29e7e8256ce751bb66",
+            "research.eva-int-hangs": "51d946a895fb2e4c0efc2f520dd9b87450ca98e6db08ccb26d21826ea70ddab8",
+            "research.force-feedback-f100": "4104d2c8de95b4cbe6a554106b980f764990f774091f8befb1add9795c32be0e",
+            "research.force-feedback-f80": "d4f0bf643e0a936143acb1b54faecc83a04c99b179197fc8e276354d8c1aee11",
             "research.max-hangs": "219bcf2112f203a4732d831665f0cc00c395e0ee287e4618bdbfb93a34720903",
             "research.megos-one-arm-7-3": "069b713030fd32fbae5b5e47c2f1797fe1ed36a8da41d8282307b98fc76c8538",
             "research.seven-three-repeaters": "3fda2dfbe46c33b325977c3b931ef0c1359a0208129db60a236786cd128a028e",
@@ -2076,7 +2076,7 @@ final class PlanStorageTests: XCTestCase {
         }
 
         XCTAssertEqual(recoverySteps.map(\.id), recoveryIDs)
-        XCTAssertEqual(recoverySteps.map(\.duration), Array(repeating: 180, count: recoveryIDs.count))
+        XCTAssertEqual(recoverySteps.map(\.duration), [300, 180, 180, 180])
     }
 
     func testBuiltInPlansDoNotEndWithCooldownSteps() throws {
@@ -2540,7 +2540,7 @@ final class PlanStorageTests: XCTestCase {
 
     func testBundledPlansKeepAllowlistedWorkSelfSelectedAndEncodePrescribedTargets() throws {
         let allowlistedSelfSelectedPlanIDs: Set<String> = [
-            "research.eva-int-hangs",
+            "device.zlagboard-sixty-sixty",
             "coach.bechtel-three-six-nine",
             "rptc.seven-three-repeaters"
         ]
@@ -2552,7 +2552,7 @@ final class PlanStorageTests: XCTestCase {
             "research.abrahangs",
             "coach.horst-seven-fifty-three",
             "coach.density-hangs",
-            "device.zlagboard-sixty-sixty",
+            "research.eva-int-hangs",
             "hoopers-beta.introductory-home-hangboard",
             "method.intermediate-hangboarding.repeaters",
             "method.intermediate-hangboarding.emom",
@@ -2966,10 +2966,8 @@ final class PlanStorageTests: XCTestCase {
             CanonicalPlanSourceFixture.plan("metolius.generic-ten-minute.intermediate"),
             CanonicalPlanSourceFixture.plan("metolius.generic-ten-minute.advanced"),
             CanonicalPlanSourceFixture.plan("research.force-feedback-f80"),
-            CanonicalPlanSourceFixture.plan("research.force-feedback-f100"),
-            CanonicalPlanSourceFixture.plan("research.eva-int-hangs"),
-            CanonicalPlanSourceFixture.plan("coach.bechtel-three-six-nine"),
-            CanonicalPlanSourceFixture.plan("device.zlagboard-sixty-sixty")
+            CanonicalPlanSourceFixture.plan("device.zlagboard-sixty-sixty"),
+            CanonicalPlanSourceFixture.plan("coach.bechtel-three-six-nine")
         ]
 
         XCTAssertTrue(
@@ -2984,9 +2982,33 @@ final class PlanStorageTests: XCTestCase {
         XCTAssertEqual(densityWork.map(\.gripType), [.openHand, .openHand, .halfCrimp, .halfCrimp])
         XCTAssertTrue(densityWork.allSatisfy { $0.fingerConfiguration == nil })
 
-        let zlagboardStep = try XCTUnwrap(CanonicalPlanSourceFixture.plan("device.zlagboard-sixty-sixty").steps.first)
-        XCTAssertEqual(zlagboardStep.instruction, "Hang for 60 seconds, then rest for 60 seconds.")
-        XCTAssertEqual(zlagboardStep.accessory, "60s hang · 60s rest")
+        let f100Work = CanonicalPlanSourceFixture.plan("research.force-feedback-f100").steps.filter {
+            !$0.isRestStep
+        }
+        XCTAssertEqual(f100Work.count, 24)
+        XCTAssertEqual(
+            f100Work.map(\.gripType),
+            Array(repeating: [.openHand, .openHand, .halfCrimp, .halfCrimp], count: 6).flatMap { $0 }
+        )
+        XCTAssertTrue(f100Work.allSatisfy { $0.fingerConfiguration == nil })
+
+        let evaWork = CanonicalPlanSourceFixture.plan("research.eva-int-hangs").steps.filter {
+            !$0.isRestStep
+        }
+        XCTAssertEqual(evaWork.count, 15)
+        XCTAssertTrue(evaWork.allSatisfy { $0.gripType == .halfCrimp && $0.fingerConfiguration == nil })
+
+        let zlagboard = CanonicalPlanSourceFixture.plan("device.zlagboard-sixty-sixty").steps
+        let firstZlagboardStep = try XCTUnwrap(zlagboard.first)
+        XCTAssertEqual(
+            firstZlagboardStep.instruction,
+            "Keep your feet supported and take enough weight off to hang for 60 seconds. Step off and shake out for 60 seconds."
+        )
+        XCTAssertEqual(firstZlagboardStep.accessory, "60s feet-supported hang · 60s step off and shake out")
+        let tenthZlagboardStep = try XCTUnwrap(zlagboard.last)
+        XCTAssertEqual(tenthZlagboardStep.instruction, "Keep your feet supported and take enough weight off to hang for 60 seconds.")
+        XCTAssertEqual(tenthZlagboardStep.accessory, "60s feet-supported hang")
+        XCTAssertFalse(tenthZlagboardStep.segments.contains { $0.kind == .rest })
     }
 
     func testMetoliusAdvancedMinuteEightKeepsAlternativeDurationUndefined() throws {

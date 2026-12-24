@@ -2,6 +2,104 @@ import XCTest
 @testable import HangTen
 
 final class PlanHoldSubstitutionTests: XCTestCase {
+    func testSubstitutionFindsMissingWorkAfterResolvedWorkAndRest() throws {
+        let board = fixtureBoard()
+        let firstWork = WorkoutSegment(kind: .work, target: .tasks([task(depth: 20)]), timing: .fixed, duration: 8)
+        let rest = WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: 4)
+        let laterWork = WorkoutSegment(kind: .work, target: .tasks([task(depth: 10)]), timing: .fixed, duration: 6)
+        let step = WorkoutStep(id: "mixed-work", number: 1, title: "Mixed work", instruction: "Source instruction.",
+            accessory: "Source accessory.", duration: 18, phase: .hang,
+            segments: [firstWork, rest, laterWork], gripType: .halfCrimp, handUse: .double, side: .both,
+            repetitions: 1, timedWorkDuration: nil)
+        let source = fixturePlan(steps: [step])
+
+        let requests = PlanHoldSubstitutions.requests(for: source, on: board)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.id.target.planTasks?.first?.first?.target, task(depth: 10).first?.target)
+        XCTAssertNil(PlanHoldSubstitutions.applying([:], to: source, on: board))
+
+        let request = try XCTUnwrap(requests.first)
+        let option = try XCTUnwrap(request.options.first)
+        let session = try XCTUnwrap(PlanHoldSubstitutions.applying([request.id: option.id], to: source, on: board))
+        let changed = try XCTUnwrap(session.steps.first)
+        XCTAssertEqual(changed.segments[0], firstWork)
+        XCTAssertEqual(changed.segments[1], rest)
+        XCTAssertEqual(WorkoutHighlightResolver.contactIDs(for: changed, on: board), ["left-20", "right-20"])
+        let laterTask = try XCTUnwrap(changed.segments[2].target?.planTasks?.first)
+        XCTAssertEqual(try ContactResolver.resolve(laterTask, step: changed, board: board).map(\.id), ["left-20", "right-20"])
+        XCTAssertEqual(source.steps[0], step)
+        XCTAssertEqual(changed.instruction, step.instruction)
+        XCTAssertEqual(changed.accessory, step.accessory)
+    }
+
+    func testHoopersSessionOptionsPreserveIncludedRoundWorkAndSource() throws {
+        let source = try XCTUnwrap(PlanCatalog.plan(id: "hoopers-beta.introductory-home-hangboard"))
+        var options = PlanSessionOptions()
+        let defaults = options.applying(to: source)
+        XCTAssertEqual(defaults.steps.filter { $0.id.hasPrefix("hoopers-intro-round-4-set-") }.count, 6)
+        XCTAssertEqual(defaults.steps.filter { $0.id.hasPrefix("hoopers-intro-round-5-set-") }.count, 0)
+
+        for (roundFour, roundFive) in [(4, 2), (3, 3), (4, 4)] {
+            options.hoopersRoundFourSets = roundFour
+            options.hoopersRoundFiveSets = roundFive
+            let session = options.applying(to: source)
+            let r4 = session.steps.filter { $0.id.hasPrefix("hoopers-intro-round-4-set-") }
+            let r5 = session.steps.filter { $0.id.hasPrefix("hoopers-intro-round-5-set-") }
+            XCTAssertEqual(Set(r4.map(\.id)), Set((1...roundFour).flatMap { set in
+                ["hoopers-intro-round-4-set-\(set)-hang", "hoopers-intro-round-4-set-\(set)-recovery"]
+            }))
+            XCTAssertEqual(Set(r5.map(\.id)), Set((1...roundFive).flatMap { set in
+                ["hoopers-intro-round-5-set-\(set)-pull-ups", "hoopers-intro-round-5-set-\(set)-hollow"]
+            }))
+            XCTAssertTrue(r5.contains { $0.id.hasSuffix("-pull-ups") })
+            XCTAssertTrue(r5.contains { $0.id.hasSuffix("-hollow") })
+            XCTAssertEqual(session.steps.map(\.number), Array(1...session.steps.count))
+            XCTAssertEqual(session.stepRepeats, source.stepRepeats)
+            XCTAssertEqual(source.steps.map(\.id), source.steps.sorted { $0.number < $1.number }.map(\.id))
+        }
+        XCTAssertEqual(try XCTUnwrap(PlanCatalog.plan(id: source.id)), source)
+    }
+
+    func testREISessionOptionsAdaptWarmupAndExternalPinchWorkOnly() throws {
+        let source = try XCTUnwrap(PlanCatalog.plan(id: "rei.hangboard-sample-workout"))
+        var options = PlanSessionOptions()
+        let defaultSession = options.applying(to: source)
+        let defaultWarmup = try XCTUnwrap(defaultSession.steps.first { $0.id == "rei-sample-warm-up" })
+        XCTAssertEqual(defaultWarmup.title, "Wall warm-up")
+        XCTAssertEqual(defaultWarmup.instruction, "Warm up with 20–30 minutes of easy climbing, bouldering, or traversing.")
+
+        options.reiWarmup = .hangboard
+        options.reiPinchBlock = .external
+        let session = options.applying(to: source)
+        let warmup = try XCTUnwrap(session.steps.first { $0.id == "rei-sample-warm-up" })
+        XCTAssertEqual(warmup.title, "Hangboard warm-up")
+        XCTAssertEqual(warmup.instruction, "Warm up with dead hangs of 20 or 30 seconds on the biggest holds and several sets of pull-ups.")
+        XCTAssertTrue(warmup.accessory.isEmpty)
+
+        let pinchSteps = session.steps.filter { $0.id.hasPrefix("rei-sample-4-rep-") }
+        let pinchWork = pinchSteps.filter { !$0.isRestStep && $0.segments.contains { $0.kind == .work } }
+        XCTAssertEqual(pinchWork.count, 6)
+        let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "metolius.wood-grips-compact-ii"))
+        for step in pinchWork {
+            XCTAssertEqual(step.title, "Pinch block")
+            XCTAssertTrue(step.segments.filter { $0.kind == .work }.allSatisfy { $0.target == .selfSelected })
+            XCTAssertTrue(WorkoutHighlightResolver.contactIDs(for: step, on: board).isEmpty)
+        }
+        XCTAssertTrue(pinchSteps.filter(\.isRestStep).allSatisfy { step in
+            source.steps.first { $0.id == step.id } == step
+        })
+        XCTAssertEqual(session.stepRepeats.map(\.patternTitles), source.stepRepeats.map { repeatStep in
+            repeatStep.patternTitles.map { $0.hasPrefix("Medium pinch") ? "Pinch block" : $0 }
+        })
+        let recorded = try WorkoutActivityRecorder().segments(for: session, on: board)
+        let recordedPinchWork = recorded.filter { $0.kind == .work && $0.stepID.hasPrefix("rei-sample-4-rep-") }
+        XCTAssertEqual(recordedPinchWork.count, 6)
+        XCTAssertTrue(recordedPinchWork.allSatisfy { $0.target == .selfSelected })
+        XCTAssertEqual(source.steps, try XCTUnwrap(PlanCatalog.plan(id: source.id)).steps)
+        XCTAssertEqual(session.steps.filter { !$0.id.hasPrefix("rei-sample-4-rep-") && $0.id != "rei-sample-warm-up" },
+                       source.steps.filter { !$0.id.hasPrefix("rei-sample-4-rep-") && $0.id != "rei-sample-warm-up" })
+    }
+
     func testLatticeFallsBackToExplicitPocketSubstitutionWithoutMeasuredEdges() throws {
         let board = try XCTUnwrap(BoardCatalog.packageStore.board(id: "metolius.rock-rings-3d"))
         let source = try XCTUnwrap(PlanCatalog.plan(id: "lattice.7-3.aerobic-power"))

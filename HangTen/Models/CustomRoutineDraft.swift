@@ -861,7 +861,9 @@ struct CustomRoutineDraft: Equatable {
     private static func stepDraft(from definition: WorkoutStepDefinition) -> CustomRoutineStepDraft {
         let isRest = definition.phase == .rest
         let workSegment = definition.segments.first(where: { $0.kind == .work })
-        let targets = isRest ? [] : (workSegment?.contactRequirements ?? definition.workRequirements)
+        let targets = isRest || workSegment?.target?.isSelfSelected == true
+            ? []
+            : (workSegment?.contactRequirements ?? definition.workRequirements)
         return CustomRoutineStepDraft(
             id: definition.id,
             title: definition.title,

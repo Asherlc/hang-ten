@@ -919,6 +919,20 @@ final class CustomRoutineStore: CustomRoutineStoring {
         metadata: PlanMetadata,
         id: String
     ) throws -> CustomRoutineDefinition {
+        let definition = editableDefinition(from: plan, metadata: metadata, id: id)
+        let issues = CustomRoutineValidator.issues(for: definition, availableBoards: BoardCatalog.all)
+        guard issues.isEmpty else {
+            throw CustomRoutineStoreError.validationFailed(issues)
+        }
+        return definition
+    }
+
+    /// Reconstructs editable patterns without requiring athlete-selected targets yet.
+    static func editableDefinition(
+        from plan: TrainingPlan,
+        metadata: PlanMetadata,
+        id: String
+    ) -> CustomRoutineDefinition {
         var steps: [WorkoutStepDefinition] = []
         var sets: [CustomRoutineSet] = []
         var index = 0
@@ -958,10 +972,6 @@ final class CustomRoutineStore: CustomRoutineStoring {
                 sets: sets
             )
         )
-        let issues = CustomRoutineValidator.issues(for: definition, availableBoards: BoardCatalog.all)
-        guard issues.isEmpty else {
-            throw CustomRoutineStoreError.validationFailed(issues)
-        }
         return definition
     }
 

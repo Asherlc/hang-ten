@@ -101,7 +101,9 @@ struct TrainView: View {
             }
             .navigationDestination(isPresented: $showsDeepLinkedWorkout) {
                 if let plan = deepLinkedWorkoutPlan {
-                    if !TrainingEdgeSelection.requiresDepthChoice(for: plan),
+                    if plan.id != "hoopers-beta.introductory-home-hangboard",
+                       plan.id != "rei.hangboard-sample-workout",
+                       !TrainingEdgeSelection.requiresDepthChoice(for: plan),
                        PlanHoldSubstitutions.requests(for: plan, on: store.board(for: plan)).isEmpty {
                         WorkoutAccessGate(plan: plan)
                     } else {

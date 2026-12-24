@@ -1517,7 +1517,7 @@ enum PlanLibraryValidator {
     private static let plansAllowingExplicitSelfSelectedWork: Set<String> = [
         "rptc.seven-three-repeaters",
         "coach.bechtel-three-six-nine",
-        "research.eva-int-hangs",
+        "device.zlagboard-sixty-sixty",
         "beastmaker-max-hangs",
         "beastmaker-repeaters",
         "rei-hangboard-training-101",

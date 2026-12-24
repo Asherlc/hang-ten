@@ -324,6 +324,87 @@ class OriginalRoutineSourcesTests(unittest.TestCase):
                 if "velocity" in plan_id and "beginner" in plan_id:
                     self.assertTrue(any("cycle" in note for note in metadata["notes"]))
 
+    def test_f100_alternates_hands_for_six_rounds_in_two_sets(self):
+        steps = self.steps("research.force-feedback-f100")
+        work = [s for s in steps if s["phase"] == "hang"]
+        self.assertEqual(len(work), 24)
+        self.assertEqual([s["segments"][0]["target"]["tasks"][0][0]["side"] for s in work[:4]],
+                         ["right", "left", "right", "left"])
+        self.assertEqual([s["gripType"] for s in work],
+                         ["openHand", "openHand", "halfCrimp", "halfCrimp"] * 6)
+        self.assertEqual([s["id"].split("-round-")[0] for s in work],
+                         [f"f100-set-{set_number}" for set_number in (1, 2) for _ in range(12)])
+        self.assertTrue(all(s["activeDuration"] == 6 and s["segments"][0]["duration"] == 6
+                            for s in work))
+        rests = [segment["duration"] for s in steps for segment in s["segments"]
+                 if segment["kind"] == "rest"]
+        self.assertEqual(rests, [168] * 5 + [300] + [168] * 5)
+
+    def test_eva_intervals_keep_three_sets_of_five_without_invented_depth(self):
+        steps = self.steps("research.eva-int-hangs")
+        work = [s for s in steps if s["phase"] == "hang"]
+        self.assertEqual(len(work), 15)
+        self.assertEqual([s["activeDuration"] for s in work], [10] * 15)
+        self.assertTrue(all(s["gripType"] == "halfCrimp" for s in work))
+        self.assertTrue(all(hand["target"] == {"kind": "edge"}
+                            for s in work for hand in s["segments"][0]["target"]["tasks"][0]))
+        self.assertEqual([seg["duration"] for s in steps for seg in s["segments"]
+                          if seg["kind"] == "rest"], ([5] * 4 + [60]) * 2 + [5] * 4)
+
+    def test_horst_753_has_three_initial_hangs_per_grip_and_set_recovery(self):
+        steps = self.steps("coach.horst-seven-fifty-three")
+        work = [s for s in steps if s["phase"] == "hang"]
+        self.assertEqual(len(work), 6)
+        self.assertTrue(all(s.get("gripType") == "halfCrimp" for s in work[:3]))
+        self.assertTrue(all("gripType" not in s for s in work[3:]))
+        self.assertEqual([s["activeDuration"] for s in work], [7] * 6)
+        self.assertEqual([seg["duration"] for s in steps for seg in s["segments"]
+                          if seg["kind"] == "rest"], [53, 53, 300, 53, 53])
+        self.assertFalse(any("53 seconds" in s["instruction"] for s in work[2::3]))
+
+    def test_zlagboard_any_hold_keeps_ten_sixty_sixty_hangs_and_nine_rests(self):
+        steps = self.steps("device.zlagboard-sixty-sixty")
+        work = [s for s in steps if s["phase"] == "hang"]
+        self.assertEqual(len(work), 10)
+        self.assertEqual([s["duration"] for s in work], [120] * 9 + [60])
+        self.assertTrue(all(s["activeDuration"] == 60 for s in work))
+        self.assertTrue(all(hand["target"] == "any"
+                            for s in work for hand in s["segments"][0]["target"]["tasks"][0]))
+        self.assertEqual([seg["duration"] for s in steps for seg in s["segments"]
+                          if seg["kind"] == "rest"], [60] * 9)
+
+    def test_method_repeaters_keep_five_by_five_and_four_long_recoveries(self):
+        steps = self.steps("method.intermediate-hangboarding.repeaters")
+        work = [s for s in steps if s["phase"] == "hang"]
+        self.assertEqual(len(work), 25)
+        self.assertTrue(all(s["gripType"] == "halfCrimp" for s in work))
+        self.assertTrue(all(hand["target"] == {"kind": "edge"}
+                            for s in work for hand in s["segments"][0]["target"]["tasks"][0]))
+        self.assertEqual([seg["duration"] for s in steps for seg in s["segments"]
+                          if seg["kind"] == "rest"], ([7] * 4 + [105]) * 4 + [7] * 4)
+        self.assertFalse(any("rest 5" in s["instruction"].lower() for s in work))
+
+    def test_rei_keeps_untimed_choice_and_thirty_hangs_without_final_short_rest(self):
+        steps = self.steps("rei.hangboard-sample-workout")
+        work = [s for s in steps if s["phase"] == "hang"]
+        self.assertEqual(len(work), 30)
+        self.assertEqual([s["segments"][0]["timing"] for s in work], ["fixed"] * 30)
+        self.assertEqual([s["activeDuration"] for s in work], [7] * 30)
+        for step in (steps[0], steps[-1]):
+            self.assertEqual(step["phase"], "conditioning")
+            self.assertNotIn("duration", step)
+            self.assertFalse(step.get("segments"))
+        self.assertFalse(any("5 seconds" in s["instruction"] for s in work[5::6]))
+        pinch = [s for s in work if s["id"].startswith("rei-sample-4-rep-")]
+        self.assertEqual(len(pinch), 6)
+        self.assertTrue(all("gripType" not in s for s in pinch))
+
+    def test_hooper_recovery_windows_keep_four_distinct_stretch_variants(self):
+        steps = self.steps("hoopers-beta.introductory-home-hangboard")
+        recoveries = [s for s in steps if s["phase"] == "conditioning" and s.get("duration") == 180]
+        self.assertEqual(len(recoveries), 4)
+        self.assertEqual(len({s["instruction"] for s in recoveries}), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

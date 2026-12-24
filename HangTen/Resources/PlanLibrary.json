@@ -6115,12 +6115,12 @@
       "id": "research.force-feedback-f80.sequence-38",
       "steps": [
         {
-          "accessory": "10s hang · 6s rest · 80% MFSi",
+          "accessory": "10s hang · 80% MFSi",
           "action": "hang",
           "activeDuration": 10,
           "duration": 10,
           "id": "f80-set-3-rep-12",
-          "instruction": "Use real-time force feedback to hang with both hands at 80% MFSi on an instrumented 12 mm edge for 10 seconds; rest 6 seconds between repetitions. Stop the set if force falls below 70% MFSi.",
+          "instruction": "Use real-time force feedback to hang with both hands at 80% MFSi on an instrumented 12 mm edge for 10 seconds. Stop the set if force falls below 70% MFSi.",
           "phase": "hang",
           "segments": [
             {
@@ -6166,8 +6166,9 @@
           "action": "hang",
           "activeDuration": 6,
           "duration": 6,
+          "gripType": "openHand",
           "id": "f100-set-1-round-1-right",
-          "instruction": "Use real-time force feedback to apply maximal force with the right hand on an instrumented 12 mm edge for 6 seconds.",
+          "instruction": "Use real-time force feedback to apply maximal force with the right hand in a slope (open hand) grip on an instrumented 12 mm edge for 6 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6199,8 +6200,82 @@
           "action": "hang",
           "activeDuration": 6,
           "duration": 174,
+          "gripType": "openHand",
           "id": "f100-set-1-round-1-left",
-          "instruction": "Use real-time force feedback to apply maximal force with the left hand on an instrumented 12 mm edge for 6 seconds.",
+          "instruction": "Use real-time force feedback to apply maximal force with the left hand in a slope (open hand) grip on an instrumented 12 mm edge for 6 seconds.",
+          "phase": "hang",
+          "segments": [
+            {
+              "duration": 6,
+              "kind": "work",
+              "target": {
+                "tasks": [
+                  [
+                    {
+                      "side": "left",
+                      "target": {
+                        "depth": {
+                          "maxMM": 12,
+                          "minMM": 12
+                        },
+                        "kind": "edge"
+                      }
+                    }
+                  ]
+                ]
+              },
+              "timing": "fixed"
+            },
+            {
+              "duration": 168,
+              "kind": "rest",
+              "timing": "fixed"
+            }
+          ],
+          "title": "F100 · left hand"
+        },
+        {
+          "accessory": "6s max",
+          "action": "hang",
+          "activeDuration": 6,
+          "duration": 6,
+          "gripType": "halfCrimp",
+          "id": "f100-set-1-round-2-right",
+          "instruction": "Use real-time force feedback to apply maximal force with the right hand in a half crimp grip on an instrumented 12 mm edge for 6 seconds.",
+          "phase": "hang",
+          "segments": [
+            {
+              "duration": 6,
+              "kind": "work",
+              "target": {
+                "tasks": [
+                  [
+                    {
+                      "side": "right",
+                      "target": {
+                        "depth": {
+                          "maxMM": 12,
+                          "minMM": 12
+                        },
+                        "kind": "edge"
+                      }
+                    }
+                  ]
+                ]
+              },
+              "timing": "fixed"
+            }
+          ],
+          "title": "F100 · right hand"
+        },
+        {
+          "accessory": "6s max",
+          "action": "hang",
+          "activeDuration": 6,
+          "duration": 174,
+          "gripType": "halfCrimp",
+          "id": "f100-set-1-round-2-left",
+          "instruction": "Use real-time force feedback to apply maximal force with the left hand in a half crimp grip on an instrumented 12 mm edge for 6 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6243,8 +6318,9 @@
           "action": "hang",
           "activeDuration": 6,
           "duration": 6,
+          "gripType": "halfCrimp",
           "id": "f100-set-1-round-6-right",
-          "instruction": "Use real-time force feedback to apply maximal force with the right hand on an instrumented 12 mm edge for 6 seconds.",
+          "instruction": "Use real-time force feedback to apply maximal force with the right hand in a half crimp grip on an instrumented 12 mm edge for 6 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6282,8 +6358,9 @@
           "action": "hang",
           "activeDuration": 6,
           "duration": 306,
+          "gripType": "halfCrimp",
           "id": "f100-set-1-round-6-left",
-          "instruction": "Use real-time force feedback to apply maximal force with the left hand on an instrumented 12 mm edge for 6 seconds.",
+          "instruction": "Use real-time force feedback to apply maximal force with the left hand in a half crimp grip on an instrumented 12 mm edge for 6 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6326,8 +6403,9 @@
           "action": "hang",
           "activeDuration": 6,
           "duration": 6,
+          "gripType": "halfCrimp",
           "id": "f100-set-2-round-6-left",
-          "instruction": "Use real-time force feedback to apply maximal force with the left hand on an instrumented 12 mm edge for 6 seconds.",
+          "instruction": "Use real-time force feedback to apply maximal force with the left hand in a half crimp grip on an instrumented 12 mm edge for 6 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6361,12 +6439,13 @@
       "id": "research.eva-int-hangs.sequence-1",
       "steps": [
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang · 5s between hangs",
           "action": "hang",
           "activeDuration": 10,
           "duration": 15,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-1-rep-1",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6376,10 +6455,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -6401,12 +6484,13 @@
       "id": "research.eva-int-hangs.sequence-5",
       "steps": [
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang",
           "action": "hang",
           "activeDuration": 10,
           "duration": 10,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-1-rep-5",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6416,10 +6500,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -6448,12 +6536,13 @@
           "title": "One-minute set recovery"
         },
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang · 5s between hangs",
           "action": "hang",
           "activeDuration": 10,
           "duration": 15,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-2-rep-1",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6463,10 +6552,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -6482,12 +6575,13 @@
           "title": "IntHang"
         },
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang · 5s between hangs",
           "action": "hang",
           "activeDuration": 10,
           "duration": 15,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-2-rep-2",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6497,10 +6591,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -6516,12 +6614,13 @@
           "title": "IntHang"
         },
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang · 5s between hangs",
           "action": "hang",
           "activeDuration": 10,
           "duration": 15,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-2-rep-3",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6531,10 +6630,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -6550,12 +6653,13 @@
           "title": "IntHang"
         },
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang · 5s between hangs",
           "action": "hang",
           "activeDuration": 10,
           "duration": 15,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-2-rep-4",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -6565,10 +6669,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -6590,12 +6698,13 @@
       "id": "research.eva-int-hangs.sequence-17",
       "steps": [
         {
-          "accessory": "10s hang · 5s rest",
+          "accessory": "10s hang",
           "action": "hang",
           "activeDuration": 10,
           "duration": 10,
+          "gripType": "halfCrimp",
           "id": "int-hangs-set-3-rep-5",
-          "instruction": "Hang for 10 seconds, then rest for 5 seconds.",
+          "instruction": "Half-crimp an individually selected edge for 10 seconds. Adjust edge depth so this final hang approaches failure.",
           "phase": "hang",
           "segments": [
             {
@@ -6605,10 +6714,14 @@
                 "tasks": [
                   [
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     },
                     {
-                      "target": "any"
+                      "target": {
+                        "kind": "edge"
+                      }
                     }
                   ]
                 ]
@@ -8126,13 +8239,13 @@
       "id": "coach.horst-seven-fifty-three.sequence-1",
       "steps": [
         {
-          "accessory": "7s hang · 53s rest · 3 reps",
+          "accessory": "7s near-max hang · 53s between reps",
           "action": "hang",
           "activeDuration": 7,
           "duration": 60,
           "gripType": "halfCrimp",
           "id": "horst-753-grip-1-rep-1",
-          "instruction": "Take a near-maximal 7-second hang, then rest for 53 seconds.",
+          "instruction": "Use a load you can barely hold for 10 seconds. Hang in a half crimp for 7 seconds, then rest 53 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -8179,13 +8292,13 @@
       "id": "coach.horst-seven-fifty-three.sequence-3",
       "steps": [
         {
-          "accessory": "7s hang · 53s rest · 3 reps",
+          "accessory": "7s near-max hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "halfCrimp",
           "id": "horst-753-grip-1-rep-3",
-          "instruction": "Take a near-maximal 7-second hang, then rest for 53 seconds.",
+          "instruction": "Use a load you can barely hold for 10 seconds. Hang in a half crimp for 7 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -8227,37 +8340,36 @@
       "id": "coach.horst-seven-fifty-three.sequence-4",
       "steps": [
         {
-          "accessory": "3m recovery",
+          "accessory": "5m grip recovery",
           "action": "hang",
-          "duration": 180,
+          "duration": 300,
           "handUse": "double",
           "id": "horst-753-grip-1-recovery",
-          "instruction": "",
+          "instruction": "Recover for 5 minutes between the two grip sets.",
           "phase": "rest",
           "segments": [
             {
-              "duration": 180,
+              "duration": 300,
               "kind": "rest",
               "timing": "fixed"
             }
           ],
           "side": "both",
-          "title": "Three-minute grip recovery"
+          "title": "Five-minute grip recovery"
         }
       ],
-      "title": "Three-minute grip recovery"
+      "title": "Five-minute grip recovery"
     },
     {
       "id": "coach.horst-seven-fifty-three.sequence-5",
       "steps": [
         {
-          "accessory": "7s hang · 53s rest · 3 reps",
+          "accessory": "7s near-max hang · 53s between reps",
           "action": "hang",
           "activeDuration": 7,
           "duration": 60,
-          "gripType": "openHand",
           "id": "horst-753-grip-2-rep-1",
-          "instruction": "Take a near-maximal 7-second hang, then rest for 53 seconds.",
+          "instruction": "Use a load you can barely hold for 10 seconds. Hang in an open crimp for 7 seconds, then rest 53 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -8295,22 +8407,21 @@
               "timing": "fixed"
             }
           ],
-          "title": "7–53 · 14–20 mm open edge"
+          "title": "7–53 · 14–20 mm open crimp"
         }
       ],
-      "title": "7–53 · 14–20 mm open edge"
+      "title": "7–53 · 14–20 mm open crimp"
     },
     {
       "id": "coach.horst-seven-fifty-three.sequence-7",
       "steps": [
         {
-          "accessory": "7s hang · 53s rest · 3 reps",
+          "accessory": "7s near-max hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
-          "gripType": "openHand",
           "id": "horst-753-grip-2-rep-3",
-          "instruction": "Take a near-maximal 7-second hang, then rest for 53 seconds.",
+          "instruction": "Use a load you can barely hold for 10 seconds. Hang in an open crimp for 7 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -8343,115 +8454,10 @@
               "timing": "fixed"
             }
           ],
-          "title": "7–53 · 14–20 mm open edge"
+          "title": "7–53 · 14–20 mm open crimp"
         }
       ],
-      "title": "7–53 · 14–20 mm open edge"
-    },
-    {
-      "id": "coach.horst-seven-fifty-three.sequence-9",
-      "steps": [
-        {
-          "accessory": "7s hang · 53s rest · 3 reps",
-          "action": "hang",
-          "activeDuration": 7,
-          "duration": 60,
-          "gripType": "openHand",
-          "id": "horst-753-grip-3-rep-1",
-          "instruction": "Take a near-maximal 7-second hang, then rest for 53 seconds.",
-          "phase": "hang",
-          "segments": [
-            {
-              "duration": 7,
-              "kind": "work",
-              "target": {
-                "tasks": [
-                  [
-                    {
-                      "target": {
-                        "depth": {
-                          "maxMM": 30,
-                          "minMM": 20
-                        },
-                        "fingerCapacity": 2,
-                        "kind": "pocket"
-                      }
-                    },
-                    {
-                      "target": {
-                        "depth": {
-                          "maxMM": 30,
-                          "minMM": 20
-                        },
-                        "fingerCapacity": 2,
-                        "kind": "pocket"
-                      }
-                    }
-                  ]
-                ]
-              },
-              "timing": "fixed"
-            },
-            {
-              "duration": 53,
-              "kind": "rest",
-              "timing": "fixed"
-            }
-          ],
-          "title": "7–53 · 20–30 mm two-finger pocket"
-        }
-      ],
-      "title": "7–53 · 20–30 mm two-finger pocket"
-    },
-    {
-      "id": "coach.horst-seven-fifty-three.sequence-11",
-      "steps": [
-        {
-          "accessory": "7s hang · 53s rest · 3 reps",
-          "action": "hang",
-          "activeDuration": 7,
-          "duration": 7,
-          "gripType": "openHand",
-          "id": "horst-753-grip-3-rep-3",
-          "instruction": "Take a near-maximal 7-second hang, then rest for 53 seconds.",
-          "phase": "hang",
-          "segments": [
-            {
-              "duration": 7,
-              "kind": "work",
-              "target": {
-                "tasks": [
-                  [
-                    {
-                      "target": {
-                        "depth": {
-                          "maxMM": 30,
-                          "minMM": 20
-                        },
-                        "fingerCapacity": 2,
-                        "kind": "pocket"
-                      }
-                    },
-                    {
-                      "target": {
-                        "depth": {
-                          "maxMM": 30,
-                          "minMM": 20
-                        },
-                        "fingerCapacity": 2,
-                        "kind": "pocket"
-                      }
-                    }
-                  ]
-                ]
-              },
-              "timing": "fixed"
-            }
-          ],
-          "title": "7–53 · 20–30 mm two-finger pocket"
-        }
-      ],
-      "title": "7–53 · 20–30 mm two-finger pocket"
+      "title": "7–53 · 14–20 mm open crimp"
     },
     {
       "id": "coach.bechtel-three-six-nine.sequence-1",
@@ -9784,12 +9790,12 @@
       "id": "device.zlagboard-sixty-sixty.sequence-1",
       "steps": [
         {
-          "accessory": "60s hang · 60s rest",
+          "accessory": "60s feet-supported hang · 60s step off and shake out",
           "action": "hang",
           "activeDuration": 60,
           "duration": 120,
           "id": "zlagboard-interval-1",
-          "instruction": "Hang for 60 seconds, then rest for 60 seconds.",
+          "instruction": "Keep your feet supported and take enough weight off to hang for 60 seconds. Step off and shake out for 60 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -9799,22 +9805,10 @@
                 "tasks": [
                   [
                     {
-                      "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 20
-                        },
-                        "kind": "edge"
-                      }
+                      "target": "any"
                     },
                     {
-                      "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 20
-                        },
-                        "kind": "edge"
-                      }
+                      "target": "any"
                     }
                   ]
                 ]
@@ -9836,12 +9830,12 @@
       "id": "device.zlagboard-sixty-sixty.sequence-10",
       "steps": [
         {
-          "accessory": "60s hang · 60s rest",
+          "accessory": "60s feet-supported hang",
           "action": "hang",
           "activeDuration": 60,
           "duration": 60,
           "id": "zlagboard-interval-10",
-          "instruction": "Hang for 60 seconds, then rest for 60 seconds.",
+          "instruction": "Keep your feet supported and take enough weight off to hang for 60 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -9851,22 +9845,10 @@
                 "tasks": [
                   [
                     {
-                      "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 20
-                        },
-                        "kind": "edge"
-                      }
+                      "target": "any"
                     },
                     {
-                      "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 20
-                        },
-                        "kind": "edge"
-                      }
+                      "target": "any"
                     }
                   ]
                 ]
@@ -10673,12 +10655,12 @@
       "id": "hoopers-beta.introductory-home-hangboard.sequence-52",
       "steps": [
         {
-          "accessory": "45–60s bird dog · 3m total recovery",
+          "accessory": "45–60s bird dog · required stretch · full 180s recovery",
           "action": "hang",
           "duration": 180,
           "handUse": "double",
           "id": "hoopers-intro-round-4-set-1-recovery",
-          "instruction": "Use the full 3-minute recovery: plank bird dog for approximately 45–60 seconds, then stretch.",
+          "instruction": "During the 3-minute recovery, do 45–60 seconds of plank bird dog, then do a runner’s stretch.",
           "phase": "conditioning",
           "restsAfterCompletion": true,
           "segments": [],
@@ -10830,12 +10812,12 @@
       "id": "hoopers-beta.introductory-home-hangboard.sequence-58",
       "steps": [
         {
-          "accessory": "45–60s bird dog · 3m total recovery",
+          "accessory": "45–60s bird dog · required stretch · full 180s recovery",
           "action": "hang",
           "duration": 180,
           "handUse": "double",
           "id": "hoopers-intro-round-4-set-4-recovery",
-          "instruction": "Use the full 3-minute recovery: plank bird dog for approximately 45–60 seconds, then stretch. Skip this recovery with the optional fourth set.",
+          "instruction": "During the 3-minute recovery, do 45–60 seconds of plank bird dog, then frog and child’s poses.",
           "phase": "conditioning",
           "restsAfterCompletion": true,
           "segments": [],
@@ -11155,7 +11137,7 @@
           "duration": 14,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-1-rep-1",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 5–7 seconds, then rest for 5–7 seconds. Complete five hangs in this round.",
           "phase": "hang",
           "segments": [
             {
@@ -11166,19 +11148,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -11202,13 +11176,13 @@
       "id": "method.intermediate-hangboarding.repeaters.sequence-5",
       "steps": [
         {
-          "accessory": "7s hang · 7s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-1-rep-5",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 7 seconds to complete this round. Recover for 105 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -11219,19 +11193,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -11249,7 +11215,7 @@
           "duration": 105,
           "handUse": "double",
           "id": "method-repeaters-round-1-recovery",
-          "instruction": "",
+          "instruction": "Rest for 105 seconds within the 90–120 second range.",
           "phase": "rest",
           "segments": [
             {
@@ -11268,7 +11234,7 @@
           "duration": 14,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-2-rep-1",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 5–7 seconds, then rest for 5–7 seconds. Complete five hangs in this round.",
           "phase": "hang",
           "segments": [
             {
@@ -11279,19 +11245,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -11315,7 +11273,7 @@
           "duration": 14,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-2-rep-2",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 5–7 seconds, then rest for 5–7 seconds. Complete five hangs in this round.",
           "phase": "hang",
           "segments": [
             {
@@ -11326,19 +11284,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -11362,7 +11312,7 @@
           "duration": 14,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-2-rep-3",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 5–7 seconds, then rest for 5–7 seconds. Complete five hangs in this round.",
           "phase": "hang",
           "segments": [
             {
@@ -11373,19 +11323,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -11409,7 +11351,7 @@
           "duration": 14,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-2-rep-4",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 5–7 seconds, then rest for 5–7 seconds. Complete five hangs in this round.",
           "phase": "hang",
           "segments": [
             {
@@ -11420,19 +11362,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -11456,13 +11390,13 @@
       "id": "method.intermediate-hangboarding.repeaters.sequence-29",
       "steps": [
         {
-          "accessory": "7s hang · 7s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "halfCrimp",
           "id": "method-repeaters-round-5-rep-5",
-          "instruction": "Hang for 5–7 seconds, rest for 5–7 seconds, and repeat five times per round.",
+          "instruction": "Hang for 7 seconds to finish the workout.",
           "phase": "hang",
           "segments": [
             {
@@ -11473,19 +11407,11 @@
                   [
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     },
                     {
                       "target": {
-                        "depth": {
-                          "maxMM": 20,
-                          "minMM": 15
-                        },
                         "kind": "edge"
                       }
                     }
@@ -12055,12 +11981,11 @@
       "id": "rei.hangboard-sample-workout.sequence-1",
       "steps": [
         {
-          "accessory": "20–30m easy climbing OR 20–30s big-hold hangs + pull-up sets",
+          "accessory": "",
           "action": "hang",
-          "duration": 1500,
           "handUse": "double",
           "id": "rei-sample-warm-up",
-          "instruction": "Warm up with 20–30 minutes of easy climbing or light traversing, OR use 20–30-second dead hangs on the biggest holds plus several pull-up sets.",
+          "instruction": "Warm up with about 20–30 minutes of easy climbing, bouldering, or traversing, OR do 20- or 30-second hangs on the biggest holds plus several pull-up sets.",
           "phase": "conditioning",
           "segments": [],
           "side": "both",
@@ -12079,7 +12004,7 @@
           "duration": 12,
           "gripType": "openHand",
           "id": "rei-sample-1-rep-1",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge. Rest 5 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -12118,13 +12043,13 @@
       "id": "rei.hangboard-sample-workout.sequence-7",
       "steps": [
         {
-          "accessory": "7s hang · 5s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "openHand",
           "id": "rei-sample-1-rep-6",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge.",
           "phase": "hang",
           "segments": [
             {
@@ -12158,12 +12083,12 @@
       "id": "rei.hangboard-sample-workout.sequence-8",
       "steps": [
         {
-          "accessory": "3m recovery · rest a full day or two before hard finger training",
+          "accessory": "180s rest between groups",
           "action": "hang",
           "duration": 180,
           "handUse": "double",
           "id": "rei-sample-1-recovery",
-          "instruction": "",
+          "instruction": "Rest for the full 180 seconds between grip groups.",
           "phase": "rest",
           "segments": [
             {
@@ -12188,7 +12113,7 @@
           "duration": 12,
           "gripType": "openHand",
           "id": "rei-sample-2-rep-1",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge. Rest 5 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -12229,13 +12154,13 @@
       "id": "rei.hangboard-sample-workout.sequence-14",
       "steps": [
         {
-          "accessory": "7s hang · 5s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "openHand",
           "id": "rei-sample-2-rep-6",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge.",
           "phase": "hang",
           "segments": [
             {
@@ -12277,7 +12202,7 @@
           "duration": 12,
           "gripType": "openHand",
           "id": "rei-sample-3-rep-1",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge. Rest 5 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -12322,13 +12247,13 @@
       "id": "rei.hangboard-sample-workout.sequence-21",
       "steps": [
         {
-          "accessory": "7s hang · 5s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "openHand",
           "id": "rei-sample-3-rep-6",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge.",
           "phase": "hang",
           "segments": [
             {
@@ -12372,9 +12297,8 @@
           "action": "hang",
           "activeDuration": 7,
           "duration": 12,
-          "gripType": "openHand",
           "id": "rei-sample-4-rep-1",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge. Rest 5 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -12419,13 +12343,12 @@
       "id": "rei.hangboard-sample-workout.sequence-28",
       "steps": [
         {
-          "accessory": "7s hang · 5s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
-          "gripType": "openHand",
           "id": "rei-sample-4-rep-6",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge.",
           "phase": "hang",
           "segments": [
             {
@@ -12471,7 +12394,7 @@
           "duration": 12,
           "gripType": "openHand",
           "id": "rei-sample-5-rep-1",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge. Rest 5 seconds.",
           "phase": "hang",
           "segments": [
             {
@@ -12516,13 +12439,13 @@
       "id": "rei.hangboard-sample-workout.sequence-35",
       "steps": [
         {
-          "accessory": "7s hang · 5s rest",
+          "accessory": "7s hang",
           "action": "hang",
           "activeDuration": 7,
           "duration": 7,
           "gripType": "openHand",
           "id": "rei-sample-5-rep-6",
-          "instruction": "Hang for 7–10 seconds, rest for 5 seconds, and repeat six times. Stop at pain.",
+          "instruction": "Hang for 7 seconds with elbows slightly bent. Stop at any pain or finger twinge.",
           "phase": "hang",
           "segments": [
             {
@@ -12564,10 +12487,9 @@
         {
           "accessory": "",
           "action": "hang",
-          "duration": 60,
           "handUse": "double",
           "id": "rei-sample-recovery",
-          "instruction": "Finish with light stretching and recovery. Rest a full day or two before another hard finger-training session, and stop immediately if you feel pain.",
+          "instruction": "Finish with light stretches. Rest a full day or two before another hard finger-training session, and stop immediately if you feel pain.",
           "phase": "conditioning",
           "segments": [],
           "side": "both",
@@ -20140,20 +20062,19 @@
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-1-left",
-      "title": "Set 1 · OISO 50% · left",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-left.rep-1",
-          "title": "OISO 50% · left · pull 1 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 50% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-1-left.rep-1",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20167,39 +20088,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 50% · left · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-left.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-1-left.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-left.rep-2",
-          "title": "OISO 50% · left · pull 2 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 50% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-1-left.rep-2",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20213,45 +20134,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 50% · left · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-left.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-1-left.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 1 · OISO 50% · left"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-1-right",
-      "title": "Set 1 · OISO 50% · right",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-right.rep-1",
-          "title": "OISO 50% · right · pull 1 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 50% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-1-right.rep-1",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20265,39 +20186,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 50% · right · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-right.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-1-right.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-right.rep-2",
-          "title": "OISO 50% · right · pull 2 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 50% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-1-right.rep-2",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 50% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20311,45 +20232,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 50% · right · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-1-right.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-1-right.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 1 · OISO 50% · right"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-2-left",
-      "title": "Set 2 · OISO 70% · left",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-left.rep-1",
-          "title": "OISO 70% · left · pull 1 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 70% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-2-left.rep-1",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20363,39 +20284,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 70% · left · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-left.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-2-left.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-left.rep-2",
-          "title": "OISO 70% · left · pull 2 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 70% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-2-left.rep-2",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20409,45 +20330,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 70% · left · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-left.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-2-left.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 2 · OISO 70% · left"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-2-right",
-      "title": "Set 2 · OISO 70% · right",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-right.rep-1",
-          "title": "OISO 70% · right · pull 1 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 70% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-2-right.rep-1",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20461,39 +20382,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 70% · right · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-right.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-2-right.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-right.rep-2",
-          "title": "OISO 70% · right · pull 2 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 70% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-2-right.rep-2",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 70% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20507,45 +20428,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 70% · right · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-2-right.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-2-right.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 2 · OISO 70% · right"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-3-left",
-      "title": "Set 3 · OISO 80% · left",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-left.rep-1",
-          "title": "OISO 80% · left · pull 1 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-3-left.rep-1",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20559,39 +20480,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 80% · left · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-left.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-3-left.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-left.rep-2",
-          "title": "OISO 80% · left · pull 2 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-3-left.rep-2",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20605,45 +20526,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 80% · left · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-left.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-3-left.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 3 · OISO 80% · left"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-3-right",
-      "title": "Set 3 · OISO 80% · right",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-right.rep-1",
-          "title": "OISO 80% · right · pull 1 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-3-right.rep-1",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20657,39 +20578,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 80% · right · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-right.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-3-right.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-right.rep-2",
-          "title": "OISO 80% · right · pull 2 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-3-right.rep-2",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 80% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20703,45 +20624,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 80% · right · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-3-right.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-3-right.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 3 · OISO 80% · right"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-4-left",
-      "title": "Set 4 · OISO 90% · left",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-left.rep-1",
-          "title": "OISO 90% · left · pull 1 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 90% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-4-left.rep-1",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20755,39 +20676,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 90% · left · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-left.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-4-left.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-left.rep-2",
-          "title": "OISO 90% · left · pull 2 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 90% OISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-4-left.rep-2",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20801,45 +20722,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "OISO 90% · left · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-left.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-4-left.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 4 · OISO 90% · left"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-4-right",
-      "title": "Set 4 · OISO 90% · right",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-right.rep-1",
-          "title": "OISO 90% · right · pull 1 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 90% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-4-right.rep-1",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20853,39 +20774,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 90% · right · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-right.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-4-right.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-right.rep-2",
-          "title": "OISO 90% · right · pull 2 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 90% OISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-4-right.rep-2",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Squeeze or curl into the edge using only your fingers, without movement, at about 90% of your maximum OISO effort. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20899,45 +20820,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "OISO 90% · right · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-4-right.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-4-right.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 4 · OISO 90% · right"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-5-left",
-      "title": "Set 5 · YISO 60% · left",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-left.rep-1",
-          "title": "YISO 60% · left · pull 1 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 60% YISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-5-left.rep-1",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20951,39 +20872,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "YISO 60% · left · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-left.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-5-left.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-left.rep-2",
-          "title": "YISO 60% · left · pull 2 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 60% YISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-5-left.rep-2",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -20997,45 +20918,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "YISO 60% · left · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-left.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-5-left.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 5 · YISO 60% · left"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-5-right",
-      "title": "Set 5 · YISO 60% · right",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-right.rep-1",
-          "title": "YISO 60% · right · pull 1 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 60% YISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-5-right.rep-1",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21049,39 +20970,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "YISO 60% · right · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-right.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-5-right.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-right.rep-2",
-          "title": "YISO 60% · right · pull 2 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 60% YISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-5-right.rep-2",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 60% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21095,45 +21016,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "YISO 60% · right · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-5-right.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-5-right.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 5 · YISO 60% · right"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-6-left",
-      "title": "Set 6 · YISO 80% · left",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-left.rep-1",
-          "title": "YISO 80% · left · pull 1 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% YISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-6-left.rep-1",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21147,39 +21068,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "YISO 80% · left · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-left.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-6-left.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-left.rep-2",
-          "title": "YISO 80% · left · pull 2 of 2",
-          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% YISO · left",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "left",
+          "id": "warmup.pitchsix.recruitment-prep.set-6-left.rep-2",
+          "instruction": "Use your left hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21193,45 +21114,45 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "left",
+          "title": "YISO 80% · left · pull 2 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-left.set-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "30s rest",
           "duration": 30,
+          "id": "warmup.pitchsix.recruitment-prep.set-6-left.set-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 30,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 30
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Set 6 · YISO 80% · left"
     },
     {
       "id": "warmup.pitchsix.recruitment-prep.set-6-right",
-      "title": "Set 6 · YISO 80% · right",
       "steps": [
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-right.rep-1",
-          "title": "YISO 80% · right · pull 1 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% YISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-6-right.rep-1",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21245,39 +21166,39 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "YISO 80% · right · pull 1 of 2"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-right.rep-rest",
-          "title": "Rest",
-          "instruction": "",
           "accessory": "10s rest",
           "duration": 10,
+          "id": "warmup.pitchsix.recruitment-prep.set-6-right.rep-rest",
+          "instruction": "",
           "phase": "rest",
           "segments": [
             {
+              "duration": 10,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 10
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         },
         {
-          "id": "warmup.pitchsix.recruitment-prep.set-6-right.rep-2",
-          "title": "YISO 80% · right · pull 2 of 2",
-          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
           "accessory": "5s pull · 80% YISO · right",
-          "duration": 5,
-          "phase": "hang",
           "action": "isometricPull",
+          "duration": 5,
+          "gripType": "halfCrimp",
           "handUse": "single",
-          "side": "right",
+          "id": "warmup.pitchsix.recruitment-prep.set-6-right.rep-2",
+          "instruction": "Use your right hand on a chosen edge in a slightly open half crimp. Hold the half crimp while your larger muscle groups pull against the fingers at about 80% of your maximum YISO effort; resist the fingers opening. Pull for 5 seconds. Ideally use an uneven edge at least 25 mm deep. Perceived effort may stand in for a measured maximum.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21291,30 +21212,29 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
           ],
-          "gripType": "halfCrimp"
+          "side": "right",
+          "title": "YISO 80% · right · pull 2 of 2"
         }
-      ]
+      ],
+      "title": "Set 6 · YISO 80% · right"
     },
     {
       "id": "warmup.entralpi.max-hang-ramp.hang-1",
-      "title": "Ramp hang 1 · 50%",
       "steps": [
         {
-          "id": "warmup.entralpi.max-hang-ramp.hang-1.work",
-          "title": "Ramp hang 1 of 3 · 50%",
-          "instruction": "Complete lighter preparation first. On the edge and grip you will train, hang at about 50% of your maximum for 5–10 seconds.",
           "accessory": "5s hang · about 50% maximum",
-          "duration": 5,
-          "phase": "hang",
           "action": "hang",
+          "duration": 5,
           "handUse": "double",
-          "side": "both",
+          "id": "warmup.entralpi.max-hang-ramp.hang-1.work",
+          "instruction": "Complete lighter preparation first. On the edge and grip you will train, hang at about 50% of your maximum for 5–10 seconds.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21332,44 +21252,44 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
-          ]
+          ],
+          "side": "both",
+          "title": "Ramp hang 1 of 3 · 50%"
         },
         {
-          "id": "warmup.entralpi.max-hang-ramp.hang-1.rest",
-          "title": "Rest",
-          "instruction": "Rest 1–2 minutes between hangs.",
           "accessory": "60s rest",
           "duration": 60,
+          "id": "warmup.entralpi.max-hang-ramp.hang-1.rest",
+          "instruction": "Rest 1–2 minutes between hangs.",
           "phase": "rest",
           "segments": [
             {
+              "duration": 60,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 60
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Ramp hang 1 · 50%"
     },
     {
       "id": "warmup.entralpi.max-hang-ramp.hang-2",
-      "title": "Ramp hang 2 · 70%",
       "steps": [
         {
-          "id": "warmup.entralpi.max-hang-ramp.hang-2.work",
-          "title": "Ramp hang 2 of 3 · 70%",
-          "instruction": "On the edge and grip you will train, hang at about 70% of your maximum for 5–10 seconds.",
           "accessory": "5s hang · about 70% maximum",
-          "duration": 5,
-          "phase": "hang",
           "action": "hang",
+          "duration": 5,
           "handUse": "double",
-          "side": "both",
+          "id": "warmup.entralpi.max-hang-ramp.hang-2.work",
+          "instruction": "On the edge and grip you will train, hang at about 70% of your maximum for 5–10 seconds.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21387,44 +21307,44 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
-          ]
+          ],
+          "side": "both",
+          "title": "Ramp hang 2 of 3 · 70%"
         },
         {
-          "id": "warmup.entralpi.max-hang-ramp.hang-2.rest",
-          "title": "Rest",
-          "instruction": "Rest 1–2 minutes between hangs.",
           "accessory": "60s rest",
           "duration": 60,
+          "id": "warmup.entralpi.max-hang-ramp.hang-2.rest",
+          "instruction": "Rest 1–2 minutes between hangs.",
           "phase": "rest",
           "segments": [
             {
+              "duration": 60,
               "kind": "rest",
-              "timing": "fixed",
-              "duration": 60
+              "timing": "fixed"
             }
-          ]
+          ],
+          "title": "Rest"
         }
-      ]
+      ],
+      "title": "Ramp hang 2 · 70%"
     },
     {
       "id": "warmup.entralpi.max-hang-ramp.hang-3",
-      "title": "Ramp hang 3 · 85%",
       "steps": [
         {
-          "id": "warmup.entralpi.max-hang-ramp.hang-3.work",
-          "title": "Ramp hang 3 of 3 · 85%",
-          "instruction": "On the edge and grip you will train, hang at about 85% of your maximum for 5–10 seconds.",
           "accessory": "5s hang · about 85% maximum",
-          "duration": 5,
-          "phase": "hang",
           "action": "hang",
+          "duration": 5,
           "handUse": "double",
-          "side": "both",
+          "id": "warmup.entralpi.max-hang-ramp.hang-3.work",
+          "instruction": "On the edge and grip you will train, hang at about 85% of your maximum for 5–10 seconds.",
+          "phase": "hang",
           "segments": [
             {
+              "duration": 5,
               "kind": "work",
               "target": {
                 "tasks": [
@@ -21442,12 +21362,137 @@
                   ]
                 ]
               },
-              "timing": "fixed",
-              "duration": 5
+              "timing": "fixed"
             }
-          ]
+          ],
+          "side": "both",
+          "title": "Ramp hang 3 of 3 · 85%"
         }
-      ]
+      ],
+      "title": "Ramp hang 3 · 85%"
+    },
+    {
+      "id": "research.force-feedback-f100.sequence-9",
+      "steps": [
+        {
+          "accessory": "6s max",
+          "action": "hang",
+          "activeDuration": 6,
+          "duration": 6,
+          "gripType": "openHand",
+          "id": "f100-set-1-round-5-right",
+          "instruction": "Use real-time force feedback to apply maximal force with the right hand in a slope (open hand) grip on an instrumented 12 mm edge for 6 seconds.",
+          "phase": "hang",
+          "segments": [
+            {
+              "duration": 6,
+              "kind": "work",
+              "target": {
+                "tasks": [
+                  [
+                    {
+                      "side": "right",
+                      "target": {
+                        "depth": {
+                          "maxMM": 12,
+                          "minMM": 12
+                        },
+                        "kind": "edge"
+                      }
+                    }
+                  ]
+                ]
+              },
+              "timing": "fixed"
+            }
+          ],
+          "title": "F100 · right hand"
+        }
+      ],
+      "title": "F100 · right hand"
+    },
+    {
+      "id": "research.force-feedback-f100.sequence-10",
+      "steps": [
+        {
+          "accessory": "6s max",
+          "action": "hang",
+          "activeDuration": 6,
+          "duration": 174,
+          "gripType": "openHand",
+          "id": "f100-set-1-round-5-left",
+          "instruction": "Use real-time force feedback to apply maximal force with the left hand in a slope (open hand) grip on an instrumented 12 mm edge for 6 seconds.",
+          "phase": "hang",
+          "segments": [
+            {
+              "duration": 6,
+              "kind": "work",
+              "target": {
+                "tasks": [
+                  [
+                    {
+                      "side": "left",
+                      "target": {
+                        "depth": {
+                          "maxMM": 12,
+                          "minMM": 12
+                        },
+                        "kind": "edge"
+                      }
+                    }
+                  ]
+                ]
+              },
+              "timing": "fixed"
+            },
+            {
+              "duration": 168,
+              "kind": "rest",
+              "timing": "fixed"
+            }
+          ],
+          "title": "F100 · left hand"
+        }
+      ],
+      "title": "F100 · left hand"
+    },
+    {
+      "id": "hoopers-beta.introductory-home-hangboard.sequence-54",
+      "steps": [
+        {
+          "accessory": "45–60s bird dog · required stretch · full 180s recovery",
+          "action": "hang",
+          "duration": 180,
+          "handUse": "double",
+          "id": "hoopers-intro-round-4-set-2-recovery",
+          "instruction": "During the 3-minute recovery, do 45–60 seconds of plank bird dog, then move from a deep squat into a hamstring stretch.",
+          "phase": "conditioning",
+          "restsAfterCompletion": true,
+          "segments": [],
+          "side": "both",
+          "title": "bird dog and stretches"
+        }
+      ],
+      "title": "bird dog and stretches"
+    },
+    {
+      "id": "hoopers-beta.introductory-home-hangboard.sequence-56",
+      "steps": [
+        {
+          "accessory": "45–60s bird dog · required stretch · full 180s recovery",
+          "action": "hang",
+          "duration": 180,
+          "handUse": "double",
+          "id": "hoopers-intro-round-4-set-3-recovery",
+          "instruction": "During the 3-minute recovery, do 45–60 seconds of plank bird dog, then standing side splits with straight and bent legs.",
+          "phase": "conditioning",
+          "restsAfterCompletion": true,
+          "segments": [],
+          "side": "both",
+          "title": "bird dog and stretches"
+        }
+      ],
+      "title": "bird dog and stretches"
     }
   ],
   "metadata": {
@@ -22469,7 +22514,9 @@
         "focus": "fingerEndurance",
         "level": "Advanced",
         "notes": [
-          "Preserved from the original Hang Ten routine catalog."
+          "The baseline is the sum of the best left-hand and best right-hand force measurements, tested separately.",
+          "The study allowed feet to assist or ballast to be added to reach the target force. Stop a set if force falls below 70% MFSi.",
+          "The app keeps the last 6-second rest before each 8-minute recovery and ends the session on the last hang."
         ],
         "provenance": "adapted",
         "sourceLabel": "Frontiers force-feedback hangboard study",
@@ -22487,7 +22534,7 @@
       "blocks": [
         {
           "blockID": "research.force-feedback-f100.sequence-1",
-          "repeatCount": 5,
+          "repeatCount": 2,
           "stepIDs": [
             "f100-set-1-round-1-right",
             "f100-set-1-round-1-left",
@@ -22496,10 +22543,14 @@
             "f100-set-1-round-3-right",
             "f100-set-1-round-3-left",
             "f100-set-1-round-4-right",
-            "f100-set-1-round-4-left",
-            "f100-set-1-round-5-right",
-            "f100-set-1-round-5-left"
+            "f100-set-1-round-4-left"
           ]
+        },
+        {
+          "blockID": "research.force-feedback-f100.sequence-9"
+        },
+        {
+          "blockID": "research.force-feedback-f100.sequence-10"
         },
         {
           "blockID": "research.force-feedback-f100.sequence-11"
@@ -22509,7 +22560,7 @@
         },
         {
           "blockID": "research.force-feedback-f100.sequence-1",
-          "repeatCount": 5,
+          "repeatCount": 2,
           "stepIDs": [
             "f100-set-2-round-1-right",
             "f100-set-2-round-1-left",
@@ -22518,8 +22569,18 @@
             "f100-set-2-round-3-right",
             "f100-set-2-round-3-left",
             "f100-set-2-round-4-right",
-            "f100-set-2-round-4-left",
-            "f100-set-2-round-5-right",
+            "f100-set-2-round-4-left"
+          ]
+        },
+        {
+          "blockID": "research.force-feedback-f100.sequence-9",
+          "stepIDs": [
+            "f100-set-2-round-5-right"
+          ]
+        },
+        {
+          "blockID": "research.force-feedback-f100.sequence-10",
+          "stepIDs": [
             "f100-set-2-round-5-left"
           ]
         },
@@ -22539,7 +22600,8 @@
         "focus": "fingerStrength",
         "level": "Expert",
         "notes": [
-          "Preserved from the original Hang Ten routine catalog."
+          "Alternate slope and half crimp after each right-left pair. The app starts with slope and shows it as open hand.",
+          "Add load if needed to reach maximal force, as in the study. Real-time force feedback remains active for every 6-second effort."
         ],
         "provenance": "adapted",
         "sourceLabel": "Frontiers force-feedback hangboard study",
@@ -22619,12 +22681,15 @@
         "focus": "fingerEndurance",
         "level": "Intermediate+",
         "notes": [
-          "Preserved from the original Hang Ten routine catalog."
+          "The study protocol used 3 sets of 5 hangs in week 5; each hang lasted 10 seconds, with 5 seconds rest only between hangs and 60 seconds between sets.",
+          "Use half crimp on an individually selected edge. In the first session, choose an edge that permits about a 30-second hang. Failure or near failure is intended only on the last hang of the last set.",
+          "Across weeks 1–4, sets progress 3, 4, 5, 5; repeat that progression across weeks 5–8. Use 4 reps in the first half and 5 reps in the second half.",
+          "Before the working sets, do 4–5 progressive warm-up hangs on smaller edges, each 10 seconds with 5 seconds rest."
         ],
         "provenance": "adapted",
         "sourceLabel": "Eva López hangboard comparison",
         "sourceURL": "https://pubmed.ncbi.nlm.nih.gov/30988852/",
-        "subtitle": "Intermittent dead-hangs with 10-second hangs and 5-second rests.",
+        "subtitle": "Three sets of 5 intermittent 10-second hangs on an individually selected edge, with 5 seconds between hangs and 60 seconds between sets.",
         "tags": [
           "built-in",
           "research"
@@ -23684,38 +23749,14 @@
             "horst-753-grip-2-rep-2"
           ],
           "stepTitles": [
-            "7–53 · 14–20 mm open edge, rep 1",
-            "7–53 · 14–20 mm open edge, rep 2"
+            "7–53 · 14–20 mm open crimp, rep 1",
+            "7–53 · 14–20 mm open crimp, rep 2"
           ]
         },
         {
           "blockID": "coach.horst-seven-fifty-three.sequence-7",
           "stepTitles": [
-            "7–53 · 14–20 mm open edge, rep 3"
-          ]
-        },
-        {
-          "blockID": "coach.horst-seven-fifty-three.sequence-4",
-          "stepIDs": [
-            "horst-753-grip-2-recovery"
-          ]
-        },
-        {
-          "blockID": "coach.horst-seven-fifty-three.sequence-9",
-          "repeatCount": 2,
-          "stepIDs": [
-            "horst-753-grip-3-rep-1",
-            "horst-753-grip-3-rep-2"
-          ],
-          "stepTitles": [
-            "7–53 · 20–30 mm two-finger pocket, rep 1",
-            "7–53 · 20–30 mm two-finger pocket, rep 2"
-          ]
-        },
-        {
-          "blockID": "coach.horst-seven-fifty-three.sequence-11",
-          "stepTitles": [
-            "7–53 · 20–30 mm two-finger pocket, rep 3"
+            "7–53 · 14–20 mm open crimp, rep 3"
           ]
         }
       ],
@@ -23725,12 +23766,13 @@
         "focus": "fingerStrength",
         "level": "Advanced",
         "notes": [
-          "Preserved from the original Hang Ten routine catalog."
+          "The source prescribes 7-second near-maximal hangs on an edge, with 53 seconds between repetitions; the load should barely permit a 10-second hang.",
+          "This app version uses one 300-second grip recovery between the two sets as a conservative overlap of the source’s 3–5-minute recovery and at-least-5-minute statements."
         ],
         "provenance": "adapted",
         "sourceLabel": "Eric Hörst fingerboard protocols",
         "sourceURL": "https://trainingforclimbing.com/4-fingerboard-strength-protocols-that-work/",
-        "subtitle": "Three 7/53 maximal hangs with recovery between sets.",
+        "subtitle": "Two sets of three 7-second hangs in a half crimp and an open crimp, with 53 seconds between reps.",
         "tags": [
           "built-in",
           "coach"
@@ -24388,12 +24430,13 @@
         "category": "device",
         "level": "Intermediate",
         "notes": [
-          "Preserved from the original Hang Ten routine catalog."
+          "The source’s 20 mm edge is one example; choose any comfortable pair of holds.",
+          "Use stable foot support and enough assistance to sustain each 60-second hang. The step-off recovery occurs only between hangs."
         ],
         "provenance": "adapted",
         "sourceLabel": "Zlagboard endurance protocol",
         "sourceURL": "https://strengthclimbing.com/zlagboard-forearm-endurance-workout/",
-        "subtitle": "Ten 60-second hangs with 60-second rests.",
+        "subtitle": "Warm up, then choose a comfortable pair of holds. Ten 60-second feet-supported hangs with 60 seconds to step off and shake out between hangs.",
         "tags": [
           "built-in",
           "device"
@@ -24564,10 +24607,7 @@
           ]
         },
         {
-          "blockID": "hoopers-beta.introductory-home-hangboard.sequence-52",
-          "stepIDs": [
-            "hoopers-intro-round-4-set-2-recovery"
-          ],
+          "blockID": "hoopers-beta.introductory-home-hangboard.sequence-54",
           "stepTitles": [
             "Round 4 · bird dog and stretches"
           ]
@@ -24579,10 +24619,7 @@
           ]
         },
         {
-          "blockID": "hoopers-beta.introductory-home-hangboard.sequence-52",
-          "stepIDs": [
-            "hoopers-intro-round-4-set-3-recovery"
-          ],
+          "blockID": "hoopers-beta.introductory-home-hangboard.sequence-56",
           "stepTitles": [
             "Round 4 · bird dog and stretches"
           ]
@@ -24655,12 +24692,13 @@
         "level": "Intermediate",
         "notes": [
           "Exact round order, counts, hold durations, rest intervals, and optional Round 5 guidance are retained.",
-          "Warm-up and optional Round 5 movements are self-paced. Perform conditioning within the source recovery windows of 60, 90, or 180 seconds where prescribed; the remaining window is rest."
+          "Round 4 offers 3–4 sets. During each full 180-second recovery, do 45–60 seconds of plank bird dog and the round’s required stretch: runners stretch after set 1, deep squat to hamstring stretch after set 2, standing side splits with straight and bent legs after set 3, and frog and child’s poses after optional set 4.",
+          "Round 5 is optional and consists of 2–4 paired sets. Warm-up and optional Round 5 movements are self-paced."
         ],
         "provenance": "adapted",
         "sourceLabel": "Hooper's Beta · Jason Hooper PT, DPT, OCS, CAFS",
         "sourceURL": "https://www.hoopersbeta.com/library/hold-hangboard-introductory-routine",
-        "subtitle": "Introductory hangboard routine with five rounds.",
+        "subtitle": "Rounds 1–4, with an optional Round 5 finisher.",
         "tags": [
           "built-in",
           "coach"
@@ -24759,13 +24797,13 @@
         "category": "coach",
         "level": "Intermediate",
         "notes": [
-          "Both Method Climbing workouts are included; source ranges and exact EMOM order are retained.",
-          "The app defaults repeater ranges to 7s/7s and 105s recovery, and uses 5 seconds per pull-up or 1 second per knee raise where the source gives no movement duration."
+          "Choose an edge you can hold for at least 5 seconds. The 15 mm and 20 mm sizes are examples.",
+          "The app uses half crimp and 7 seconds for both the hang and the rest within the 5–7 second ranges. Each of the first four rounds ends with 105 seconds of recovery from the 90–120 second range."
         ],
         "provenance": "adapted",
         "sourceLabel": "Method Climbing · Intermediate Hangboarding",
         "sourceURL": "https://methodclimb.com/intermediate-hangboarding/",
-        "subtitle": "Five rounds of 5–7-second repeaters.",
+        "subtitle": "Five rounds of repeaters. Choose an edge you can hold for at least 5 seconds. Examples include 15 mm and 20 mm edges.",
         "tags": [
           "built-in",
           "coach"
@@ -24845,8 +24883,7 @@
         "focus": "mixed",
         "level": "Intermediate",
         "notes": [
-          "Both Method Climbing workouts are included; source ranges and exact EMOM order are retained.",
-          "The app defaults repeater ranges to 7s/7s and 105s recovery, and uses 5 seconds per pull-up or 1 second per knee raise where the source gives no movement duration."
+          "Complete the counted tasks within each 60-second minute. Tap Done to rest for the remaining time. A stopwatch measures the final max hang within minute 10."
         ],
         "provenance": "adapted",
         "sourceLabel": "Method Climbing · Intermediate Hangboarding",
@@ -25019,13 +25056,13 @@
         "category": "retailer",
         "level": "Intermediate",
         "notes": [
-          "Source warm-up alternatives, five grip groups, 7–10s/5s interval guidance, six repeats, recovery, and pain warning are retained.",
-          "The app defaults the source ranges to 7 seconds and uses a manual 25-minute warm-up preview."
+          "The source warm-up alternatives, five grip groups of six repeats, 7–10-second hangs, five-second rests between repeats, three-minute recovery between groups, light stretches, and stop-at-pain guidance are retained.",
+          "The app uses a 7-second timer for each 7–10-second hang. The source permits a separate medium-pinch block instead of on-board pinch holds."
         ],
         "provenance": "adapted",
         "sourceLabel": "REI Expert Advice · How to Use a Hangboard to Train for Rock Climbing",
         "sourceURL": "https://www.rei.com/learn/expert-advice/how-to-use-a-hangboard-to-train-for-rock-climbing.html",
-        "subtitle": "Five-grip hangboard workout with recovery between grips.",
+        "subtitle": "Six hangs per grip. This timer uses 7 seconds from the 7–10 second range, with 5 seconds between hangs and 3 minutes between grips.",
         "tags": [
           "built-in",
           "retailer"
@@ -27229,7 +27266,6 @@
       }
     },
     {
-      "id": "warmup.pitchsix.recruitment-prep",
       "blocks": [
         {
           "blockID": "warmup.pitchsix.recruitment-prep.set-1-left"
@@ -27268,31 +27304,31 @@
           "blockID": "warmup.pitchsix.recruitment-prep.set-6-right"
         }
       ],
+      "id": "warmup.pitchsix.recruitment-prep",
       "metadata": {
-        "title": "PitchSix · Recruitment warm-up",
-        "subtitle": "Six effort levels · two 5-second pulls per hand at each level.",
-        "level": "Warm-up",
         "category": "warmup",
         "focus": "warmUp",
-        "provenance": "adapted",
-        "sourceLabel": "PitchSix / Collin McGee · Recruitment Prep",
-        "sourceURL": "https://pitchsix.com/blogs/blog/the-best-hangboarding-warm-up",
-        "tags": [
-          "built-in"
-        ],
-        "workoutLabels": [
-          "warm-up"
-        ],
+        "level": "Warm-up",
         "notes": [
           "Recruitment Prep only. Article supplies six effort levels and two 5-second repetitions; its protocol image supplies 10-second repetition rests and 30-second set rests. Figure 1 shows separate left- and right-hand sets.",
           "Adapted playback: left hand then right at each level; 10 seconds between the two pulls and 30 seconds between hand sets, replacing the trailing repetition recovery rather than adding it. No recovery is appended after the final pull.",
           "Ideally choose an uneven edge at least 25 mm deep. This is a source preference, not a mandatory target restriction. OISO squeezes use only the fingers; YISO pulls resist opening. Both use a slightly open half crimp. Percentages refer to each contraction type’s own maximum, not bodyweight. Perceived effort is allowed.",
           "Primary article and linked protocol/app images checked 2026-10-30. Guided adaptation; optional additional grip preparation and Endurance Prep remain outside this routine."
+        ],
+        "provenance": "adapted",
+        "sourceLabel": "PitchSix / Collin McGee · Recruitment Prep",
+        "sourceURL": "https://pitchsix.com/blogs/blog/the-best-hangboarding-warm-up",
+        "subtitle": "Six effort levels · two 5-second pulls per hand at each level.",
+        "tags": [
+          "built-in"
+        ],
+        "title": "PitchSix · Recruitment warm-up",
+        "workoutLabels": [
+          "warm-up"
         ]
       }
     },
     {
-      "id": "warmup.entralpi.max-hang-ramp",
       "blocks": [
         {
           "blockID": "warmup.entralpi.max-hang-ramp.hang-1"
@@ -27304,26 +27340,27 @@
           "blockID": "warmup.entralpi.max-hang-ramp.hang-3"
         }
       ],
+      "id": "warmup.entralpi.max-hang-ramp",
       "metadata": {
-        "title": "Entralpi · Pre-max-hang ramp",
-        "subtitle": "Three progressively harder hangs on your training edge and grip.",
-        "level": "Warm-up",
         "category": "warmup",
         "focus": "warmUp",
-        "provenance": "adapted",
-        "sourceLabel": "Entralpi / Félix Bourassa-Moreau · Ramp before max hangs",
-        "sourceURL": "https://entralpi.com/help/train/plan-your-training/warm-up-routine",
-        "tags": [
-          "built-in"
-        ],
-        "workoutLabels": [
-          "warm-up"
-        ],
+        "level": "Warm-up",
         "notes": [
           "Use after lighter preparation, before max hangs or hard repeaters. This is the hangboard ramp excerpt, not the page’s full general warm-up or climbing pyramid.",
           "The source allows 2–3 hangs of 5–10 seconds, about 50%, 70%, then 85% maximum, with 1–2 minutes between efforts. Adapted playback selects three 5-second hangs, two hands and 60-second rests; no final rest is added.",
           "Use the edge and grip intended for your work sets. No grip, finger identities or numeric edge depth is prescribed here. Percentages are relative to maximum effort, not added weight or bodyweight.",
           "Primary source checked 2026-10-30. Author describes coaching practice, not a protocol tested in a climbing trial."
+        ],
+        "provenance": "adapted",
+        "sourceLabel": "Entralpi / Félix Bourassa-Moreau · Ramp before max hangs",
+        "sourceURL": "https://entralpi.com/help/train/plan-your-training/warm-up-routine",
+        "subtitle": "Three progressively harder hangs on your training edge and grip.",
+        "tags": [
+          "built-in"
+        ],
+        "title": "Entralpi · Pre-max-hang ramp",
+        "workoutLabels": [
+          "warm-up"
         ]
       }
     }

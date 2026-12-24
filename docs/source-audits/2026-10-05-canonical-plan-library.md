@@ -120,3 +120,42 @@ continue to inspect source boundaries and resulting runtime assignments.
 | `rock-prodigy.original-advanced` | [Source](https://rockclimberstrainingmanual.com/tools-for-rock-climbing-training/the-making-of-a-rock-prodigy/) | 125 | `fd39b9ace30c97dfad1cf092d53bffbcf74dfaeaf6c84d83c1d21fde087acbb8` |
 | `rock-prodigy.pivot-introductory` | [Source](https://cdn.shopify.com/s/files/1/0282/7557/2841/files/Rock_Prodigy_Pivot_Consumer_Quick_Start_FINAL_11.20.20.pdf?v=1612292507) | 26 | `329429e47a09b10dfef40ff01f11b49a93f81d65ed3b322c1f46408bdffef163` |
 | `rock-prodigy.pivot-intermediate` | [Source](https://cdn.shopify.com/s/files/1/0282/7557/2841/files/Rock_Prodigy_Pivot_Consumer_Quick_Start_FINAL_11.20.20.pdf?v=1612292507) | 59 | `6d3c228cf46f04cbf5ebd3f517ab6540820271e2315d204a500a9f19ab324999` |
+
+## Workout field mapping reviewed December 23, 2026
+
+These mappings retain the canonical plans' original source links and reusable
+blocks. Training instructions remain separate from app presets such as
+starting slope, pair alternation, and defaults.
+
+- `research.force-feedback-f80` and `research.force-feedback-f100` follow the
+  [Frontiers protocol](https://doi.org/10.3389/fspor.2022.862782), sections F80
+  and F100. MFSi is the sum of each hand's best trial, with the hands tested
+  separately. F80 targets 80% MFSi using both hands, with foot assistance or
+  ballast, for three sets of up to twelve cycles of 10 seconds on and 6 seconds
+  off. A set ends below 70% MFSi. The timer keeps the six-second interval
+  before the eight-minute recovery, with no trailing rest at the finish. F100
+  uses maximal force one hand at a time, right then left, for six seconds each
+  and six pairs per set. Pairs start three minutes apart within each set. The
+  two sets are separated by five minutes. The source alternates slope and half crimp. The app starts on
+  slope, illustrates the effort as open hand, and alternates after each pair.
+  Both plans require real-time feedback from an instrumented 12 mm edge.
+- `research.eva-int-hangs` retains the [PubMed source](https://pubmed.ncbi.nlm.nih.gov/30988852/)
+  and the paper's [full methods](https://johk.pl/wp-content/uploads/2023/03/10078-66-2019-v65-2019-18.pdf).
+  Week five has three sets of five 10-second half-crimp hangs, with five
+  seconds between repetitions and one minute between sets. Preparation has
+  four or five 10-second hangs on progressively smaller edges with five-second
+  pauses. The first-session edge sustains about 30 seconds. Edge depth is
+  adjusted toward near failure on the final repetition of the final set.
+- `method.intermediate-hangboarding.repeaters` follows [Method #1](https://methodclimb.com/blog/intermediate-hangboarding)
+  with five rounds of five. The app uses half crimp and seven seconds on,
+  seven seconds off from source ranges of five to seven seconds, and 105
+  seconds between rounds from the source range of 90 to 120 seconds. The edge
+  sustains at least five seconds. The 15 mm and 20 mm values are examples only.
+  Eva and Method #1 use the existing per-session measured edge picker when
+  available. `method.intermediate-hangboarding.emom` follows Method #2's ten
+  60-second windows with different tasks and holds per minute and does not use
+  that picker. Completion uses Done and the final stopwatch.
+- `coach.horst-seven-fifty-three` follows the [initial 7–53 protocol](https://trainingforclimbing.com/4-fingerboard-strength-protocols-that-work/). The two sets use half crimp then open crimp on 14–20 mm edges with a load barely sustainable for 10 seconds. Each set has three 7-second hangs with 53 seconds between them. Open crimp stays in the text because the app has no matching illustration. Five minutes between sets satisfies both the 3–5 minute and at-least-five-minute instructions.
+- `device.zlagboard-sixty-sixty` follows the [Zlagboard walkthrough](https://strengthclimbing.com/zlagboard-forearm-endurance-workout/). Ten 60-second hangs use supported feet and any comfortable pair of holds. The nine 60-second shakeouts fall between efforts. The 20 mm edge is an example.
+- `rei.hangboard-sample-workout` follows the [REI sample](https://www.rei.com/learn/expert-advice/how-to-use-a-hangboard-to-train-for-rock-climbing.html). Wall warm-up and board pinch are the setup defaults. Hangboard warm-up and an external pinch block are alternatives. The warm-up and final stretch are self-paced. Each of five grips gets six hangs with slightly bent elbows. The app uses 7 seconds from the 7–10 second range, 5 seconds between hangs and 3 minutes between groups. Stop at pain or a finger twinge. External block work records as self-selected without a board contact.
+- `hoopers-beta.introductory-home-hangboard` follows [Hooper’s Beta](https://www.hoopersbeta.com/library/hold-hangboard-introductory-routine). Each three-minute Round 4 recovery includes 45–60 seconds of plank bird dog followed in successive sets by a runner’s stretch, deep squat to hamstring stretch, standing side splits with straight and bent legs, and frog and child’s poses. Round 4 offers 3–4 sets. Optional Round 5 offers 2–4 paired sets. The app defaults to three Round 4 sets and omits Round 5 unless selected.

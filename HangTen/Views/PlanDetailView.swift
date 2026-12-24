@@ -1,5 +1,86 @@
 import SwiftUI
 
+struct PlanSessionOptions: Equatable {
+    var hoopersRoundFourSets = 3
+    var hoopersRoundFiveSets = 0
+    var reiWarmup: REIWarmup = .wall
+    var reiPinchBlock: REIPinchBlock = .board
+
+    enum REIWarmup: String, CaseIterable { case wall, hangboard }
+    enum REIPinchBlock: String, CaseIterable { case board, external }
+
+    func applying(to plan: TrainingPlan) -> TrainingPlan {
+        guard plan.id == "hoopers-beta.introductory-home-hangboard" || plan.id == "rei.hangboard-sample-workout" else { return plan }
+        var steps = plan.steps
+        if plan.id == "hoopers-beta.introductory-home-hangboard" {
+            steps = steps.filter { step in
+                !(hoopersRoundFourSets != 4 && step.id.hasPrefix("hoopers-intro-round-4-set-4-")) &&
+                    !(1...4).contains { n in
+                        n > hoopersRoundFiveSets && step.id.hasPrefix("hoopers-intro-round-5-set-\(n)-")
+                    }
+            }.enumerated().map { $0.element.withNumber($0.offset + 1) }
+        } else {
+            steps = steps.map { step in
+                if step.id == "rei-sample-warm-up" {
+                    return Self.copy(
+                        step,
+                        title: reiWarmup == .wall ? "Wall warm-up" : "Hangboard warm-up",
+                        instruction: reiWarmup == .wall
+                            ? "Warm up with 20–30 minutes of easy climbing, bouldering, or traversing."
+                            : "Warm up with dead hangs of 20 or 30 seconds on the biggest holds and several sets of pull-ups.",
+                        accessory: ""
+                    )
+                }
+                guard reiPinchBlock == .external, !step.isRestStep,
+                      step.id.hasPrefix("rei-sample-4-rep-") else { return step }
+                let segments = step.segments.map { segment in
+                    segment.kind == .work ? WorkoutSegment(kind: segment.kind, target: .selfSelected, timing: segment.timing, duration: segment.duration) : segment
+                }
+                return Self.copy(
+                    step,
+                    title: "Pinch block",
+                    instruction: "Use a pinch block. " + step.instruction,
+                    segments: segments
+                )
+            }
+        }
+        let repeats = plan.stepRepeats.map { repeatStep in
+            WorkoutStepRepeat(
+                stepRange: repeatStep.stepRange,
+                repeatCount: repeatStep.repeatCount,
+                patternTitles: reiPinchBlock == .external
+                    ? repeatStep.patternTitles.map { $0.hasPrefix("Medium pinch") ? "Pinch block" : $0 }
+                    : repeatStep.patternTitles
+            )
+        }
+        return TrainingPlan(
+            id: plan.id, title: plan.title, subtitle: plan.subtitle, level: plan.level,
+            sourceLabel: plan.sourceLabel, sourceURL: plan.sourceURL,
+            provenance: plan.provenance, boardID: plan.boardID, steps: steps,
+            stepRepeats: repeats, isFreeWorkout: plan.isFreeWorkout
+        )
+    }
+
+    private static func copy(
+        _ step: WorkoutStep,
+        title: String? = nil,
+        instruction: String? = nil,
+        accessory: String? = nil,
+        segments: [WorkoutSegment]? = nil
+    ) -> WorkoutStep {
+        WorkoutStep(
+            id: step.id, number: step.number, title: title ?? step.title,
+            instruction: instruction ?? step.instruction, accessory: accessory ?? step.accessory,
+            duration: step.duration, phase: step.phase, segments: segments ?? step.segments,
+            gripType: step.gripType, fingerConfiguration: step.fingerConfiguration,
+            handUse: step.handUse, side: step.side, action: step.action,
+            repetitions: step.repetitions, externalLoadKGF: step.externalLoadKGF,
+            timedWorkDuration: step.timedWorkDuration, repTargets: step.repTargets,
+            restsAfterCompletion: step.restsAfterCompletion
+        )
+    }
+}
+
 enum PlanDetailPlanResolver {
     static func trainingEdgeVariant(
         from plans: [Double: TrainingPlan],
@@ -90,12 +171,13 @@ struct PlanDetailView: View {
     @State private var preparedSubstitutions: PlanHoldSubstitutions.PreparedRequests?
     @State private var substitutionSelections: [PlanHoldSubstitutionRequest.ID: String] = [:]
     @State private var resolvedSessionPlan: TrainingPlan?
+    @State private var sessionOptions = PlanSessionOptions()
 
     private var basePlan: TrainingPlan? {
         PlanDetailPlanResolver.resolve(
             capturedPlan: plan,
             eligiblePlans: store.plans
-        )
+        ).map { sessionOptions.applying(to: $0) }
     }
 
     private var trainingEdgeResolutionInput: TrainingEdgeResolutionInput? {
@@ -112,6 +194,21 @@ struct PlanDetailView: View {
         guard let basePlan,
               TrainingEdgeSelection.requiresDepthChoice(for: basePlan, hasMeasuredEdges: !trainingEdgeDepths.isEmpty) else { return false }
         return selectedTrainingDepth.map { !trainingEdgeDepths.contains($0) } ?? true
+    }
+
+    private func trainingEdgeSelectionMessage(for plan: TrainingPlan) -> String {
+        switch plan.id {
+        case "research.eva-int-hangs":
+            return "Choose an edge for this session. Aim to approach failure on the last hang of the last set."
+        case "method.intermediate-hangboarding.repeaters":
+            return "Choose an edge you can hold for at least 5 seconds."
+        case _ where TrainingEdgeSelection.requiresDepthChoice(for: plan):
+            return trainingEdgeDepths.isEmpty
+                ? "No measured training-edge depth is available on this board."
+                : "Use the edge and grip you will train."
+        default:
+            return "Choose one edge size for this session. Adjust added weight to keep 3 seconds in reserve. Warm up progressively before starting."
+        }
     }
 
     private var prescribedPlan: TrainingPlan? {
@@ -163,7 +260,8 @@ struct PlanDetailView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 21) {
                         titleBlock(for: currentPlan)
-                        if let firstStep = currentPlan.steps.first(where: { !$0.isRestStep }),
+                        if !needsTrainingDepthChoice,
+                           let firstStep = currentPlan.steps.first(where: { !$0.isRestStep }),
                            !firstStep.workRequirements.isEmpty {
                             boardPreview(for: currentPlan)
                         }
@@ -294,6 +392,39 @@ struct PlanDetailView: View {
                     .accessibilityLabel("Workout labels: \(labels.joined(separator: ", "))")
             }
 
+            if currentPlan.id == "hoopers-beta.introductory-home-hangboard" {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionLabel(title: "Session options")
+                    LabeledContent("Round 4 sets") {
+                        Picker("Round 4 sets", selection: $sessionOptions.hoopersRoundFourSets) {
+                            ForEach(3...4, id: \.self) { Text("\($0) sets").tag($0) }
+                        }.pickerStyle(.menu)
+                    }
+                    LabeledContent("Round 5 paired sets") {
+                        Picker("Round 5 paired sets", selection: $sessionOptions.hoopersRoundFiveSets) {
+                            Text("Skip").tag(0)
+                            ForEach(2...4, id: \.self) { Text("\($0) sets").tag($0) }
+                        }.pickerStyle(.menu)
+                    }
+                }.hangCard()
+            } else if currentPlan.id == "rei.hangboard-sample-workout" {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionLabel(title: "Session options")
+                    LabeledContent("Warm-up") {
+                        Picker("Warm-up", selection: $sessionOptions.reiWarmup) {
+                            Text("Wall").tag(PlanSessionOptions.REIWarmup.wall)
+                            Text("Hangboard").tag(PlanSessionOptions.REIWarmup.hangboard)
+                        }.pickerStyle(.menu)
+                    }
+                    LabeledContent("Pinch block") {
+                        Picker("Pinch block", selection: $sessionOptions.reiPinchBlock) {
+                            Text("On-board").tag(PlanSessionOptions.REIPinchBlock.board)
+                            Text("External block").tag(PlanSessionOptions.REIPinchBlock.external)
+                        }.pickerStyle(.menu)
+                    }
+                }.hangCard()
+            }
+
             if TrainingEdgeSelection.supports(currentPlan),
                !trainingEdgeDepths.isEmpty || needsTrainingDepthChoice {
                 VStack(alignment: .leading, spacing: 8) {
@@ -301,7 +432,8 @@ struct PlanDetailView: View {
                     Picker("Edge depth", selection: Binding(
                         get: {
                             selectedTrainingDepth.flatMap { trainingEdgeDepths.contains($0) ? $0 : nil }
-                                ?? (TrainingEdgeSelection.requiresDepthChoice(for: currentPlan) ? nil : trainingEdgeDepths.first)
+                                ?? (TrainingEdgeSelection.requiresDepthChoice(for: currentPlan)
+                                    ? nil : trainingEdgeDepths.first)
                         },
                         set: { selectedTrainingDepth = $0 }
                     )) {
@@ -316,11 +448,7 @@ struct PlanDetailView: View {
                     .disabled(trainingEdgeDepths.isEmpty)
                     .accessibilityIdentifier(currentPlan.id == "research.max-hangs"
                         ? "plan.maxHangs.edgePicker" : "plan.trainingEdge.edgePicker")
-                    Text(TrainingEdgeSelection.requiresDepthChoice(for: currentPlan)
-                         ? (trainingEdgeDepths.isEmpty
-                            ? "No measured training-edge depth is available on this board."
-                            : "Use the edge and grip you will train.")
-                         : "Choose one edge size for this session. Adjust added weight to keep 3 seconds in reserve. Warm up progressively before starting.")
+                    Text(trainingEdgeSelectionMessage(for: currentPlan))
                         .font(.system(.footnote, design: .rounded, weight: .medium))
                         .foregroundStyle(Color.hangMuted)
                         .fixedSize(horizontal: false, vertical: true)

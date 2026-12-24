@@ -2031,6 +2031,8 @@ enum TrainingEdgeSelection {
     static func requiresDepthChoice(for plan: TrainingPlan, hasMeasuredEdges: Bool = true) -> Bool {
         if plan.id == "warmup.entralpi.max-hang-ramp" { return true }
         return hasMeasuredEdges && [
+            "research.eva-int-hangs",
+            "method.intermediate-hangboarding.repeaters",
             "lattice.7-3.aerobic-capacity",
             "lattice.7-3.aerobic-power",
             "lattice.7-3.anaerobic-capacity"
