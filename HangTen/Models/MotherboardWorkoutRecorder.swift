@@ -1,7 +1,7 @@
 import Foundation
 
-struct MotherboardWorkoutRecorder {
-    private struct StepState {
+struct MotherboardWorkoutRecorder: Codable {
+    private struct StepState: Codable {
         let plannedActiveDuration: TimeInterval
         let stepStartElapsed: TimeInterval
         var closedEfforts: [RecordedEffort] = []
@@ -14,6 +14,7 @@ struct MotherboardWorkoutRecorder {
         var permitsMergeWithPrevious = true
         var lastMeasurementTimestamp: Date?
         var observedElapsed: TimeInterval?
+        var lastAcceptedSampleElapsed: TimeInterval?
 
         var currentEffortPeak: Double?
         var currentEffortSampleCount = 0
@@ -39,6 +40,7 @@ struct MotherboardWorkoutRecorder {
     }
 
     private let configuration: MotherboardDetectionConfiguration
+    private let streamGapTimeout: TimeInterval?
     private var states: [String: StepState] = [:]
     private var stepOrder: [String] = []
     private(set) var currentStepID: String?
@@ -54,8 +56,12 @@ struct MotherboardWorkoutRecorder {
         })
     }
 
-    init(configuration: MotherboardDetectionConfiguration = .init()) {
+    init(
+        configuration: MotherboardDetectionConfiguration = .init(),
+        streamGapTimeout: TimeInterval? = nil
+    ) {
         self.configuration = configuration
+        self.streamGapTimeout = streamGapTimeout
     }
 
     mutating func consume(
@@ -83,6 +89,16 @@ struct MotherboardWorkoutRecorder {
             return
         }
 
+        // A silent stretch longer than the stream gap timeout ends the
+        // step's current epoch at its last accepted sample elapsed, before
+        // the next sample is processed.
+        if plannedActiveDuration > 0, timedStepHasStreamGap(state: state, sampleElapsed: workoutElapsed) {
+            resetAfterStreamGap(in: &state)
+        }
+        if plannedActiveDuration == 0, manualStepHasStreamGap(state: state, measurement: measurement) {
+            resetAfterStreamGap(in: &state)
+        }
+
         state.sampleCount += 1
         state.peakLoadKGF = max(state.peakLoadKGF ?? measurement.aggregateLoadKGF, measurement.aggregateLoadKGF)
         currentPeakLoadKGF = state.peakLoadKGF
@@ -94,11 +110,22 @@ struct MotherboardWorkoutRecorder {
             let delta = state.lastMeasurementTimestamp.map {
                 max(0, measurement.timestamp.timeIntervalSince($0))
             } ?? 0
-            time = (state.observedElapsed ?? state.stepStartElapsed) + delta
+            if manualStepHasStreamGap(state: state, measurement: measurement) {
+                // A silent stretch longer than the stream gap timeout is
+                // ignored: the gap never advances observedElapsed.
+                time = (state.observedElapsed ?? state.stepStartElapsed)
+            } else {
+                time = (state.observedElapsed ?? state.stepStartElapsed) + delta
+            }
             state.observedElapsed = time
             state.lastMeasurementTimestamp = measurement.timestamp
         } else {
             time = state.clippedTime(workoutElapsed)
+        }
+        if plannedActiveDuration > 0 {
+            state.lastAcceptedSampleElapsed = workoutElapsed
+        } else {
+            state.lastAcceptedSampleElapsed = time
         }
         let isQualifying = measurement.aggregateLoadKGF >= configuration.thresholdKGF
         let isReleased = measurement.aggregateLoadKGF < configuration.thresholdKGF * configuration.releaseRatio
@@ -169,7 +196,7 @@ struct MotherboardWorkoutRecorder {
 
     mutating func pause(at workoutElapsed: TimeInterval) {
         guard let currentStepID, var state = states[currentStepID] else { return }
-        let time = state.closingTime(workoutElapsed)
+        let time = boundedCloseTime(at: workoutElapsed, in: state)
         closeInterval(in: &state, at: time, includePendingRelease: true)
         state.lastMeasurementTimestamp = nil
         state.pendingStart = nil
@@ -187,7 +214,7 @@ struct MotherboardWorkoutRecorder {
         status: WorkoutStepMeasurement.Status = .measured
     ) {
         guard var state = states[stepID] else { return }
-        let time = state.closingTime(workoutElapsed)
+        let time = boundedCloseTime(at: workoutElapsed, in: state)
         closeInterval(in: &state, at: time, includePendingRelease: true)
         state.lastMeasurementTimestamp = nil
         state.pendingStart = nil
@@ -221,7 +248,7 @@ struct MotherboardWorkoutRecorder {
             plannedActiveDuration: plannedActiveDuration,
             stepStartElapsed: stepStartElapsed
         )
-        let time = state.closingTime(workoutElapsed)
+        let time = boundedCloseTime(at: workoutElapsed, in: state)
         closeInterval(in: &state, at: time, includePendingRelease: true)
         state.lastMeasurementTimestamp = nil
         state.pendingStart = nil
@@ -238,7 +265,7 @@ struct MotherboardWorkoutRecorder {
     mutating func finish(at workoutElapsed: TimeInterval) -> [WorkoutStepMeasurement] {
         for stepID in stepOrder {
             guard var state = states[stepID] else { continue }
-            let time = state.closingTime(workoutElapsed)
+            let time = boundedCloseTime(at: workoutElapsed, in: state)
             closeInterval(in: &state, at: time, includePendingRelease: true)
             state.pendingStart = nil
             state.pendingRelease = nil
@@ -288,6 +315,53 @@ struct MotherboardWorkoutRecorder {
             )
         )
         return efforts
+    }
+
+    /// A timed step sample whose elapsed is more than the stream gap timeout
+    /// past the step's last accepted sample elapsed.
+    private func timedStepHasStreamGap(state: StepState, sampleElapsed: TimeInterval) -> Bool {
+        guard let timeout = streamGapTimeout,
+              let last = state.lastAcceptedSampleElapsed else { return false }
+        return sampleElapsed - last > timeout
+    }
+
+    /// A manual step sample whose timestamp is more than the stream gap
+    /// timeout past the last accepted manual sample timestamp.
+    private func manualStepHasStreamGap(state: StepState, measurement: MotherboardMeasurement) -> Bool {
+        guard let timeout = streamGapTimeout,
+              let last = state.lastMeasurementTimestamp else { return false }
+        return measurement.timestamp.timeIntervalSince(last) > timeout
+    }
+
+    /// A silent stretch longer than the stream gap timeout ends the step's
+    /// current epoch at its last accepted sample elapsed: any open interval
+    /// closes there and pending debounce and merge state are cleared before
+    /// the next sample is processed.
+    private mutating func resetAfterStreamGap(in state: inout StepState) {
+        if state.openStart != nil,
+           let last = state.lastAcceptedSampleElapsed {
+            closeInterval(in: &state, at: last, includePendingRelease: false)
+        }
+        state.pendingStart = nil
+        state.pendingRelease = nil
+        state.currentEffortPeak = nil
+        state.currentEffortSampleCount = 0
+        state.pendingReleasePeak = nil
+        state.pendingReleaseSampleCount = 0
+        state.permitsMergeWithPrevious = false
+    }
+
+    /// The close time for pause/endStep/interrupt/finish. A requested time
+    /// beyond a silent stretch longer than the stream gap timeout closes at
+    /// the last accepted sample elapsed so unobserved trailing time is not
+    /// counted.
+    private func boundedCloseTime(at workoutElapsed: TimeInterval, in state: StepState) -> TimeInterval {
+        guard let timeout = streamGapTimeout,
+              let last = state.lastAcceptedSampleElapsed,
+              workoutElapsed - last > timeout else {
+            return state.closingTime(workoutElapsed)
+        }
+        return state.closingTime(last)
     }
 
     private mutating func state(

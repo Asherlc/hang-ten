@@ -74,7 +74,7 @@ enum WorkoutInitialWeightSource: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-struct WorkoutInitialWeightConfiguration: Equatable {
+struct WorkoutInitialWeightConfiguration: Codable, Equatable {
     let source: WorkoutInitialWeightSource
     let manualWeightKGF: Double?
     let manualWeightIncludesBodyweight: Bool
@@ -389,7 +389,7 @@ struct LoadInterval: Codable, Equatable {
 /// One auto-detected loaded effort: its measured interval plus the peak and
 /// sample count observed while that interval was open. Produced by
 /// ``MotherboardWorkoutRecorder`` for self-paced (unstructured) recording.
-struct RecordedEffort: Equatable {
+struct RecordedEffort: Codable, Equatable {
     let interval: LoadInterval
     let peakLoadKGF: Double
     let sampleCount: Int
