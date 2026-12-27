@@ -1551,7 +1551,7 @@ enum WorkoutSegmentTarget: Codable, Hashable {
     }
 }
 
-struct WorkoutSegment: Hashable {
+struct WorkoutSegment: Hashable, Codable {
     let kind: WorkoutSegmentKind
     /// Required for work; must be nil for rest.
     let target: WorkoutSegmentTarget?
@@ -1657,7 +1657,7 @@ enum WorkoutSide: String, Codable, CaseIterable, Hashable {
 
 /// Athlete start-of-session hand preference. Does not add `WorkoutHandUse` cases;
 /// it only drives materialization / alternate expansion before the session runs.
-enum WorkoutSessionHandPreference: Equatable {
+enum WorkoutSessionHandPreference: String, Codable, Equatable {
     case left
     case right
     case alternate
@@ -1788,7 +1788,7 @@ enum WorkoutStepSemantics {
     }
 }
 
-struct WorkoutStep: Identifiable, Hashable {
+struct WorkoutStep: Identifiable, Hashable, Codable {
     let id: String
     let number: Int
     let title: String
@@ -1976,7 +1976,7 @@ enum RoutineProvenance: String, Codable, Hashable {
 }
 
 /// An authored repetition over the plan's expanded runtime intervals.
-struct WorkoutStepRepeat: Hashable {
+struct WorkoutStepRepeat: Hashable, Codable {
     let stepRange: Range<Int>
     let repeatCount: Int
     let patternTitles: [String]
@@ -1990,7 +1990,7 @@ struct WorkoutStepRepeat: Hashable {
     var patternStepCount: Int { repeatCount > 0 ? stepRange.count / repeatCount : 0 }
 }
 
-struct TrainingPlan: Identifiable, Hashable {
+struct TrainingPlan: Identifiable, Hashable, Codable {
     let id: String
     let title: String
     let subtitle: String

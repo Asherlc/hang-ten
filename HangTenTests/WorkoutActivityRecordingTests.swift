@@ -172,6 +172,198 @@ final class WorkoutActivityRecordingTests: XCTestCase {
         super.tearDown()
     }
 
+    func testGuidedWorkoutCheckpointRoundTripsPausedStateAndLedger() throws {
+        let plan = self.plan(targets: [], segments: [
+            WorkoutSegment(kind: .work, target: .selfSelected, timing: .fixed, duration: 10),
+            WorkoutSegment(kind: .rest, target: nil, timing: .fixed, duration: 50)
+        ])
+        var sessionState = WorkoutSessionState(activeStartUptime: 100, pausedElapsed: 10, routineStartedAt: Date(timeIntervalSinceReferenceDate: 1))
+        sessionState.manualStepStartOffsets = [30]
+        sessionState.cycleRestWindows = ["step": 5..<10]
+        var progress = WorkoutActivityProgress()
+        progress.capture(sessionState, planDuration: 60, at: 110)
+        var stopwatch = WorkoutStopwatch()
+        stopwatch.start(at: 100)
+        var recorder = MotherboardWorkoutRecorder()
+        recorder.pause(at: 20)
+
+        let checkpoint = GuidedWorkoutCheckpoint(
+            id: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!,
+            plan: plan,
+            boardID: board.id,
+            initialWeight: .untracked,
+            sessionState: sessionState,
+            activityProgress: progress,
+            handPreference: .both,
+            sessionSteps: plan.steps,
+            taskCursor: WorkoutTaskCursor(),
+            liftCompletion: WorkoutLiftCompletion(),
+            repProgress: WorkoutRepProgress(),
+            cycleCompletion: WorkoutCycleCompletion(),
+            stopwatches: [.init(stepID: "step", segmentIndex: 0): stopwatch],
+            bodyweightKGF: 70,
+            recorder: recorder,
+            motherboardMeasurementCollector: MotherboardWorkoutMeasurementCollector(),
+            originalDeviceID: UUID(uuidString: "00000000-0000-0000-0000-000000000010"),
+            originalProfile: .motherboard,
+            completedSession: nil,
+            completedRecordingElapsed: 20,
+            completedActivityIntervals: [0..<20],
+            completedStopwatchDurations: [.init(stepID: "step", segmentIndex: 0): 9]
+        )
+
+        let paused = checkpoint.paused(at: 120, planDuration: 60)
+        XCTAssertEqual(paused.id, checkpoint.id)
+        XCTAssertNil(paused.sessionState.activeStartUptime)
+        XCTAssertNil(paused.sessionState.countdownKind)
+        XCTAssertNil(paused.sessionState.measurementAcceptanceFloorUptime)
+        XCTAssertNil(paused.sessionState.lastAcceptedMeasurementUptime)
+        XCTAssertEqual(paused.sessionState.pausedElapsed, 30)
+        XCTAssertEqual(paused.sessionState.manualStepStartOffsets, [30])
+        XCTAssertEqual(paused.sessionState.cycleRestWindows, ["step": 5..<10])
+        XCTAssertEqual(paused.activityProgress.intervals, [10..<30])
+        XCTAssertEqual(paused.activityProgress.snapshot(paused.sessionState, planDuration: 60, at: 130), [10..<30])
+        XCTAssertEqual(paused.stopwatches[.init(stepID: "step", segmentIndex: 0)]?.elapsed(at: 200), 20)
+        XCTAssertEqual(paused.completedRecordingElapsed, 20)
+        XCTAssertEqual(paused.completedActivityIntervals, [0..<20])
+
+        // Original remains active/uncaptured by pause.
+        XCTAssertEqual(checkpoint.sessionState.activeStartUptime, 100)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HangTenCheckpointStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("checkpoint.json")
+        let store = WorkoutCheckpointStore(fileURL: storeURL)
+        let saveExpectation = expectation(description: "save")
+        store.save(.guided(paused)) { result in
+            if case .failure(let error) = result { XCTFail("save failed: \(error)") }
+            saveExpectation.fulfill()
+        }
+        wait(for: [saveExpectation], timeout: 5)
+        store.flush()
+
+        let loaded = try store.load()
+        guard case .guided(let loadedCheckpoint)? = loaded else {
+            return XCTFail("Expected guided checkpoint")
+        }
+        XCTAssertEqual(loadedCheckpoint.id, checkpoint.id)
+        XCTAssertEqual(loadedCheckpoint.boardID, board.id)
+        XCTAssertEqual(loadedCheckpoint.sessionState.manualStepStartOffsets, [30])
+        XCTAssertEqual(loadedCheckpoint.sessionState.cycleRestWindows, ["step": 5..<10])
+        XCTAssertEqual(loadedCheckpoint.activityProgress.intervals, [10..<30])
+        XCTAssertEqual(loadedCheckpoint.stopwatches[.init(stepID: "step", segmentIndex: 0)]?.elapsed(at: 200), 20)
+        XCTAssertEqual(loadedCheckpoint.completedRecordingElapsed, 20)
+        XCTAssertEqual(loadedCheckpoint.completedActivityIntervals, [0..<20])
+        XCTAssertEqual(loadedCheckpoint.completedStopwatchDurations?[.init(stepID: "step", segmentIndex: 0)], 9)
+        XCTAssertNil(loadedCheckpoint.sessionState.activeStartUptime)
+    }
+
+    func testFreeformWorkoutCheckpointRoundTripsPendingSummaryAndStableID() throws {
+        var workout = FreeformWorkout(configuration: .init(), streamGapTimeout: 1)
+        workout.start(depthMM: 20, startDate: Date(timeIntervalSinceReferenceDate: 10), sensorIdentifier: "sensor", forceSensorProfile: .motherboard)
+        let stableID = workout.sessionID
+        let summary = WorkoutSessionRecord(
+            id: stableID,
+            planID: FreeformWorkout.planID,
+            planTitle: FreeformWorkout.planTitle,
+            recordedAt: Date(timeIntervalSinceReferenceDate: 20),
+            startDate: Date(timeIntervalSinceReferenceDate: 10),
+            endDate: Date(timeIntervalSinceReferenceDate: 20),
+            motherboardIdentifier: "sensor",
+            batteryValue: nil,
+            steps: []
+        )
+        let paused = workout.paused(at: 5)
+        XCTAssertEqual(paused.sessionID, stableID)
+        XCTAssertEqual(paused.state, .paused)
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HangTenCheckpointStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = WorkoutCheckpointStore(fileURL: directory.appendingPathComponent("freeform-checkpoint.json"))
+        let saveExpectation = expectation(description: "save")
+        store.save(.freeform(paused, summary: summary)) { result in
+            if case .failure(let error) = result { XCTFail("save failed: \(error)") }
+            saveExpectation.fulfill()
+        }
+        wait(for: [saveExpectation], timeout: 5)
+        store.flush()
+
+        let loaded = try store.load()
+        guard case .freeform(let loadedWorkout, let loadedSummary)? = loaded else {
+            return XCTFail("Expected freeform checkpoint")
+        }
+        XCTAssertEqual(loadedWorkout.sessionID, stableID)
+        XCTAssertEqual(loadedWorkout.state, .paused)
+        XCTAssertEqual(loadedSummary?.id, stableID)
+        XCTAssertEqual(loadedSummary?.planID, FreeformWorkout.planID)
+    }
+
+    func testWorkoutCheckpointStoreClearOnlyMatchingIDAndReportsFailedSave() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HangTenCheckpointStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("checkpoint.json")
+        let store = WorkoutCheckpointStore(fileURL: storeURL)
+        let checkpoint = WorkoutCheckpoint.freeform(FreeformWorkout(), summary: nil)
+        let saveExpectation = expectation(description: "save")
+        store.save(checkpoint) { result in
+            if case .failure(let error) = result { XCTFail("save failed: \(error)") }
+            saveExpectation.fulfill()
+        }
+        wait(for: [saveExpectation], timeout: 5)
+        store.flush()
+
+        try store.clear(id: UUID())
+        XCTAssertNotNil(try store.load())
+        try store.clear(id: checkpoint.id)
+        XCTAssertNil(try store.load())
+
+        let debugURL = WorkoutCheckpointStore.defaultFileURL(fileManager: FileManager.default)
+        let debugUsesReviewName = debugURL.lastPathComponent.contains("review")
+        XCTAssertEqual(debugUsesReviewName, ProcessInfo.processInfo.environment.keys.contains { $0.hasPrefix("HANGTEN_REVIEW_") })
+
+        let failingStore = WorkoutCheckpointStore(fileURL: directory)
+        let failExpectation = expectation(description: "failed save")
+        failingStore.save(checkpoint) { result in
+            switch result {
+            case .success:
+                XCTFail("Expected save failure")
+            case .failure:
+                break
+            }
+            failExpectation.fulfill()
+        }
+        wait(for: [failExpectation], timeout: 5)
+        failingStore.flush()
+    }
+
+    func testImmediateSaveClearAndLoadSequence() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HangTenCheckpointStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("checkpoint.json")
+        let store = WorkoutCheckpointStore(fileURL: storeURL)
+        let workoutA = FreeformWorkout()
+        let workoutB = FreeformWorkout()
+        let checkpointA = WorkoutCheckpoint.freeform(workoutA, summary: nil)
+        let checkpointB = WorkoutCheckpoint.freeform(workoutB, summary: nil)
+        store.save(checkpointA) { _ in }
+        store.save(checkpointB) { _ in }
+        try store.clear(id: checkpointA.id)
+        let loaded = try store.load()
+        guard case .freeform(let loadedWorkout, let loadedSummary)? = loaded else {
+            return XCTFail("Expected checkpoint B after clear of A")
+        }
+        XCTAssertEqual(loadedWorkout.sessionID, workoutB.sessionID)
+        XCTAssertNil(loadedSummary)
+        try store.clear(id: checkpointB.id)
+        store.flush()
+        let reloaded = try store.load()
+        XCTAssertNil(reloaded)
+    }
+
     private let board: BoardRevision = {
         let holds = [
             PhysicalContact(
@@ -3416,6 +3608,5 @@ private final class BlockingWorkoutActivityFileManager: FileManager {
             attributes: attributes
         )
     }
-
 
 }

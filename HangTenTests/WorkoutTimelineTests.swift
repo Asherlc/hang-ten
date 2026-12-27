@@ -5588,6 +5588,71 @@ final class WorkoutRendererPreferenceTests: XCTestCase {
     }
 }
 
+final class WorkoutProjectedSampleGateTests: XCTestCase {
+    func testProjectedContinuousSampleTimeUsesSampleUptimeAsAnchor() {
+        XCTAssertEqual(
+            WorkoutSessionPolicy.projectedContinuousSampleTime(
+                continuousNow: 120,
+                monotonicNow: 100,
+                sampleUptime: 99
+            ),
+            119
+        )
+    }
+
+    func testProjectedSampleEligibilityRejectsProjectedPreStartAndFutureSamples() {
+        XCTAssertFalse(
+            WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: 117,
+                continuousNow: 120,
+                activeStartUptime: 118
+            )
+        )
+        XCTAssertFalse(
+            WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: 120.5,
+                continuousNow: 120,
+                activeStartUptime: 118
+            )
+        )
+        XCTAssertTrue(
+            WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: 119,
+                continuousNow: 120,
+                activeStartUptime: 118
+            )
+        )
+    }
+
+    func testProjectedSampleElapsedAddsPausedElapsed() {
+        var state = WorkoutSessionState(
+            activeStartUptime: 118,
+            pausedElapsed: 6,
+            routineStartedAt: Date(timeIntervalSinceReferenceDate: 0)
+        )
+        XCTAssertEqual(state.currentElapsed(planDuration: 600, at: 119), 7)
+    }
+
+    func testMeasurementEligibilityFloorRejectsDuplicateAndPreStartProjectedTimes() {
+        var state = WorkoutSessionState(
+            activeStartUptime: 118,
+            pausedElapsed: 0,
+            routineStartedAt: Date(timeIntervalSinceReferenceDate: 0)
+        )
+        state.markMeasurementAccepted(at: 119)
+        XCTAssertFalse(state.isMeasurementEligible(sampleContinuous: 119))
+        XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: 119.5))
+    }
+
+    func testInitialStartSetsAcceptanceFloorAtActiveStart() {
+        var state = WorkoutSessionState()
+        state.toggleRunning(uptime: 100, now: Date(timeIntervalSinceReferenceDate: 0))
+        XCTAssertEqual(state.activeStartUptime, 103)
+        XCTAssertFalse(state.isMeasurementEligible(sampleContinuous: 103))
+        XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: 103.5))
+    }
+}
+
 #if targetEnvironment(simulator)
 final class WorkoutDrawablePresentationTests: XCTestCase {
     @MainActor

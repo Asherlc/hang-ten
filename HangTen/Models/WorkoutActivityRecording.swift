@@ -396,7 +396,7 @@ private struct ActivityCodingKey: CodingKey {
     }
 }
 
-struct WorkoutActivitySegmentKey: Hashable {
+struct WorkoutActivitySegmentKey: Hashable, Codable {
     let stepID: String
     let segmentIndex: Int
 }
@@ -894,7 +894,7 @@ enum ContactResolver {
 
 /// Actual running ranges in workout timeline coordinates. Separate visits are
 /// retained so navigation cannot invent activity or erase repeated attempts.
-struct WorkoutActivityProgress {
+struct WorkoutActivityProgress: Codable, Equatable {
     private(set) var intervals: [Range<TimeInterval>]
     private var runStartUptime: TimeInterval?
     private var runStartElapsed: TimeInterval?
@@ -942,6 +942,16 @@ struct WorkoutActivityProgress {
         var progress = self
         progress.capture(state, planDuration: planDuration, at: uptime)
         return progress.intervals
+    }
+
+    /// Captures running activity into a copy and clears the run anchor so restore
+    /// cannot create active uptime. Retains captured intervals and cycle-rest ledger.
+    func pausedSnapshot(_ state: WorkoutSessionState, planDuration: TimeInterval, at uptime: TimeInterval) -> WorkoutActivityProgress {
+        var copy = self
+        copy.capture(state, planDuration: planDuration, at: uptime)
+        copy.runStartUptime = nil
+        copy.runStartElapsed = nil
+        return copy
     }
 
     /// Sum intersections, including distinct attempts at the same timeline position.
@@ -1422,5 +1432,147 @@ struct WorkoutActivityRecorder {
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(metadata)
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+struct GuidedWorkoutCheckpoint: Codable {
+    var id: UUID
+    var plan: TrainingPlan
+    var boardID: String
+    var initialWeight: WorkoutInitialWeightConfiguration
+    var sessionState: WorkoutSessionState
+    var activityProgress: WorkoutActivityProgress
+    var handPreference: WorkoutSessionHandPreference? = nil
+    var sessionSteps: [WorkoutStep]? = nil
+    var taskCursor: WorkoutTaskCursor
+    var liftCompletion: WorkoutLiftCompletion
+    var repProgress: WorkoutRepProgress
+    var cycleCompletion: WorkoutCycleCompletion
+    var stopwatches: [WorkoutActivitySegmentKey: WorkoutStopwatch]
+    var bodyweightKGF: Double? = nil
+    var recorder: MotherboardWorkoutRecorder
+    var motherboardMeasurementCollector: MotherboardWorkoutMeasurementCollector
+    var originalDeviceID: UUID? = nil
+    var originalProfile: ForceSensorProfile? = nil
+    var completedSession: WorkoutSessionRecord? = nil
+    var completedRecordingElapsed: TimeInterval? = nil
+    var completedActivityIntervals: [Range<TimeInterval>]? = nil
+    var completedStopwatchDurations: [WorkoutActivitySegmentKey: TimeInterval]? = nil
+
+    func paused(at uptime: TimeInterval, planDuration: TimeInterval) -> GuidedWorkoutCheckpoint {
+        var copy = self
+        copy.activityProgress = activityProgress.pausedSnapshot(copy.sessionState, planDuration: planDuration, at: uptime)
+        copy.sessionState.pauseForInterruption(at: uptime)
+        copy.sessionState.measurementAcceptanceFloorUptime = nil
+        copy.sessionState.lastAcceptedMeasurementUptime = nil
+        copy.sessionState.pausedElapsed = min(copy.sessionState.pausedElapsed, planDuration)
+        copy.stopwatches = stopwatches.mapValues { $0.paused(at: uptime) }
+        copy.recorder.pause(at: copy.sessionState.pausedElapsed)
+        return copy
+    }
+}
+
+enum WorkoutCheckpoint: Codable, Identifiable {
+    case guided(GuidedWorkoutCheckpoint)
+    case freeform(FreeformWorkout, summary: WorkoutSessionRecord?)
+
+    var id: UUID {
+        switch self {
+        case .guided(let checkpoint):
+            checkpoint.id
+        case .freeform(let workout, _):
+            workout.sessionID
+        }
+    }
+}
+
+extension FreeformWorkout {
+    func paused(at elapsed: TimeInterval) -> FreeformWorkout {
+        var copy = self
+        copy.pause(at: elapsed)
+        return copy
+    }
+}
+
+final class WorkoutCheckpointStore {
+    static let shared = WorkoutCheckpointStore()
+
+    private let fileURL: URL
+    private let fileManager: FileManager
+    private let queue = DispatchQueue(label: "com.hangten.workout-checkpoint-store")
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(fileURL: URL? = nil, fileManager: FileManager = .default) {
+        self.fileManager = fileManager
+        self.fileURL = fileURL ?? Self.defaultFileURL(fileManager: fileManager)
+    }
+
+    static func defaultFileURL(fileManager: FileManager = .default) -> URL {
+        let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let filename: String
+        #if DEBUG
+        let usesReviewFixture = ProcessInfo.processInfo.environment.keys.contains {
+            $0.hasPrefix("HANGTEN_REVIEW_")
+        }
+        filename = usesReviewFixture ? "workout-checkpoint-review.json" : "workout-checkpoint.json"
+        #else
+        filename = "workout-checkpoint.json"
+        #endif
+        return appSupport
+            .appendingPathComponent("Hang Ten", isDirectory: true)
+            .appendingPathComponent(filename)
+    }
+
+    func load() throws -> WorkoutCheckpoint? {
+        try queue.sync {
+            guard let data = try readLocked() else { return nil }
+            return try decoder.decode(WorkoutCheckpoint.self, from: data)
+        }
+    }
+
+    private func readLocked() throws -> Data? {
+        do {
+            return try Data(contentsOf: fileURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    func save(_ checkpoint: WorkoutCheckpoint, completion: ((Result<Void, Error>) -> Void)? = nil) {
+        queue.async { [self] in
+            do {
+                let data = try self.encoder.encode(checkpoint)
+                try self.fileManager.createDirectory(
+                    at: self.fileURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: self.fileURL, options: .atomic)
+                if let completion {
+                    DispatchQueue.main.async {
+                        completion(.success(()))
+                    }
+                }
+            } catch {
+                if let completion {
+                    DispatchQueue.main.async {
+                        completion(.failure(error))
+                    }
+                }
+            }
+        }
+    }
+
+    func clear(id: UUID) throws {
+        try queue.sync {
+            guard let data = try readLocked() else { return }
+            let checkpoint = try decoder.decode(WorkoutCheckpoint.self, from: data)
+            guard checkpoint.id == id else { return }
+            try fileManager.removeItem(at: fileURL)
+        }
+    }
+
+    func flush() {
+        queue.sync {}
     }
 }
