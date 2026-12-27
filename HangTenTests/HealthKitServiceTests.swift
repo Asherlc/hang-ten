@@ -51,6 +51,22 @@ final class HealthKitServiceTests: XCTestCase {
         XCTAssertFalse(record.isHangTen)
     }
 
+    func testWorkoutMetadataUsesStableNamespacedSyncIdentifierAndVersion() throws {
+        let sessionID = UUID()
+        let basicMetadata = HealthKitService.basicWorkoutMetadata(title: "Plan", sessionID: sessionID)
+        let metadata = try HealthKitService.workoutMetadata(
+            title: "Plan", sessionID: sessionID, boardID: "board", boardName: "Board",
+            activitySegments: []
+        )
+
+        for candidate in [basicMetadata, metadata] {
+            XCTAssertEqual(candidate[HKMetadataKeySyncIdentifier] as? String,
+                           "com.hangten.workout.session.\(sessionID.uuidString)")
+            XCTAssertEqual(candidate[HKMetadataKeySyncVersion] as? Int, 1)
+            XCTAssertEqual(candidate[HangTenHealthMetadata.sessionIDKey] as? String, sessionID.uuidString)
+        }
+    }
+
     func testMapperRejectsNonFunctionalStrengthWorkout() {
         let record = record(
             activityType: .running,

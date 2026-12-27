@@ -27,7 +27,7 @@ final class WorkoutHistoryService {
         self.persistence = persistence
         self.healthKitSyncEnabled = healthKitSyncEnabled
         storedSnapshot = Self.localFallbackSnapshot(for: persistence.load())
-        storedLastError = nil
+        storedLastError = persistence.loadIssue.map { Self.persistenceError($0) }
     }
 
     deinit {}
@@ -64,27 +64,40 @@ final class WorkoutHistoryService {
         endDate: Date,
         activityContext: PendingWorkoutActivityContext? = nil,
         shouldUploadToHealthKit: Bool = true,
+        id: UUID = UUID(),
+        onLocalSave: ((Bool) -> Void)? = nil,
         completion: @escaping () -> Void
     ) {
         synchronizationQueue.async { [weak self] in
             guard let self else { return }
             var records = persistence.load()
-            records.append(
-                PendingWorkoutRecord(
-                    id: UUID(),
-                    planTitle: planTitle,
-                    startDate: startDate,
-                    endDate: endDate,
-                    healthUploadAttempted: false,
-                    healthWorkoutUUID: nil,
-                    activityContext: activityContext,
-                    shouldUploadToHealthKit: shouldUploadToHealthKit
+            if !records.contains(where: { $0.id == id }) {
+                records.append(
+                    PendingWorkoutRecord(
+                        id: id,
+                        planTitle: planTitle,
+                        startDate: startDate,
+                        endDate: endDate,
+                        healthUploadAttempted: false,
+                        healthWorkoutUUID: nil,
+                        activityContext: activityContext,
+                        shouldUploadToHealthKit: shouldUploadToHealthKit
+                    )
                 )
-            )
-            persistence.replace(records)
-            if isSynchronizing {
-                needsResync = true
             }
+            let didPersist = persistence.replace(records)
+            if !didPersist {
+                storedLastError = Self.persistenceError("Could not encode pending workout history.", code: 2)
+                DispatchQueue.main.async {
+                    onLocalSave?(false)
+                    completion()
+                }
+                return
+            }
+            if let onLocalSave {
+                DispatchQueue.main.async { onLocalSave(true) }
+            }
+            if isSynchronizing { needsResync = true }
             enqueueRefresh(completion: completion)
         }
     }
@@ -94,7 +107,7 @@ final class WorkoutHistoryService {
         guard !isSynchronizing else { return }
 
         isSynchronizing = true
-        storedLastError = nil
+        storedLastError = persistence.loadIssue.map { Self.persistenceError($0) }
         if healthKitSyncEnabled {
             storedSnapshot = WorkoutHistorySnapshot(entries: storedSnapshot.entries, source: .syncing)
         }
@@ -137,7 +150,10 @@ final class WorkoutHistoryService {
             let unresolvedRecords = localRecords.filter {
                 WorkoutHistoryMatcher.matchingHealthWorkout(for: $0, in: healthRecords) == nil
             }
-            persistence.replace(unresolvedRecords)
+            guard persistence.replace(unresolvedRecords) else {
+                finishAfterPersistenceFailure()
+                return
+            }
             uploadUnattemptedRecords(healthRecords: healthRecords)
         }
     }
@@ -165,7 +181,10 @@ final class WorkoutHistoryService {
 
         var uploadRecords = records
         uploadRecords[index].healthUploadAttempted = true
-        persistence.replace(uploadRecords)
+        guard persistence.replace(uploadRecords) else {
+            finishAfterPersistenceFailure()
+            return
+        }
         let record = uploadRecords[index]
 
         let uploadCompletion: (Result<UUID, Error>) -> Void = { [weak self] result in
@@ -179,7 +198,10 @@ final class WorkoutHistoryService {
                         updatedRecords[updatedIndex].healthUploadAttempted = false
                         self.storedLastError = error
                     }
-                    self.persistence.replace(updatedRecords)
+                    guard self.persistence.replace(updatedRecords) else {
+                        self.finishAfterPersistenceFailure()
+                        return
+                    }
                 }
                 self.uploadUnattemptedRecords(
                     healthRecords: healthRecords,
@@ -219,6 +241,13 @@ final class WorkoutHistoryService {
         }
     }
 
+    private func finishAfterPersistenceFailure() {
+        needsResync = false
+        storedLastError = persistence.loadIssue.map { Self.persistenceError($0) }
+            ?? Self.persistenceError("Could not save pending workout history.", code: 2)
+        finish(with: Self.localFallbackSnapshot(for: persistence.load()))
+    }
+
     private func refetchAfterUploads() {
         healthStore.fetchHangTenWorkouts { [weak self] result in
             self?.synchronizationQueue.async {
@@ -229,7 +258,10 @@ final class WorkoutHistoryService {
                     let remainingRecords = localRecords.filter {
                         WorkoutHistoryMatcher.matchingHealthWorkout(for: $0, in: healthRecords) == nil
                     }
-                    self.persistence.replace(remainingRecords)
+                    guard self.persistence.replace(remainingRecords) else {
+                        self.finishAfterPersistenceFailure()
+                        return
+                    }
                     self.finish(
                         with: self.publishedSnapshot(
                             healthRecords: healthRecords,
@@ -272,7 +304,7 @@ final class WorkoutHistoryService {
         storedSnapshot = snapshot
         guard !needsResync else {
             needsResync = false
-            storedLastError = nil
+            storedLastError = persistence.loadIssue.map { Self.persistenceError($0) }
             if healthKitSyncEnabled {
                 storedSnapshot = WorkoutHistorySnapshot(entries: snapshot.entries, source: .syncing)
             }
@@ -285,5 +317,9 @@ final class WorkoutHistoryService {
         DispatchQueue.main.async {
             completions.forEach { $0() }
         }
+    }
+
+    private static func persistenceError(_ message: String, code: Int = 1) -> NSError {
+        NSError(domain: "WorkoutHistoryPersistence", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

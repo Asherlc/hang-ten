@@ -196,14 +196,15 @@ enum WorkoutHistoryMatcher {
         in healthRecords: [HealthWorkoutRecord]
     ) -> HealthWorkoutRecord? {
         healthRecords.first { record in
-            record.isHangTen && (
-                record.sessionID == localRecord.id ||
-                record.id == localRecord.healthWorkoutUUID ||
+            guard record.isHangTen else { return false }
+            if let sessionID = record.sessionID {
+                return sessionID == localRecord.id || record.id == localRecord.healthWorkoutUUID
+            }
+            return record.id == localRecord.healthWorkoutUUID ||
                 (record.planTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ==
                     localRecord.planTitle.trimmingCharacters(in: .whitespacesAndNewlines) &&
                     record.startDate == localRecord.startDate &&
                     record.endDate == localRecord.endDate)
-            )
         }
     }
 

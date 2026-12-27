@@ -267,11 +267,7 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
         saveCompletedWorkout(
             startDate: startDate,
             endDate: endDate,
-            metadata: [
-                HKMetadataKeyWorkoutBrandName: HangTenHealthMetadata.brandName,
-                HangTenHealthMetadata.planNameKey: title,
-                HangTenHealthMetadata.sessionIDKey: id.uuidString
-            ],
+            metadata: Self.basicWorkoutMetadata(title: title, sessionID: id),
             completion: completion
         )
     }
@@ -413,16 +409,23 @@ final class HealthKitService: WorkoutHealthStore, HealthWorkoutSaving {
             throw HealthWorkoutWriteError.encodeActivitySegments
         }
 
-        var metadata: [String: Any] = [
+        var metadata = sessionID.map { basicWorkoutMetadata(title: title, sessionID: $0) } ?? [
+            HKMetadataKeyWorkoutBrandName: HangTenHealthMetadata.brandName,
+            HangTenHealthMetadata.planNameKey: title
+        ]
+        metadata["HangTen.BoardID"] = boardID
+        metadata["HangTen.BoardName"] = boardName
+        metadata[HangTenHealthMetadata.activitySegmentsKey] = activityJSON
+        return metadata
+    }
+
+    static func basicWorkoutMetadata(title: String, sessionID: UUID) -> [String: Any] {
+        [
             HKMetadataKeyWorkoutBrandName: HangTenHealthMetadata.brandName,
             HangTenHealthMetadata.planNameKey: title,
-            "HangTen.BoardID": boardID,
-            "HangTen.BoardName": boardName,
-            HangTenHealthMetadata.activitySegmentsKey: activityJSON
+            HangTenHealthMetadata.sessionIDKey: sessionID.uuidString,
+            HKMetadataKeySyncIdentifier: "com.hangten.workout.session.\(sessionID.uuidString)",
+            HKMetadataKeySyncVersion: 1
         ]
-        if let sessionID {
-            metadata[HangTenHealthMetadata.sessionIDKey] = sessionID.uuidString
-        }
-        return metadata
     }
 }
