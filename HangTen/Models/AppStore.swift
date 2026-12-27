@@ -120,8 +120,9 @@ final class AppStore: ObservableObject {
         )
     }
 
-    func recordSavedWorkoutAccess() {
+    func recordSavedWorkoutAccess(id: UUID = UUID()) {
         workoutAccessStore.recordSavedFreeWorkout(
+            id: id,
             hasLifetimeEntitlement: purchaseManager.hasLifetimeEntitlement
         )
     }
@@ -546,19 +547,10 @@ final class AppStore: ObservableObject {
         selectedTaskSidesByStepID: [String: [Int: WorkoutSide]]? = nil,
         session: WorkoutSessionRecord? = nil,
         elapsed: TimeInterval? = nil,
-        activityIntervals: [Range<TimeInterval>]? = nil
+        activityIntervals: [Range<TimeInterval>]? = nil,
+        onLocalSave: ((Bool) -> Void)? = nil
     ) {
-        if let session {
-            workoutSessionStore.append(session) { [weak self] result in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.recordSessionPersistence(result)
-                    if case .success = result {
-                        self.recordSavedWorkoutAccess()
-                    }
-                }
-            }
-        }
+        let sessionID = session?.id ?? UUID()
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = plan.title
         setHealthAuthorizationError(nil, kind: nil)
@@ -592,22 +584,43 @@ final class AppStore: ObservableObject {
             setHealthAuthorizationError(recordingErrorMessage, kind: .recording)
         }
 
-        if hasRequestedHealthAuthorization {
-            workoutHistory = WorkoutHistorySnapshot(
-                entries: workoutHistory.entries,
-                source: .syncing
-            )
-        }
-        workoutHistoryService.recordCompletion(
-            planTitle: plan.title,
-            startDate: startDate,
-            endDate: endDate,
-            activityContext: activityContext,
-            shouldUploadToHealthKit: recordingErrorMessage == nil
-        ) { [weak self] in
-            self?.publishWorkoutHistory(
-                errorContext: .completion,
-                recordingErrorMessage: recordingErrorMessage
+        if let session {
+            let sessionID = session.id
+            workoutSessionStore.append(session) { [weak self] result in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.recordSessionPersistence(result)
+                    switch result {
+                    case .success:
+                        self.recordCompletionHistory(
+                            sessionID: sessionID,
+                            planTitle: plan.title,
+                            startDate: startDate,
+                            endDate: endDate,
+                            activityContext: activityContext,
+                            shouldUploadToHealthKit: recordingErrorMessage == nil,
+                            recordQuotaForSessionID: sessionID,
+                            recordingErrorMessage: recordingErrorMessage,
+                            onLocalSave: onLocalSave
+                        )
+                    case .failure:
+                        onLocalSave?(false)
+                    }
+                }
+            }
+            sessionHistory = workoutSessionStore.sessions
+        } else {
+            // No local session detail to persist; keep existing sync/UI history behavior.
+            recordCompletionHistory(
+                sessionID: sessionID,
+                planTitle: plan.title,
+                startDate: startDate,
+                endDate: endDate,
+                activityContext: activityContext,
+                shouldUploadToHealthKit: recordingErrorMessage == nil,
+                recordQuotaForSessionID: nil,
+                recordingErrorMessage: recordingErrorMessage,
+                onLocalSave: onLocalSave
             )
         }
     }
@@ -619,7 +632,8 @@ final class AppStore: ObservableObject {
         selectedHandSide: WorkoutSide? = nil,
         handPreference: WorkoutSessionHandPreference? = nil,
         sessionSteps: [WorkoutStep]? = nil,
-        session: WorkoutSessionRecord? = nil
+        session: WorkoutSessionRecord? = nil,
+        onLocalSave: ((Bool) -> Void)? = nil
     ) {
         markSessionComplete(
             plan,
@@ -630,44 +644,84 @@ final class AppStore: ObservableObject {
             selectedHandSide: selectedHandSide,
             handPreference: handPreference,
             sessionSteps: sessionSteps,
-            session: session
+            session: session,
+            onLocalSave: onLocalSave
         )
     }
 
     /// Saves a scale-only Freeform session through the existing session and
     /// workout-history stores. No board, hand, grip, or prescription context is
     /// fabricated for HealthKit.
-    func saveFreeformSession(_ session: WorkoutSessionRecord) {
-        workoutSessionStore.append(session) { [weak self] result in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.recordSessionPersistence(result)
-                if case .success = result {
-                    self.recordSavedWorkoutAccess()
-                }
-            }
-        }
+    func saveFreeformSession(_ session: WorkoutSessionRecord, onLocalSave: ((Bool) -> Void)? = nil) {
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = session.planTitle
         setHealthAuthorizationError(nil, kind: nil)
         preservesCompletionError = false
 
+        workoutSessionStore.append(session) { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.recordSessionPersistence(result)
+                switch result {
+                case .success:
+                    self.recordCompletionHistory(
+                        sessionID: session.id,
+                        planTitle: session.planTitle,
+                        startDate: session.startDate,
+                        endDate: session.endDate,
+                        activityContext: nil,
+                        shouldUploadToHealthKit: true,
+                        recordQuotaForSessionID: session.id,
+                        recordingErrorMessage: nil,
+                        onLocalSave: onLocalSave
+                    )
+                case .failure:
+                    onLocalSave?(false)
+                }
+            }
+        }
+        sessionHistory = workoutSessionStore.sessions
+    }
+
+    private func recordCompletionHistory(
+        sessionID: UUID,
+        planTitle: String,
+        startDate: Date,
+        endDate: Date,
+        activityContext: PendingWorkoutActivityContext?,
+        shouldUploadToHealthKit: Bool,
+        recordQuotaForSessionID: UUID?,
+        recordingErrorMessage: String?,
+        onLocalSave: ((Bool) -> Void)?
+    ) {
         if hasRequestedHealthAuthorization {
             workoutHistory = WorkoutHistorySnapshot(
                 entries: workoutHistory.entries,
                 source: .syncing
             )
         }
+        let localSaveHandler: ((Bool) -> Void)? = {
+            guard onLocalSave != nil || recordQuotaForSessionID != nil else { return nil }
+            return { [weak self] didPersist in
+                guard let self else { return }
+                if didPersist, let recordQuotaForSessionID {
+                    self.recordSavedWorkoutAccess(id: recordQuotaForSessionID)
+                }
+                onLocalSave?(didPersist)
+            }
+        }()
         workoutHistoryService.recordCompletion(
-            planTitle: session.planTitle,
-            startDate: session.startDate,
-            endDate: session.endDate,
-            activityContext: nil,
-            shouldUploadToHealthKit: true
+            planTitle: planTitle,
+            startDate: startDate,
+            endDate: endDate,
+            activityContext: activityContext,
+            shouldUploadToHealthKit: shouldUploadToHealthKit,
+            id: sessionID,
+            onLocalSave: localSaveHandler
         ) { [weak self] in
             self?.publishWorkoutHistory(
                 errorContext: .completion,
-                recordingErrorMessage: nil
+                recordingErrorMessage: recordingErrorMessage
             )
         }
     }
@@ -780,7 +834,11 @@ final class AppStore: ObservableObject {
     private func recordSessionPersistence(_ result: Result<Void, Error>) {
         switch result {
         case .success:
-            sessionPersistenceError = nil
+            if let persistenceError = workoutSessionStore.persistenceError {
+                sessionPersistenceError = "Some saved workout history could not be read: \(persistenceError)"
+            } else {
+                sessionPersistenceError = nil
+            }
         case .failure(let error):
             sessionPersistenceError = "Session history could not be saved: \(error.localizedDescription)"
         }

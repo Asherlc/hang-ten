@@ -50,10 +50,10 @@ struct HangTenApp: App {
 		let workoutSessionStore = WorkoutSessionStore()
 		#if DEBUG
 		if let reviewedFreeWorkouts = environment["HANGTEN_REVIEW_FREE_WORKOUTS_USED"].flatMap(Int.init) {
-			UserDefaults.standard.set(
-				min(max(reviewedFreeWorkouts, 0), 2),
-				forKey: "HangTen.freeWorkoutsUsed.v1"
-			)
+			let bounded = min(max(reviewedFreeWorkouts, 0), 2)
+			// Reset receipt-backed state too so review fixtures don't inherit a prior receipt.
+			UserDefaults.standard.removeObject(forKey: "HangTen.freeWorkoutAccessReceipt.v1")
+			UserDefaults.standard.set(bounded, forKey: "HangTen.freeWorkoutsUsed.v1")
 		}
 		#endif
 		let workoutAccessStore = WorkoutAccessStore()

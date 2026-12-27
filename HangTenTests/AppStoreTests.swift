@@ -2016,10 +2016,12 @@ private final class FakeWorkoutHealthStore: WorkoutHealthStore {
     }
 
     init(
+        authorizationState: HealthAuthorizationState = .authorized,
         fetchResult: Result<[HealthWorkoutRecord], Error> = .success([]),
         saveResult: Result<UUID, Error> = .success(UUID()),
         deferSave: Bool = false
     ) {
+        authorizationStateValue = authorizationState
         fetchResultValue = fetchResult
         saveResultValue = saveResult
         deferSaveValue = deferSave
@@ -2245,6 +2247,181 @@ private final class FakeWorkoutHealthStore: WorkoutHealthStore {
         await waitForSessionPersistence { store.sessionPersistenceError != nil }
 
         XCTAssertEqual(accessStore.freeWorkoutsUsed, 0)
+    }
+
+    func testGuidedCompletionUsesStableSessionIDAcrossLocalHistoryAndQuota() async {
+        let defaults = makeDefaults()
+        let accessStore = WorkoutAccessStore(defaults: defaults)
+        let sessionStore = WorkoutSessionStore(defaults: defaults, directory: directory)
+        let historyStore = FakeWorkoutHistoryPersistence()
+        let store = AppStore(
+            healthKitService: FakeWorkoutHealthStore(authorizationState: .notDetermined),
+            workoutSessionStore: sessionStore,
+            workoutHistoryStore: historyStore,
+            defaults: defaults,
+            workoutAccessStore: accessStore,
+            purchaseManager: PurchaseManager(client: FakeStoreKitClient())
+        )
+        let record = workoutSessionRecord()
+        let localSave = expectation(description: "local save")
+
+        store.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: record.startDate,
+            endDate: record.endDate,
+            session: record,
+            onLocalSave: { didPersist in
+                XCTAssertTrue(didPersist)
+                localSave.fulfill()
+            }
+        )
+
+        await fulfillment(of: [localSave], timeout: 2)
+        XCTAssertEqual(historyStore.load().map(\.id), [record.id])
+        XCTAssertEqual(accessStore.freeWorkoutsUsed, 1)
+        XCTAssertTrue(accessStore.hasRecordedSavedFreeWorkout(id: record.id))
+    }
+
+    func testFreeformCompletionUsesStableSessionIDAndReportsLocalSave() async {
+        let defaults = makeDefaults()
+        let accessStore = WorkoutAccessStore(defaults: defaults)
+        let sessionStore = WorkoutSessionStore(defaults: defaults, directory: directory)
+        let historyStore = FakeWorkoutHistoryPersistence()
+        let store = AppStore(
+            healthKitService: FakeWorkoutHealthStore(authorizationState: .notDetermined),
+            workoutSessionStore: sessionStore,
+            workoutHistoryStore: historyStore,
+            defaults: defaults,
+            workoutAccessStore: accessStore,
+            purchaseManager: PurchaseManager(client: FakeStoreKitClient())
+        )
+        let record = workoutSessionRecord(planTitle: "Freeform")
+        let localSave = expectation(description: "local save")
+
+        store.saveFreeformSession(record) { didPersist in
+            XCTAssertTrue(didPersist)
+            localSave.fulfill()
+        }
+
+        await fulfillment(of: [localSave], timeout: 2)
+        XCTAssertEqual(historyStore.load().map(\.id), [record.id])
+        XCTAssertEqual(accessStore.freeWorkoutsUsed, 1)
+        XCTAssertTrue(accessStore.hasRecordedSavedFreeWorkout(id: record.id))
+    }
+
+    func testInterruptedDetailThenPendingSaveDoesNotDoubleCountOnRetry() async {
+        let defaults = makeDefaults()
+        let accessStore = WorkoutAccessStore(defaults: defaults)
+        let dir = self.directory!
+        let record = workoutSessionRecord()
+
+        let failingHistory = FakeWorkoutHistoryPersistence()
+        failingHistory.replaceResults = [false]
+        let failingStore = AppStore(
+            healthKitService: FakeWorkoutHealthStore(authorizationState: .notDetermined),
+            workoutSessionStore: WorkoutSessionStore(defaults: defaults, directory: dir),
+            workoutHistoryStore: failingHistory,
+            defaults: defaults,
+            workoutAccessStore: accessStore,
+            purchaseManager: PurchaseManager(client: FakeStoreKitClient())
+        )
+        let failedSave = expectation(description: "failed local save")
+        failingStore.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: record.startDate,
+            endDate: record.endDate,
+            session: record,
+            onLocalSave: { didPersist in
+                XCTAssertFalse(didPersist)
+                failedSave.fulfill()
+            }
+        )
+        await fulfillment(of: [failedSave], timeout: 2)
+        XCTAssertEqual(accessStore.freeWorkoutsUsed, 0)
+        XCTAssertTrue(failingHistory.load().isEmpty)
+
+        let retryHistory = FakeWorkoutHistoryPersistence()
+        let retryStore = AppStore(
+            healthKitService: FakeWorkoutHealthStore(authorizationState: .notDetermined),
+            workoutSessionStore: WorkoutSessionStore(defaults: defaults, directory: dir),
+            workoutHistoryStore: retryHistory,
+            defaults: defaults,
+            workoutAccessStore: accessStore,
+            purchaseManager: PurchaseManager(client: FakeStoreKitClient())
+        )
+        retryStore.flushSessionPersistenceSynchronously()
+        let retrySave = expectation(description: "retry local save")
+        retryStore.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: record.startDate,
+            endDate: record.endDate,
+            session: record,
+            onLocalSave: { didPersist in
+                XCTAssertTrue(didPersist)
+                retrySave.fulfill()
+            }
+        )
+        await fulfillment(of: [retrySave], timeout: 2)
+
+        XCTAssertEqual(accessStore.freeWorkoutsUsed, 1)
+        XCTAssertEqual(retryHistory.load().map(\.id), [record.id])
+
+        let reloadStore = AppStore(
+            healthKitService: FakeWorkoutHealthStore(authorizationState: .notDetermined),
+            workoutSessionStore: WorkoutSessionStore(defaults: defaults, directory: dir),
+            workoutHistoryStore: FakeWorkoutHistoryPersistence(records: retryHistory.load()),
+            defaults: defaults,
+            workoutAccessStore: WorkoutAccessStore(defaults: defaults),
+            purchaseManager: PurchaseManager(client: FakeStoreKitClient())
+        )
+        reloadStore.flushSessionPersistenceSynchronously()
+        let reloadSave = expectation(description: "reload save")
+        reloadStore.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: record.startDate,
+            endDate: record.endDate,
+            session: record,
+            onLocalSave: { didPersist in
+                XCTAssertTrue(didPersist)
+                reloadSave.fulfill()
+            }
+        )
+        await fulfillment(of: [reloadSave], timeout: 2)
+        XCTAssertEqual(WorkoutAccessStore(defaults: defaults).freeWorkoutsUsed, 1)
+    }
+
+    func testHealthKitDeniedCompletionStillCountsLocalSaveOnce() async {
+        let defaults = makeDefaults()
+        let accessStore = WorkoutAccessStore(defaults: defaults)
+        let sessionStore = WorkoutSessionStore(defaults: defaults, directory: directory)
+        let healthStore = FakeWorkoutHealthStore(authorizationState: .denied)
+        let historyStore = FakeWorkoutHistoryPersistence()
+        let store = AppStore(
+            healthKitService: healthStore,
+            workoutSessionStore: sessionStore,
+            workoutHistoryStore: historyStore,
+            defaults: defaults,
+            workoutAccessStore: accessStore,
+            purchaseManager: PurchaseManager(client: FakeStoreKitClient())
+        )
+        let record = workoutSessionRecord()
+        let localSave = expectation(description: "local save")
+
+        store.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: record.startDate,
+            endDate: record.endDate,
+            session: record,
+            onLocalSave: { didPersist in
+                XCTAssertTrue(didPersist)
+                localSave.fulfill()
+            }
+        )
+
+        await fulfillment(of: [localSave], timeout: 2)
+        XCTAssertEqual(accessStore.freeWorkoutsUsed, 1)
+        XCTAssertEqual(historyStore.load().map(\.id), [record.id])
+        XCTAssertEqual(healthStore.saveCallCount, 0)
     }
 
     /// Suspends main-actor polling for up to one second so the persistence completion task can run.
@@ -2790,6 +2967,29 @@ private final class PreloadedWorkoutSessionStore: WorkoutSessionStoring {
 
 private enum SessionAppendTestError: Error {
     case failed
+}
+
+private final class FakeWorkoutHistoryPersistence: WorkoutHistoryPersistence {
+    private var records: [PendingWorkoutRecord]
+    var loadIssue: String?
+    var replaceResults: [Bool] = []
+
+    init(records: [PendingWorkoutRecord] = [], loadIssue: String? = nil) {
+        self.records = records
+        self.loadIssue = loadIssue
+    }
+
+    func load() -> [PendingWorkoutRecord] { records }
+
+    @discardableResult func replace(_ records: [PendingWorkoutRecord]) -> Bool {
+        if !replaceResults.isEmpty {
+            let result = replaceResults.removeFirst()
+            if result { self.records = records }
+            return result
+        }
+        self.records = records
+        return true
+    }
 }
 
 private final class ControllableAppendWorkoutSessionStore: WorkoutSessionStoring {
