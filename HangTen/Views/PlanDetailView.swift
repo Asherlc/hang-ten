@@ -159,9 +159,9 @@ struct PlanDetailView: View {
     @State private var isShowingDeleteConfirmation = false
     @State private var lifecycleError: String?
     @State private var initialWeightSource = WorkoutInitialWeightSource.untracked
-    @State private var manualWeight = 0.0
+    @State private var manualWeightKGF: Double = 0
     @State private var manualWeightIncludesBodyweight = false
-    @State private var targetLoadTestedMaxTotal: Double?
+    @State private var testedMaxKGF: Double?
     @FocusState private var targetLoadFieldFocused: Bool
 
     @State private var selectedTrainingDepth: Double?
@@ -279,7 +279,7 @@ struct PlanDetailView: View {
             }
         }
         .onChange(of: trainingEdgeResolutionInput, initial: true) { _, input in
-            targetLoadTestedMaxTotal = nil
+            testedMaxKGF = nil
             resolvedTrainingEdgePlans = input.map {
                 TrainingEdgeSelection.resolvedPlans(for: $0.plan, on: $0.board)
             } ?? [:]
@@ -290,7 +290,7 @@ struct PlanDetailView: View {
             resolvedTrainingEdgeInput = input
         }
         .onChange(of: selectedTrainingDepth) { _, depth in
-            targetLoadTestedMaxTotal = nil
+            testedMaxKGF = nil
             guard let input = trainingEdgeResolutionInput,
                   resolvedTrainingEdgeInput == input else { return }
             store.rememberTrainingEdgeDepth(depth, for: input.plan, on: input.board,
@@ -307,12 +307,13 @@ struct PlanDetailView: View {
             resolveSubstitutedSession()
         }
         .onChange(of: substitutionSelections) { _, _ in
-            targetLoadTestedMaxTotal = nil
+            testedMaxKGF = nil
             resolveSubstitutedSession()
             if resolvedSubstitutionInput == substitutionInput, let preparedSubstitutions {
                 store.rememberHoldSubstitutions(substitutionSelections, for: preparedSubstitutions)
             }
         }
+
         .background(Color.hangBackground)
         .navigationTitle("Plan")
         .navigationBarTitleDisplayMode(.inline)
@@ -544,7 +545,7 @@ struct PlanDetailView: View {
     }
 
     private func targetLoadCard(percent: Int, metadata: PlanMetadata) -> some View {
-        let unit = motherboardSettingsStore.loadAdjustmentUnit.label
+        let unit = motherboardSettingsStore.loadAdjustmentUnit
         return VStack(alignment: .leading, spacing: 14) {
             SectionLabel(title: "Target total · \(percent)% of max")
             Text("Enter your tested maximum for this hold and grip, including bodyweight.")
@@ -554,22 +555,23 @@ struct PlanDetailView: View {
 
             HStack {
                 Text("Tested max")
-                TextField("Optional", value: $targetLoadTestedMaxTotal, format: .number)
+                TextField("Optional", value: displayWeightBinding(kgf: $testedMaxKGF), format: .number)
                     .keyboardType(.decimalPad)
                     .focused($targetLoadFieldFocused)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Tested max total load")
                     .accessibilityIdentifier("plan.targetLoad.maxTotal")
-                Text(unit).font(.system(.subheadline, design: .rounded, weight: .semibold))
+                Text(unit.label).font(.system(.subheadline, design: .rounded, weight: .semibold))
                     .foregroundStyle(Color.hangMuted)
             }
 
-            if let testedMaxTotal = targetLoadTestedMaxTotal,
-               let targetTotal = metadata.targetTotalLoad(from: testedMaxTotal) {
+            if let testedMaxKGF,
+               let targetTotal = metadata.targetTotalLoad(from: testedMaxKGF) {
+                let displayedTarget = unit.value(fromKilogramsForce: targetTotal)
                 HStack {
                     Text("Target total")
                     Spacer()
-                    Text("\(targetTotal, format: .number.precision(.fractionLength(1))) \(unit)")
+                    Text("\(displayedTarget.formatted(.number)) \(unit.label)")
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.hangGreenDark)
@@ -593,15 +595,11 @@ struct PlanDetailView: View {
             HStack {
                 Text("Weight")
                     .font(.system(.subheadline, design: .rounded, weight: .semibold))
-                TextField(
-                    "Weight",
-                    value: $manualWeight,
-                    format: .number.precision(.fractionLength(1))
-                )
-                .keyboardType(.decimalPad)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("workout.initialWeight.manualField")
-                .accessibilityLabel("Manual weight")
+                TextField("Weight", value: displayWeightBinding(kgf: Binding(get: { manualWeightKGF }, set: { manualWeightKGF = $0 ?? 0 })), format: .number)
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("workout.initialWeight.manualField")
+                    .accessibilityLabel("Manual weight")
 
                 Text(motherboardSettingsStore.loadAdjustmentUnit.label)
                     .font(.system(.subheadline, design: .rounded, weight: .semibold))
@@ -657,12 +655,30 @@ struct PlanDetailView: View {
             .sensor
         case .manual:
             .manual(
-                weightKGF: motherboardSettingsStore.loadAdjustmentUnit.kilogramsForce(
-                    fromDisplayedForce: manualWeight
-                ),
+                weightKGF: max(0, manualWeightKGF.isFinite ? manualWeightKGF : 0),
                 includesBodyweight: manualWeightIncludesBodyweight
             )
         }
+    }
+
+    private func displayWeightBinding(kgf: Binding<Double?>) -> Binding<Double?> {
+        Binding(
+            get: {
+                guard let kgfValue = kgf.wrappedValue, kgfValue.isFinite else { return nil }
+                let displayed = motherboardSettingsStore.loadAdjustmentUnit.value(fromKilogramsForce: kgfValue)
+                return displayed.isFinite ? displayed : nil
+            },
+            set: { newDisplayed in
+                guard let newDisplayed else {
+                    kgf.wrappedValue = nil
+                    return
+                }
+                guard newDisplayed.isFinite, newDisplayed >= 0 else { return }
+                let converted = motherboardSettingsStore.loadAdjustmentUnit.kilogramsForce(fromDisplayedForce: newDisplayed)
+                guard converted.isFinite, converted >= 0 else { return }
+                kgf.wrappedValue = converted
+            }
+        )
     }
 
     private var scaleConnectionIsActive: Bool {
@@ -717,6 +733,8 @@ struct PlanDetailView: View {
             motherboardBluetoothService.connect(profile: motherboardSettingsStore.forceSensorProfile)
         }
     }
+
+
 
     private var startRoutineLabel: some View {
         Label("Start routine", systemImage: "play.fill")
