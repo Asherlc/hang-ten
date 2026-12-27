@@ -319,6 +319,60 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
     }
 
+    func testPausedWorkoutRecoveryKeepTrainingAndDiscard() {
+        let app = openWorkout(resetRecovery: true)
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0"]
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        app.buttons["workout.end"].tap()
+        XCTAssertTrue(app.buttons["Keep training"].waitForExistence(timeout: 5))
+        app.buttons["Keep training"].tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        app.buttons["workout.end"].tap()
+        XCTAssertTrue(app.buttons["Discard session"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Discard session"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForNonExistence(timeout: 10))
+        app.terminate()
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0"]
+        app.launch()
+        XCTAssertFalse(app.buttons["Resume"].waitForExistence(timeout: 5))
+    }
+
+    func testCancellingInitialCountdownDoesNotRestorePhantomWorkout() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        app.launchEnvironment = [
+            "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
+            "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+        ]
+        app.launch()
+        app.open(URL(string: "hangten://plan/research.max-hangs/workout")!)
+        let cancelCountdown = app.buttons["Cancel countdown"]
+        XCTAssertTrue(cancelCountdown.waitForExistence(timeout: 10))
+        cancelCountdown.tap()
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment = [
+            "HANGTEN_REVIEW_RECOVERY": "1",
+            "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
+            "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
+        ]
+        app.launch()
+        XCTAssertFalse(app.buttons["workout.end"].waitForExistence(timeout: 5), "Cancelling the initial countdown must not restore a workout.")
+    }
+
     func testEndDiscardsWithoutAddingHistory() {
         let app = openWorkout()
         app.buttons["workout.end"].tap()
@@ -335,7 +389,8 @@ final class WorkoutEndUITests: XCTestCase {
         historyTitle: String = "Max Hangs",
         reviewStep: Int? = nil,
         chooseSubstitutes: Bool = false,
-        trainingDepth: Int? = nil
+        trainingDepth: Int? = nil,
+        resetRecovery: Bool = false
     ) -> XCUIApplication {
         activeHistoryTitle = historyTitle
         let app = XCUIApplication()
@@ -345,6 +400,7 @@ final class WorkoutEndUITests: XCTestCase {
             "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
             "HANGTEN_REVIEW_PORTRAIT": "1"
         ]
+        if resetRecovery { app.launchEnvironment["HANGTEN_REVIEW_RESET_RECOVERY"] = "1" }
         if let reviewStep { app.launchEnvironment["HANGTEN_REVIEW_STEP"] = String(reviewStep) }
         app.terminate()
         app.launch()

@@ -448,6 +448,64 @@ final class FreeWorkoutUITests: XCTestCase {
         XCTAssertTrue(app.buttons["freeform.finish"].isEnabled)
     }
 
+    func testFreeformRecoveryRetainsEffortAndPendingSummaryUntilDiscard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        app.launchEnvironment = [
+            "HANGTEN_REVIEW_RESET_FREE_WORKOUT": "1",
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+            "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
+            "HANGTEN_REVIEW_MOTHERBOARD": "1",
+            "HANGTEN_REVIEW_FREEFORM_SAMPLE_LOADS": "0,20,20,20,0,0,0,20,20,20,0,0",
+        ]
+        app.launch()
+        if app.navigationBars["Settings"].waitForExistence(timeout: 5) {
+            app.navigationBars["Settings"].buttons.firstMatch.tap()
+        }
+        tapVisibleButton(app.buttons["train.freeform"], in: app, timeout: 15)
+        enterDepthAndStartFreeform(app)
+        XCTAssertTrue(anyElement(app, "freeform.effort.effort-1").waitForExistence(timeout: 12))
+        tapVisibleButton(app.buttons["freeform.pause"], in: app, timeout: 5)
+        app.terminate()
+
+        app.launchEnvironment = [
+            "HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
+            "HANGTEN_REVIEW_MOTHERBOARD": "1",
+            "HANGTEN_REVIEW_FREEFORM_SAMPLE_LOADS": "0,20,20,20,0,0,0,20,20,20,0,0",
+        ]
+        app.launch()
+        XCTAssertTrue(anyElement(app, "freeform.effort.effort-1").waitForExistence(timeout: 15))
+        let resume = app.buttons["freeform.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        XCTAssertFalse(resume.isEnabled, "A recovered Freeform workout requires zeroing before resume.")
+        let zero = app.buttons["freeform.retare"]
+        XCTAssertTrue(zero.waitForExistence(timeout: 10))
+        tapVisibleButton(zero, in: app, timeout: 5)
+        let tareComplete = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isEnabled == true"), object: resume
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [tareComplete], timeout: 20), .completed)
+        tapVisibleButton(resume, in: app, timeout: 5)
+        XCTAssertTrue(app.buttons["freeform.pause"].waitForExistence(timeout: 5))
+        tapVisibleButton(app.buttons["freeform.finish"], in: app, timeout: 10)
+        XCTAssertTrue(app.navigationBars["Summary"].waitForExistence(timeout: 10))
+        app.terminate()
+
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_MOTHERBOARD": "1"]
+        app.launch()
+        let discard = app.buttons["workout.summary.discard"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 15))
+        discard.tap()
+        let confirm = app.alerts["Discard this session?"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.buttons["Discard session"].firstMatch.tap()
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 10))
+        app.terminate()
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_MOTHERBOARD": "1"]
+        app.launch()
+        XCTAssertFalse(app.buttons["workout.summary.discard"].waitForExistence(timeout: 5))
+    }
+
     // MARK: - Helpers
 
     private func enterDepthAndStartFreeform(_ app: XCUIApplication) {

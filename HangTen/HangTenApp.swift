@@ -47,7 +47,18 @@ struct HangTenApp: App {
 			transport: transport
 		)
 		let motherboardSettingsStore = MotherboardSettingsStore()
-		let workoutSessionStore = WorkoutSessionStore()
+		let workoutSessionStore: WorkoutSessionStore
+		#if DEBUG
+		if environment["HANGTEN_REVIEW_FAIL_LOCAL_SAVE"] == "1" {
+			workoutSessionStore = WorkoutSessionStore(
+				directory: Bundle.main.bundleURL.appendingPathComponent("Info.plist").appendingPathComponent("unwritable")
+			)
+		} else {
+			workoutSessionStore = WorkoutSessionStore()
+		}
+		#else
+		workoutSessionStore = WorkoutSessionStore()
+		#endif
 		#if DEBUG
 		if let reviewedFreeWorkouts = environment["HANGTEN_REVIEW_FREE_WORKOUTS_USED"].flatMap(Int.init) {
 			let bounded = min(max(reviewedFreeWorkouts, 0), 2)

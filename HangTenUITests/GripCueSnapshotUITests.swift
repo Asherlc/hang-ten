@@ -439,18 +439,12 @@ final class PendingWorkoutSummaryUITests: XCTestCase {
     func testPendingSummaryRequiresSaveOrConfirmedDiscard() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchEnvironment = [
-            "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
-            "HANGTEN_REVIEW_PORTRAIT": "1",
-            "HANGTEN_REVIEW_PLAN": "1",
-            "HANGTEN_REVIEW_PLAN_ID": "research.max-hangs",
-            "HANGTEN_REVIEW_BOARD_ID": "tension.grindstone-original",
-            "HANGTEN_REVIEW_STEP": "999",
-        ]
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+        ])
         app.launch()
-        let start = app.buttons["plan.startRoutine"]
-        XCTAssertTrue(start.waitForExistence(timeout: 20))
-        start.tap()
+        openPendingSummary(in: app)
 
         let save = app.buttons["workout.summary.save"]
         let discard = app.buttons["workout.summary.discard"]
@@ -482,6 +476,147 @@ final class PendingWorkoutSummaryUITests: XCTestCase {
             predicate: NSPredicate(format: "exists == false"), object: save
         )
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+    }
+
+    func testPendingSummaryRelaunchesAndSaveOrDiscardClearsRecovery() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+        ])
+        app.launch()
+        openPendingSummary(in: app)
+
+        let save = app.buttons["workout.summary.save"]
+        let discard = app.buttons["workout.summary.discard"]
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+
+        app.terminate()
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RECOVERY": "1",
+        ])
+        app.launch()
+
+        XCTAssertTrue(save.waitForExistence(timeout: 20), "Relaunch should restore the pending summary.")
+        XCTAssertTrue(discard.exists)
+
+        discard.tap()
+        let confirmation = app.alerts["Discard this session?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.buttons["Keep reviewing"].tap()
+        XCTAssertTrue(save.isHittable, "Keep reviewing must leave the restored summary in place.")
+
+        save.tap()
+        let saveDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: save
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [saveDismissed], timeout: 10), .completed)
+
+        app.terminate()
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RECOVERY": "1",
+        ])
+        app.launch()
+
+        XCTAssertFalse(
+            app.buttons["workout.summary.save"].waitForExistence(timeout: 5),
+            "Saved summary must not reappear after relaunch."
+        )
+
+        // Prove a discarded restored summary also clears recovery state.
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+        ])
+        app.launch()
+        openPendingSummary(in: app)
+        let discardAfterReset = app.buttons["workout.summary.discard"]
+        XCTAssertTrue(discardAfterReset.waitForExistence(timeout: 20))
+        app.terminate()
+
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RECOVERY": "1",
+        ])
+        app.launch()
+        let restoredDiscard = app.buttons["workout.summary.discard"]
+        XCTAssertTrue(restoredDiscard.waitForExistence(timeout: 20), "Relaunch should restore the pending summary before discard.")
+        restoredDiscard.tap()
+        let discardConfirmation = app.alerts["Discard this session?"]
+        XCTAssertTrue(discardConfirmation.waitForExistence(timeout: 5))
+        discardConfirmation.buttons["Discard session"].firstMatch.tap()
+
+        let restoredSave = app.buttons["workout.summary.save"]
+        let discardDismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: restoredSave
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [discardDismissed], timeout: 10), .completed)
+
+        app.terminate()
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RECOVERY": "1",
+        ])
+        app.launch()
+        XCTAssertFalse(
+            app.buttons["workout.summary.save"].waitForExistence(timeout: 5),
+            "Discarded summary must not reappear after relaunch."
+        )
+    }
+
+    func testPendingSummarySaveFailureCanRetryAfterRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        app.launchEnvironment = reviewSummaryEnvironment(extra: [
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+            "HANGTEN_REVIEW_FAIL_LOCAL_SAVE": "1",
+        ])
+        app.launch()
+        openPendingSummary(in: app)
+        let save = app.buttons["workout.summary.save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        save.tap()
+        let failure = app.alerts["Could not save workout"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        failure.buttons["OK"].tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Failed save must retain the pending summary.")
+
+        app.terminate()
+        app.launchEnvironment = reviewSummaryEnvironment(extra: ["HANGTEN_REVIEW_RECOVERY": "1"])
+        app.launch()
+        let restoredSave = app.buttons["workout.summary.save"]
+        XCTAssertTrue(restoredSave.waitForExistence(timeout: 15))
+        restoredSave.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: restoredSave)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed)
+
+        app.terminate()
+        app.launchEnvironment = reviewSummaryEnvironment(extra: ["HANGTEN_REVIEW_RECOVERY": "1"])
+        app.launch()
+        XCTAssertFalse(
+            app.buttons["workout.summary.save"].waitForExistence(timeout: 5),
+            "Successful retry must clear the pending summary across relaunch."
+        )
+    }
+
+    private func reviewSummaryEnvironment(extra: [String: String]) -> [String: String] {
+        var environment = [
+            "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
+            "HANGTEN_REVIEW_PORTRAIT": "1",
+            "HANGTEN_REVIEW_PLAN": "1",
+            "HANGTEN_REVIEW_PLAN_ID": "research.max-hangs",
+            "HANGTEN_REVIEW_BOARD_ID": "tension.grindstone-original",
+            "HANGTEN_REVIEW_STEP": "999",
+        ]
+        for (key, value) in extra {
+            environment[key] = value
+        }
+        return environment
+    }
+
+    private func openPendingSummary(in app: XCUIApplication) {
+        let start = app.buttons["plan.startRoutine"]
+        XCTAssertTrue(start.waitForExistence(timeout: 20))
+        start.tap()
     }
 }
 

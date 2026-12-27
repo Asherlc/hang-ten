@@ -48,6 +48,27 @@ final class RootViewSessionPersistenceCoordinator {
 	}
 }
 
+@MainActor
+private enum WorkoutRecoveryLaunchBehavior {
+	static func shouldRestore(environment: [String: String]) -> Bool {
+		#if DEBUG
+		let hasReviewFlag = environment.keys.contains { $0.hasPrefix("HANGTEN_REVIEW_") }
+		guard hasReviewFlag else { return true }
+		return environment["HANGTEN_REVIEW_RECOVERY"] == "1"
+		#else
+		return true
+		#endif
+	}
+
+	static func shouldResetOwnedCheckpointOnLaunch(environment: [String: String]) -> Bool {
+		#if DEBUG
+		environment["HANGTEN_REVIEW_RESET_RECOVERY"] == "1"
+		#else
+		return false
+		#endif
+	}
+}
+
 enum RootTab: Hashable, CaseIterable {
     case train
     case plans
@@ -70,6 +91,11 @@ enum RootTab: Hashable, CaseIterable {
 }
 
 struct RootView: View {
+    private struct MissingRecoveryContext: Identifiable {
+        let id: UUID
+        let boardName: String
+    }
+
     @EnvironmentObject private var store: AppStore
     @StateObject private var workoutAudioCoach = WorkoutAudioCoach()
     @StateObject private var deepLinkManager = DeepLinkManager()
@@ -77,6 +103,11 @@ struct RootView: View {
     @State private var selectedTab = RootTab.initial(
         environment: ProcessInfo.processInfo.environment
     )
+    @State private var recoveryCheckpoint: WorkoutCheckpoint?
+    @State private var recoveryGuidedBoard: BoardRevision?
+    @State private var missingRecovery: MissingRecoveryContext?
+    @State private var recoveryErrorMessage: String?
+    @State private var didLoadRecoveryCheckpoint = false
 
     var body: some View {
 		TabView(selection: $selectedTab) {
@@ -97,16 +128,44 @@ struct RootView: View {
 		.tint(selectedTab == .plans ? .workoutBrowserAccent : .hangGreenDark)
 		.environmentObject(workoutAudioCoach)
 		.environmentObject(deepLinkManager)
-        .task { await WorkoutLiveActivityController.endPreviousLaunchActivities() }
+        .task {
+            await WorkoutLiveActivityController.endPreviousLaunchActivities()
+            loadRecoveryCheckpointIfNeeded()
+        }
 		.onChange(of: countdownSound) { _, sound in
 			workoutAudioCoach.setCountdownSound(sound)
 		}
 		.onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-			RootViewSessionPersistenceCoordinator(application: UIApplication.shared).flush(store: store)
+			flushForBackground()
 		}
 		.onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
-			store.flushSessionPersistenceSynchronously()
+			flushForTermination()
 		}
+        .fullScreenCover(item: $recoveryCheckpoint, onDismiss: clearRecoveryPresentationState) { checkpoint in
+            recoveryContent(for: checkpoint)
+        }
+        .alert(
+            "Workout can’t be restored",
+            isPresented: Binding(
+                get: { missingRecovery != nil },
+                set: { if !$0 { missingRecovery = nil } }
+            ),
+            presenting: missingRecovery
+        ) { context in
+            Button("Discard workout", role: .destructive) {
+                discardMissingBoardRecovery(checkpointID: context.id)
+            }
+        } message: { context in
+            Text("The saved board “\(context.boardName)” isn’t available on this device. Discard the interrupted workout to continue.")
+        }
+        .alert("Couldn’t restore workout", isPresented: Binding(
+            get: { recoveryErrorMessage != nil },
+            set: { if !$0 { recoveryErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(recoveryErrorMessage ?? "Try again later.")
+        }
         .onAppear {
             #if DEBUG
             let environment = ProcessInfo.processInfo.environment
@@ -139,5 +198,113 @@ struct RootView: View {
                 selectedTab = .train
             }
         }
+    }
+
+    @ViewBuilder
+    private func recoveryContent(for checkpoint: WorkoutCheckpoint) -> some View {
+        switch checkpoint {
+        case .guided(let snapshot):
+            if let board = recoveryGuidedBoard {
+                NavigationStack {
+                    WorkoutView(recovering: snapshot, board: board)
+                }
+                .environmentObject(store)
+                .environmentObject(workoutAudioCoach)
+            } else {
+                Color.hangBackground
+            }
+        case .freeform(let workout, let summary):
+            FreeformWorkoutView(
+                isPresented: recoveryBinding(for: checkpoint),
+                recovering: workout,
+                summary: summary
+            )
+            .environmentObject(store)
+        }
+    }
+
+    private func recoveryBinding(for checkpoint: WorkoutCheckpoint) -> Binding<Bool> {
+        Binding(
+            get: { recoveryCheckpoint?.id == checkpoint.id },
+            set: { isPresented in
+                if !isPresented, recoveryCheckpoint?.id == checkpoint.id {
+                    recoveryCheckpoint = nil
+                }
+            }
+        )
+    }
+
+    private func loadRecoveryCheckpointIfNeeded() {
+        guard !didLoadRecoveryCheckpoint else { return }
+        didLoadRecoveryCheckpoint = true
+
+        let environment = ProcessInfo.processInfo.environment
+
+        #if DEBUG
+        if WorkoutRecoveryLaunchBehavior.shouldResetOwnedCheckpointOnLaunch(environment: environment) {
+            do {
+                if let checkpoint = try WorkoutCheckpointStore.shared.load() {
+                    try WorkoutCheckpointStore.shared.clear(id: checkpoint.id)
+                }
+            } catch {
+                recoveryErrorMessage = "Couldn’t clear the test recovery checkpoint. \(error.localizedDescription)"
+            }
+            return
+        }
+        #endif
+
+        guard WorkoutRecoveryLaunchBehavior.shouldRestore(environment: environment) else { return }
+
+        let checkpoint: WorkoutCheckpoint?
+        do {
+            checkpoint = try WorkoutCheckpointStore.shared.load()
+        } catch {
+            recoveryErrorMessage = "Couldn’t load the interrupted workout. \(error.localizedDescription)"
+            return
+        }
+
+        guard let checkpoint else { return }
+
+        switch checkpoint {
+        case .guided(let snapshot):
+            guard let board = BoardCatalog.all.first(where: { $0.id == snapshot.boardID }) else {
+                missingRecovery = MissingRecoveryContext(
+                    id: checkpoint.id,
+                    boardName: snapshot.boardID
+                )
+                recoveryGuidedBoard = nil
+                recoveryCheckpoint = nil
+                return
+            }
+            recoveryGuidedBoard = board
+            recoveryCheckpoint = checkpoint
+        case .freeform:
+            recoveryGuidedBoard = nil
+            recoveryCheckpoint = checkpoint
+        }
+    }
+
+    private func clearRecoveryPresentationState() {
+        recoveryCheckpoint = nil
+        recoveryGuidedBoard = nil
+    }
+
+    private func discardMissingBoardRecovery(checkpointID: UUID) {
+        do {
+            try WorkoutCheckpointStore.shared.clear(id: checkpointID)
+            missingRecovery = nil
+        } catch {
+            recoveryErrorMessage = "Couldn’t discard the interrupted workout. \(error.localizedDescription)"
+        }
+    }
+
+    private func flushForBackground() {
+        RootViewSessionPersistenceCoordinator(application: UIApplication.shared).flush(store: store)
+        WorkoutCheckpointStore.shared.flush()
+    }
+
+    private func flushForTermination() {
+        store.flushSessionPersistenceSynchronously()
+        WorkoutCheckpointStore.shared.flush()
     }
 }
