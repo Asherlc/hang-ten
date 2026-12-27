@@ -36,7 +36,7 @@ struct FreeformWorkoutView: View {
     }
 
     private var canResume: Bool {
-        service.state == .streaming && !service.isTaring &&
+        service.isMeasurementEligibleForBoundSession &&
             workout.canResume(
                 deviceID: service.connectedDeviceID?.uuidString,
                 profile: service.connectedProfile ?? settings.forceSensorProfile
@@ -122,7 +122,10 @@ struct FreeformWorkoutView: View {
             .environmentObject(store)
         }
         .onReceive(service.timedMeasurementUpdates) { sample in
-            guard workout.state == .active || (canResume && !streamRestartedWhilePaused) else { return }
+            guard workout.state == .active || (canResume && !streamRestartedWhilePaused),
+                  service.isMeasurementEligibleForBoundSession,
+                  !service.isTaring,
+                  sample.receivedAtUptime >= startUptime else { return }
             let now = WorkoutClock.monotonicTime
             guard sample.receivedAtUptime <= now else { return }
             let sampleElapsed = workout.state == .active
@@ -154,6 +157,7 @@ struct FreeformWorkoutView: View {
             guard phase != .active else { return }
             pauseForInterruption()
         }
+        .onDisappear { service.clearSessionBinding() }
         // Observe the publisher directly: a rapid streaming -> disconnected ->
         // streaming transition can coalesce away an `onChange` observation.
         // Track loss while paused too, so only a real stream restart resets the
@@ -268,16 +272,36 @@ struct FreeformWorkoutView: View {
                             .foregroundStyle(Color.hangMuted)
                             .accessibilityIdentifier("freeform.paused.disconnected")
                         MotherboardCard(service: service, settings: settings)
-                    } else if !canResume {
+                    } else if !workout.canResume(
+                        deviceID: service.connectedDeviceID?.uuidString,
+                        profile: service.connectedProfile ?? settings.forceSensorProfile
+                    ) {
                         Text("A different scale is connected. This session keeps the original scale's data — finish now to save those efforts, then start a new session.")
                             .font(.system(.footnote, design: .rounded, weight: .medium))
                             .foregroundStyle(Color.hangMuted)
                             .accessibilityIdentifier("freeform.paused.differentScale")
                     } else {
-                        Text("Paused — no time is counted while paused. Resume when you are ready.")
-                            .font(.system(.footnote, design: .rounded, weight: .medium))
-                            .foregroundStyle(Color.hangMuted)
-                            .accessibilityIdentifier("freeform.paused.user")
+                        if service.requiresSoftwareTare {
+                            Text("Sensor reconnected. Zero the scale before resuming so stale samples are not counted.")
+                                .font(.system(.footnote, design: .rounded, weight: .medium))
+                                .foregroundStyle(Color.hangMuted)
+                                .accessibilityIdentifier("freeform.paused.retareRequired")
+                            Button {
+                                service.tare()
+                            } label: {
+                                Text(service.isTaring ? "Taring \(service.tareSamplesCollected)/\(service.tareSampleTarget)…" : "Zero scale")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.hangGreenDark)
+                            .disabled(service.state != .streaming || service.isTaring)
+                            .accessibilityIdentifier("freeform.retare")
+                        } else {
+                            Text("Paused — no time is counted while paused. Resume when you are ready.")
+                                .font(.system(.footnote, design: .rounded, weight: .medium))
+                                .foregroundStyle(Color.hangMuted)
+                                .accessibilityIdentifier("freeform.paused.user")
+                        }
                     }
                 }
 
@@ -380,7 +404,9 @@ struct FreeformWorkoutView: View {
     private func start() {
         guard let depth = resolvedDepth, canStart else { return }
         let startedAt = Date()
-        let connectedProfile = service.connectedProfile ?? settings.forceSensorProfile
+        guard let deviceID = service.connectedDeviceID,
+              let connectedProfile = service.connectedProfile else { return }
+        service.bindSession(deviceID: deviceID, profile: connectedProfile)
         workout = FreeformWorkout(
             configuration: MotherboardDetectionConfiguration(
                 thresholdKGF: settings.thresholdKGF
@@ -392,7 +418,7 @@ struct FreeformWorkoutView: View {
         workout.start(
             depthMM: depth,
             startDate: startedAt,
-            sensorIdentifier: service.connectedDeviceID?.uuidString,
+            sensorIdentifier: deviceID.uuidString,
             sensorBatteryValue: service.batteryValue,
             forceSensorProfile: connectedProfile,
             latestSampleNumber: service.latestMeasurement?.sampleNumber

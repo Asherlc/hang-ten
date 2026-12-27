@@ -95,14 +95,17 @@ enum ForceSensorSourceUnit: String, CaseIterable, Codable {
 struct ForceSensorSample: Equatable {
     let kilogramsForce: Double
     let receivedAt: Date
+    /// Device-relative microseconds when provided by the sensor protocol.
+    let deviceTimestampMicroseconds: UInt32?
 
-    init?(value: Double, unit: ForceSensorSourceUnit, receivedAt: Date) {
+    init?(value: Double, unit: ForceSensorSourceUnit, receivedAt: Date, deviceTimestampMicroseconds: UInt32? = nil) {
         guard value.isFinite, value >= 0 else { return nil }
         let kilogramsForce = unit.kilogramsForce(from: value)
         guard kilogramsForce.isFinite, kilogramsForce >= 0 else { return nil }
 
         self.kilogramsForce = kilogramsForce
         self.receivedAt = receivedAt
+        self.deviceTimestampMicroseconds = deviceTimestampMicroseconds
     }
 }
 

@@ -4891,6 +4891,34 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
 }
 
 final class WorkoutSessionStateTests: XCTestCase {
+    func testAutomaticOverrunCorrectionStopsAtNaturalEndOnlyForAutomaticFinalize() {
+        let corrected = WorkoutSessionAutomaticOverrun.correctedEndUptime(
+            at: 145, activeStartUptime: 100, pausedElapsed: 5,
+            elapsedLimit: 40, planDuration: 40, isAutomaticFinalize: true
+        )
+        XCTAssertEqual(corrected, 135, accuracy: 0.000_1)
+    }
+
+    func testAutomaticOverrunCorrectionPreservesManualEndsAndBarriers() {
+        let arguments: (TimeInterval, TimeInterval?, TimeInterval, TimeInterval, TimeInterval, Bool) =
+            (145, 100, 5, 40, 40, false)
+        XCTAssertEqual(
+            WorkoutSessionAutomaticOverrun.correctedEndUptime(
+                at: arguments.0, activeStartUptime: arguments.1, pausedElapsed: arguments.2,
+                elapsedLimit: arguments.3, planDuration: arguments.4,
+                isAutomaticFinalize: arguments.5
+            ),
+            145
+        )
+        XCTAssertEqual(
+            WorkoutSessionAutomaticOverrun.correctedEndUptime(
+                at: 145, activeStartUptime: 100, pausedElapsed: 5,
+                elapsedLimit: 35, planDuration: 40, isAutomaticFinalize: true
+            ),
+            145
+        )
+    }
+
     private let steps: [WorkoutStep] = [
         WorkoutStep(
             id: "first",

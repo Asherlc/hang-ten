@@ -98,6 +98,10 @@ struct WorkoutView: View {
 	    @State private var sessionSteps: [WorkoutStep]?
 	    @State private var taskCursor = WorkoutTaskCursor()
 	    @State private var bothHandsResolvable = true
+	    /// Original sensor identity captured when the guided session starts
+	    /// binding to it; kept for recording even if the device disconnects.
+	    @State private var originalDeviceID: UUID?
+	    @State private var originalProfile: ForceSensorProfile?
 
     private var board: BoardRevision {
         store.board(for: plan)
@@ -508,16 +512,32 @@ struct WorkoutView: View {
 				requestCountdownStart(pendingCountdownStart)
 			}
 		}
-		.onReceive(motherboardBluetoothService.$latestMeasurement.compactMap { $0 }) { measurement in
-			let monotonicTime = WorkoutClock.continuousTime
+		.onReceive(motherboardBluetoothService.timedMeasurementUpdates) { sample in
 			guard scenePhase == .active,
                   sessionState.activeStartUptime != nil, isScaleTrackingReady else { return }
-			consume(measurement, at: monotonicTime)
-			capture(measurement, at: monotonicTime)
+			let continuousNow = WorkoutClock.continuousTime
+			let monotonicNow = WorkoutClock.monotonicTime
+			guard let activeStart = sessionState.activeStartUptime else { return }
+			let sampleContinuous = WorkoutSessionPolicy.projectedContinuousSampleTime(
+				continuousNow: continuousNow,
+				monotonicNow: monotonicNow,
+				sampleUptime: sample.receivedAtUptime
+			)
+			guard WorkoutSessionPolicy.isProjectedSampleEligible(
+				sampleContinuous: sampleContinuous,
+				continuousNow: continuousNow,
+				activeStartUptime: activeStart
+			),
+				sessionState.isMeasurementEligible(sampleContinuous: sampleContinuous),
+				motherboardBluetoothService.isMeasurementEligibleForBoundSession,
+				!motherboardBluetoothService.isTaring else { return }
+			let projectedElapsed = currentElapsed(at: sampleContinuous)
+			sessionState.markMeasurementAccepted(at: sampleContinuous)
+			consume(sample.measurement, at: sampleContinuous, projectedElapsed: projectedElapsed)
+			capture(sample.measurement, at: sampleContinuous)
 		}
-		.onChange(of: motherboardBluetoothService.state) { previousState, state in
+		.onReceive(motherboardBluetoothService.$state) { state in
 			guard isScaleTrackingReady,
-			      previousState == .streaming,
 			      state != .streaming else { return }
 			interruptRecorderForSensorLoss()
 		}
@@ -528,6 +548,7 @@ struct WorkoutView: View {
 			countdownArmTask = nil
 			pendingCountdownStart = nil
 			interruptRecorderIfNeeded()
+			clearSensorSessionBinding()
 			finalizeAllStopwatches(at: WorkoutClock.continuousTime)
 			UIApplication.shared.isIdleTimerDisabled = false
 			audioCoach.stop()
@@ -1387,6 +1408,10 @@ struct WorkoutView: View {
 	}
 
     private func toggleRunning() {
+		if initialWeight.source == .sensor,
+		   sessionState.activeStartUptime == nil {
+			bindOriginalSensorSessionIfNeeded()
+		}
 		if sessionState.activeStartUptime == nil,
 		   WorkoutSessionPolicy.isFirstStart(routineStartedAt: sessionState.routineStartedAt),
 		   planNeedsHandChoice,
@@ -1605,8 +1630,13 @@ struct WorkoutView: View {
 
 	private func meter(step: WorkoutStep) -> some View {
 		MotherboardMeterView(
-			measurement: motherboardBluetoothService.latestMeasurement,
-			measurementUpdates: motherboardBluetoothService.$latestMeasurement.dropFirst().eraseToAnyPublisher(),
+			measurement: motherboardBluetoothService.isMeasurementEligibleForBoundSession
+				&& !motherboardBluetoothService.isTaring
+				? motherboardBluetoothService.latestMeasurement : nil,
+			measurementUpdates: motherboardBluetoothService.timedMeasurementUpdates
+				.filter { _ in motherboardBluetoothService.isMeasurementEligibleForBoundSession && !motherboardBluetoothService.isTaring }
+				.map { Optional($0.measurement) }
+				.eraseToAnyPublisher(),
 			peakLoadKGF: recorder.currentStepID == step.id ? recorder.currentPeakLoadKGF : nil,
 			actualLoadedTime: recorder.currentStepID == step.id ? recorder.currentLoadedDuration : 0,
 			plannedActiveDuration: step.activeDuration,
@@ -1615,42 +1645,51 @@ struct WorkoutView: View {
 			state: motherboardBluetoothService.state,
 			thresholdKGF: motherboardSettingsStore.thresholdKGF
 		)
+		.overlay(alignment: .bottom) {
+			if motherboardBluetoothService.requiresSoftwareTare,
+			   motherboardBluetoothService.state == .streaming,
+			   motherboardBluetoothService.connectedDeviceID == originalDeviceID,
+			   motherboardBluetoothService.connectedProfile == originalProfile {
+				Button(motherboardBluetoothService.isTaring ? "Taring scale…" : "Zero scale") {
+					motherboardBluetoothService.tare()
+				}
+				.buttonStyle(.borderedProminent)
+				.disabled(motherboardBluetoothService.isTaring)
+				.accessibilityIdentifier("workout.sensor.zeroScale")
+				.padding(.bottom, 8)
+			}
+		}
 	}
 
-	private func consume(_ measurement: MotherboardMeasurement, at monotonicTime: TimeInterval) {
-		guard isScaleTrackingReady else { return }
-		guard sessionState.activeStartUptime != nil,
-			  countdownRemaining(at: monotonicTime) == 0,
-              WorkoutSessionPolicy.isMeasurementEligible(
+	private func consume(_ measurement: MotherboardMeasurement, at sampleContinuous: TimeInterval, projectedElapsed: TimeInterval) {
+		guard countdownRemaining(at: sampleContinuous) == 0,
+			  WorkoutSessionPolicy.isMeasurementEligible(
 				routineStartedAt: sessionState.routineStartedAt,
               measurementTimestamp: measurement.timestamp
               ) else { return }
 
-		let elapsed = currentElapsed(at: monotonicTime)
-		guard elapsed < sessionDuration else { return }
-		let currentStep = step(at: elapsed)
+		guard projectedElapsed < sessionDuration else { return }
+		let currentStep = step(at: projectedElapsed)
 		guard !currentStep.isRestStep, !currentStep.isGeneralActivity,
-			  !isRestInterval(step: currentStep, stepElapsed: elapsedInStep(at: elapsed)) else { return }
+			  !isRestInterval(step: currentStep, stepElapsed: elapsedInStep(at: projectedElapsed)) else { return }
 
 		recorder.consume(
 			measurement,
 			stepID: currentStep.id,
 			plannedActiveDuration: currentStep.activeDuration,
-			workoutElapsed: elapsed,
-			stepStartElapsed: stepStartElapsed(at: elapsed),
+			workoutElapsed: projectedElapsed,
+			stepStartElapsed: stepStartElapsed(at: projectedElapsed),
 			isActive: true
 		)
 	}
 
-	private func capture(_ measurement: MotherboardMeasurement, at monotonicTime: TimeInterval) {
-		guard isScaleTrackingReady else { return }
-		guard sessionState.activeStartUptime != nil,
-			  motherboardBluetoothService.connectedProfile == .motherboard else { return }
+	private func capture(_ measurement: MotherboardMeasurement, at sampleContinuous: TimeInterval) {
+		guard motherboardBluetoothService.connectedProfile == .motherboard else { return }
 		motherboardMeasurementCollector.capture(
 			measurement,
 			startedAt: sessionState.routineStartedAt,
-			countdownRemaining: countdownRemaining(at: monotonicTime),
-			workoutElapsed: currentElapsed(at: monotonicTime),
+			countdownRemaining: countdownRemaining(at: sampleContinuous),
+			workoutElapsed: currentElapsed(at: sampleContinuous),
 			planDuration: sessionDuration
 		)
 	}
@@ -1664,13 +1703,21 @@ struct WorkoutView: View {
 		guard !didComplete else { return }
 		activityProgress.capture(sessionState, planDuration: sessionDuration, at: monotonicTime)
 		didComplete = true
-        completedStopwatchDurations = WorkoutStopwatchLifecycle.finalizeAndSnapshotStopwatches(
-            at: monotonicTime,
-            in: &stopwatches
-        )
-        completedRecordingElapsed = elapsed
+		let correctedMonotonicTime = WorkoutSessionAutomaticOverrun.correctedEndUptime(
+			at: monotonicTime,
+			activeStartUptime: sessionState.activeStartUptime,
+			pausedElapsed: sessionState.pausedElapsed,
+			elapsedLimit: sessionState.elapsedLimit(planDuration: sessionDuration),
+			planDuration: sessionDuration,
+			isAutomaticFinalize: elapsed == nil
+		)
+		let recordingElapsed = elapsed ?? currentElapsed(at: correctedMonotonicTime)
+		completedStopwatchDurations = WorkoutStopwatchLifecycle.finalizeAndSnapshotStopwatches(
+			at: correctedMonotonicTime,
+			in: &stopwatches
+		)
+		completedRecordingElapsed = recordingElapsed
         completedActivityIntervals = activityProgress.intervals
-        let recordingElapsed = elapsed ?? currentElapsed(at: monotonicTime)
         var stepStart: TimeInterval = 0
         let recordingSteps = activeSteps.filter { step in
             defer { stepStart += step.timelineDuration }
@@ -1724,7 +1771,7 @@ struct WorkoutView: View {
 		let startDate = sessionState.routineStartedAt ?? recordedAt.addingTimeInterval(-recordingElapsed)
 		let endDate = WorkoutSessionPolicy.completedWorkoutInterval(
 			sessionStartedAt: startDate,
-			recordedAt: recordedAt
+			recordedAt: recordedAt.addingTimeInterval(correctedMonotonicTime - monotonicTime)
 		).end
 		let session = WorkoutSessionRecord(
 			id: UUID(),
@@ -1733,13 +1780,13 @@ struct WorkoutView: View {
 			recordedAt: recordedAt,
 			startDate: startDate,
 			endDate: endDate,
-			motherboardIdentifier: initialWeight.source == .sensor ? motherboardBluetoothService.connectedDeviceID?.uuidString : nil,
+			motherboardIdentifier: initialWeight.source == .sensor ? originalDeviceID?.uuidString : nil,
 			batteryValue: initialWeight.source == .sensor ? motherboardBluetoothService.batteryValue : nil,
 			steps: steps,
 			stepTitles: recordingSteps.map(\.title),
 			forceSensorProfile: WorkoutSessionPolicy.recordedForceSensorProfile(
 				source: initialWeight.source,
-				connectedProfile: motherboardBluetoothService.connectedProfile,
+				connectedProfile: originalProfile,
 				configuredProfile: motherboardSettingsStore.forceSensorProfile
 			),
 			bodyweightKGF: initialWeight.source == .sensor ? bodyweightKGF : nil,
@@ -1758,9 +1805,30 @@ struct WorkoutView: View {
 
 	private func configureRecorder() {
 		guard sessionState.activeStartUptime == nil, sessionState.pausedElapsed == 0, !didComplete else { return }
+		let profile = originalProfile
+			?? motherboardBluetoothService.connectedProfile
+			?? motherboardSettingsStore.forceSensorProfile
 		recorder = MotherboardWorkoutRecorder(configuration: .init(
 			thresholdKGF: motherboardSettingsStore.thresholdKGF
-		))
+		), streamGapTimeout: FreeformWorkout.recordingGapTimeout(for: profile))
+	}
+
+	/// Binds guided ingestion to the original sensor when a session is
+	/// starting on an already-connected device. The original identity is
+	/// preserved in @State even if the device later disconnects.
+	private func bindOriginalSensorSessionIfNeeded() {
+		guard originalDeviceID == nil,
+			  let deviceID = motherboardBluetoothService.connectedDeviceID,
+			  let profile = motherboardBluetoothService.connectedProfile else { return }
+		originalDeviceID = deviceID
+		originalProfile = profile
+		motherboardBluetoothService.bindSession(deviceID: deviceID, profile: profile)
+		configureRecorder()
+	}
+
+	/// Clears the service session binding; the view teardown path.
+	private func clearSensorSessionBinding() {
+		motherboardBluetoothService.clearSessionBinding()
 	}
 
 	private var needsWorkoutPreparation: Bool {
@@ -1811,7 +1879,8 @@ struct WorkoutView: View {
 
 	private func interruptRecorderForSensorLoss() {
 		guard isScaleTrackingReady else { return }
-		let monotonicTime = WorkoutClock.continuousTime
+		let monotonicTime = sessionState.lastAcceptedMeasurementUptime ?? WorkoutClock.continuousTime
+		sessionState.resetMeasurementAcceptance(after: monotonicTime)
 		guard sessionState.activeStartUptime != nil,
 			  countdownRemaining(at: monotonicTime) == 0,
 			  !didComplete else { return }

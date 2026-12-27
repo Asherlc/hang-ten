@@ -79,6 +79,12 @@ final class MotherboardBluetoothService: ObservableObject {
         let receivedAtUptime: TimeInterval
     }
 
+    struct SessionBinding: Equatable {
+        let deviceID: UUID
+        let profile: ForceSensorProfile
+        let connectionGeneration: Int
+    }
+
     @Published private(set) var state: MotherboardConnectionState = .idle
     @Published private(set) var latestMeasurement: MotherboardMeasurement?
     @Published private(set) var batteryValue: UInt16?
@@ -92,6 +98,9 @@ final class MotherboardBluetoothService: ObservableObject {
     @Published private(set) var isMeasuringBodyweight = false
     @Published private(set) var bodyweightMeasurementStartedAt: Date?
     @Published private(set) var bodyweightSampleCount = 0
+    @Published private(set) var connectionGeneration = 0
+    @Published private(set) var requiresSoftwareTare = false
+    @Published private(set) var sessionBinding: SessionBinding?
 
     private let timedMeasurements = PassthroughSubject<TimedMeasurement, Never>()
     var timedMeasurementUpdates: AnyPublisher<TimedMeasurement, Never> {
@@ -121,6 +130,9 @@ final class MotherboardBluetoothService: ObservableObject {
     private var requestedProfile: ForceSensorProfile = .motherboard
     private var activeProfile: ForceSensorProfile?
     private var nextForceSensorSampleNumber: UInt16 = 0
+    private var lastAcceptedDeviceTimestampMicroseconds: UInt32?
+    private var lastPublishedMeasurementUptime: TimeInterval?
+    private var lastRawPacketSampleNumber: UInt16?
 
     private static let maximumBodyweightMeasurementDuration = TimeInterval(UInt64.max / 1_000_000_000)
     private static let maximumConsecutiveStreamingParserErrors = 3
@@ -165,6 +177,36 @@ final class MotherboardBluetoothService: ObservableObject {
         transport.startScan()
     }
 
+    /// Binds guided/Freeform ingestion to the original device/profile and
+    /// current connection generation. Subsequent notifications from a different
+    /// device/profile or stale generation are ignored.
+    func bindSession(deviceID: UUID, profile: ForceSensorProfile) {
+        sessionBinding = SessionBinding(deviceID: deviceID, profile: profile, connectionGeneration: connectionGeneration)
+    }
+
+    func clearSessionBinding() {
+        sessionBinding = nil
+        requiresSoftwareTare = false
+    }
+
+    /// After a reset/reconnect the original device must be retared by user
+    /// action before measurements count again. Never auto-tares under load.
+    func markSoftwareTareRequired() {
+        requiresSoftwareTare = true
+    }
+
+    var isMeasurementEligibleForBoundSession: Bool {
+        guard let sessionBinding,
+              let connectedDeviceID,
+              let connectedProfile,
+              state == .streaming,
+              !isTaring else { return false }
+        return sessionBinding.deviceID == connectedDeviceID
+            && sessionBinding.profile == connectedProfile
+            && sessionBinding.connectionGeneration == connectionGeneration
+            && !requiresSoftwareTare
+    }
+
     func disconnect() {
         wantsConnection = false
         reconnectAttempts = 0
@@ -199,7 +241,7 @@ final class MotherboardBluetoothService: ObservableObject {
         if let adapter = activeProfile.flatMap(ForceSensorAdapterRegistry.adapter(for:)),
            adapter.capabilities.contains(.hardwareTare) {
             transport.write(adapter.payload(for: .tare))
-            tareCompletionCount += 1
+            completeUserTare()
             return
         }
         tareAccumulatorKGF = Array(repeating: 0.0, count: 4)
@@ -357,6 +399,11 @@ final class MotherboardBluetoothService: ObservableObject {
 
             case .rawPacket(let packet, let timestamp):
                 guard state == .streaming else { continue }
+                if let previous = lastRawPacketSampleNumber {
+                    let delta = packet.sampleNumber &- previous
+                    guard delta > 0, delta < 0x8000 else { continue }
+                }
+                lastRawPacketSampleNumber = packet.sampleNumber
                 consecutiveStreamingParserErrors = 0
                 guard let calibration else { continue }
                 let measurement = MotherboardProtocol.decode(
@@ -449,16 +496,43 @@ final class MotherboardBluetoothService: ObservableObject {
     }
 
     private func publish(_ samples: [ForceSensorSample], receivedAtUptime: TimeInterval) {
+        var accepted: [(sample: ForceSensorSample, offsetFromNewest: TimeInterval)] = []
+        var newestOffset: TimeInterval = 0
+        var previousTimestamp = lastAcceptedDeviceTimestampMicroseconds
         for sample in samples {
+            if let timestamp = sample.deviceTimestampMicroseconds {
+                if let previousTimestamp {
+                    let delta = timestamp &- previousTimestamp
+                    guard delta > 0, delta < 0x8000_0000 else { continue }
+                    newestOffset += Double(delta) / 1_000_000
+                } else {
+                    newestOffset = 0
+                }
+                previousTimestamp = timestamp
+            } else {
+                newestOffset = 0
+            }
+            accepted.append((sample, newestOffset))
+        }
+
+        guard !accepted.isEmpty else { return }
+        lastAcceptedDeviceTimestampMicroseconds = previousTimestamp
+        let receiptDate = accepted.last?.sample.receivedAt ?? Date()
+        let newestAcceptedOffset = accepted.last?.offsetFromNewest ?? 0
+        for item in accepted {
+            let sample = item.sample
+            let sampleUptime = receivedAtUptime + (item.offsetFromNewest - newestAcceptedOffset)
+            if let lastPublishedMeasurementUptime, sampleUptime <= lastPublishedMeasurementUptime { continue }
+            lastPublishedMeasurementUptime = sampleUptime
             nextForceSensorSampleNumber &+= 1
             let measurement = MotherboardMeasurement(
-                timestamp: sample.receivedAt,
+                timestamp: receiptDate.addingTimeInterval(item.offsetFromNewest - newestAcceptedOffset),
                 sampleNumber: nextForceSensorSampleNumber,
                 batteryValue: 0,
                 sensorLoadsKGF: [],
                 aggregateLoadKGF: max(0, sample.kilogramsForce - aggregateTareKGF)
             )
-            publishMeasurement(measurement, receivedAtUptime: receivedAtUptime)
+            publishMeasurement(measurement, receivedAtUptime: sampleUptime)
             batteryValue = nil
             collectTareSample(measurement, untaredAggregateLoadKGF: sample.kilogramsForce)
             collectBodyweightSample(measurement)
@@ -530,6 +604,13 @@ final class MotherboardBluetoothService: ObservableObject {
         activeProfile = nil
         nextForceSensorSampleNumber = 0
         consecutiveStreamingParserErrors = 0
+        lastAcceptedDeviceTimestampMicroseconds = nil
+        lastPublishedMeasurementUptime = nil
+        lastRawPacketSampleNumber = nil
+        connectionGeneration += 1
+        // A reset/reconnect requires the original bound device to be retared
+        // by user action before measurements count again.
+        requiresSoftwareTare = sessionBinding != nil
     }
 
     private func collectTareSample(
@@ -555,7 +636,31 @@ final class MotherboardBluetoothService: ObservableObject {
             tareKGF = zip(tareKGF, average).map(+)
         }
         cancelTare()
+        completeUserTare()
+    }
+
+    /// User-initiated tare is the only path that clears a post-disconnect
+    /// retare requirement. When the bound original device is connected and
+    /// streaming, refresh the binding generation so stale pre-reset samples
+    /// cannot be accepted after the tare.
+    private func completeUserTare() {
         tareCompletionCount += 1
+        if sessionBinding == nil
+            || (connectedDeviceID == sessionBinding?.deviceID
+                && connectedProfile == sessionBinding?.profile
+                && state == .streaming) {
+            requiresSoftwareTare = false
+        }
+        if let sessionBinding,
+           connectedDeviceID == sessionBinding.deviceID,
+           connectedProfile == sessionBinding.profile,
+           state == .streaming {
+            self.sessionBinding = SessionBinding(
+                deviceID: sessionBinding.deviceID,
+                profile: sessionBinding.profile,
+                connectionGeneration: connectionGeneration
+            )
+        }
     }
 
     private func cancelTare() {

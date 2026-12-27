@@ -658,3 +658,20 @@ enum WorkoutStopwatchLifecycle {
         }
     }
 }
+
+enum WorkoutSessionAutomaticOverrun {
+    static func correctedEndUptime(
+        at now: TimeInterval,
+        activeStartUptime: TimeInterval?,
+        pausedElapsed: TimeInterval,
+        elapsedLimit: TimeInterval,
+        planDuration: TimeInterval,
+        isAutomaticFinalize: Bool
+    ) -> TimeInterval {
+        guard isAutomaticFinalize, elapsedLimit == planDuration,
+              let activeStartUptime else {
+            return now
+        }
+        return min(now, activeStartUptime - pausedElapsed + planDuration)
+    }
+}
