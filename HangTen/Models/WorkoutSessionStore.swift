@@ -58,7 +58,10 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
     private var loadResult: Result<Void, Error>?
     private var mustPreserveUnreadFiles = false
     private var unreadSessionIDs = Set<UUID>()
-    private var unknownDirectoryContents = false
+    // After an incomplete directory read, only files we decoded or created
+    // are safe to delete. An optimistic in-memory append can still fail.
+    private var knownSessionIDs: Set<UUID>?
+    private var unknownDirectoryContents: Bool { knownSessionIDs != nil }
     private var loadCompletions: [(Result<Void, Error>) -> Void] = []
 
     var sessions: [WorkoutSessionRecord] {
@@ -279,6 +282,7 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
                 do {
                     try data.write(to: fileURL(for: session.id),
                                    options: unknownDirectoryContents ? .withoutOverwriting : .atomic)
+                    knownSessionIDs?.insert(session.id)
                 } catch {
                     let nsError = error as NSError
                     if unknownDirectoryContents && session.id != requestedSessionID &&
@@ -288,8 +292,8 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
                     throw error
                 }
             }
-            if requestedSessionID == nil && !unknownDirectoryContents {
-                for id in idsToRemove.subtracting(retainedIDs) where !unreadSessionIDs.contains(id) {
+            if requestedSessionID == nil {
+                for id in idsToRemove.subtracting(retainedIDs) {
                     let url = fileURL(for: id)
                     do {
                         _ = try fileManager.attributesOfItem(atPath: url.path)
@@ -297,7 +301,11 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
                         if Self.isMissingFile(error) { continue }
                         throw error
                     }
+                    guard !unreadSessionIDs.contains(id), knownSessionIDs?.contains(id) ?? true else {
+                        throw PersistenceFailure(message: "Could not safely delete an unread workout session.")
+                    }
                     try fileManager.removeItem(at: url)
+                    knownSessionIDs?.remove(id)
                 }
             }
             guard !mustPreserveUnreadFiles else {
@@ -352,7 +360,7 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
         let loaded = Self.load(from: directory, decoder: decoder, fileManager: fileManager)
         mustPreserveUnreadFiles = loaded.unknownContents || !loaded.unreadIDs.isEmpty
         unreadSessionIDs = loaded.unreadIDs
-        unknownDirectoryContents = loaded.unknownContents
+        knownSessionIDs = loaded.unknownContents ? Set(loaded.sessions.map(\.id)) : nil
         setPersistenceError(cleanupError ?? loaded.errorDescription)
 
         var mergedSessions = loaded.sessions

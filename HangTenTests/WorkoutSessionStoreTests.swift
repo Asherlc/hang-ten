@@ -192,6 +192,10 @@ final class WorkoutSessionStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: readable).path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: corrupt).path))
         XCTAssertNotNil(store.persistenceError)
+        let reloaded = WorkoutSessionStore(defaults: defaults, directory: directory)
+        reloaded.flush()
+        XCTAssertTrue(reloaded.sessions.isEmpty)
+        XCTAssertNotNil(reloaded.persistenceError)
     }
 
     func testDirectoryListingFailureProtectsExistingFileButWritesNewID() throws {
@@ -216,6 +220,25 @@ final class WorkoutSessionStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
         XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: added).path))
         XCTAssertNotNil(store.persistenceError)
+
+        let protected = expectation(description: "failed append never authorizes deletion")
+        store.remove(prior) { result in
+            if case .success = result { XCTFail("Cannot delete an unknown file") }
+            protected.fulfill()
+        }
+        wait(for: [protected], timeout: asynchronousTimeout)
+        let removed = expectation(description: "newly written session can be deleted")
+        store.remove(added) { result in
+            if case .failure(let error) = result { XCTFail("Delete failed: \(error)") }
+            removed.fulfill()
+        }
+        wait(for: [removed], timeout: asynchronousTimeout)
+
+        let reloaded = WorkoutSessionStore(defaults: defaults, directory: directory)
+        reloaded.flush()
+        XCTAssertTrue(reloaded.sessions.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: added).path))
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
     }
 
     func testDirectoryAttributeFailureDoesNotTreatInaccessibleStoreAsEmpty() throws {
