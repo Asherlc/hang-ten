@@ -39,6 +39,30 @@ final class FreeWorkoutUITests: XCTestCase {
         let completion = app.buttons["freeWorkout.set.complete"]
         XCTAssertTrue(completion.waitForExistence(timeout: 10))
         tapVisibleControl(completion, in: app)
+
+        let invalidAlert = app.alerts["Can't finish yet"]
+        XCTAssertTrue(invalidAlert.waitForExistence(timeout: 10), "Blank pull-up reps should be rejected")
+        invalidAlert.buttons["OK"].tap()
+
+        let repsField = app.textFields.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "freeWorkout.set.reps.")
+        ).firstMatch
+        XCTAssertTrue(repsField.waitForExistence(timeout: 10))
+        tapVisibleControl(repsField, in: app, requireHittable: false)
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 5) {
+            tapVisibleControl(repsField, in: app, requireHittable: false)
+        }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        repsField.typeText("5")
+        let keyboardDone = app.buttons["freeWorkout.keyboard.done"]
+        if keyboardDone.exists {
+            tapVisibleControl(keyboardDone, in: app, requireHittable: false)
+        }
+
+        XCTAssertTrue(completion.waitForExistence(timeout: 10))
+        tapVisibleControl(completion, in: app)
+
         let skipRest = app.buttons["freeWorkout.rest.skip"]
         XCTAssertTrue(skipRest.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["freeWorkout.rest.dismiss"].exists)
@@ -62,12 +86,58 @@ final class FreeWorkoutUITests: XCTestCase {
         let app = launchResetFreeWorkout()
         openEmptyLog(in: app)
         addHangExercise(in: app)
+
+        // The added hang has no duration; enter a valid 10s duration before completing.
+        let duration = app.textFields.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "freeWorkout.set.duration.")
+        ).firstMatch
+        XCTAssertTrue(duration.waitForExistence(timeout: 10))
+        // The screen-coordinate helper validates visible bounds without asking
+        // XCTest for the invalid activation points seen in CI text-field snapshots.
+        tapVisibleControl(duration, in: app, requireHittable: false)
+        let keyboard = app.keyboards.firstMatch
+        // Allow one focus re-tap before injecting a single duration value.
+        if !keyboard.waitForExistence(timeout: 5) {
+            tapVisibleControl(duration, in: app, requireHittable: false)
+        }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5),
+                      "The duration field must show its keyboard before text entry")
+        duration.typeText("10")
+        // CI can retain a keyboard accessibility element after the onscreen
+        // keyboard has disappeared. Only tap the toolbar when its button exists.
+        let keyboardDone = app.buttons["freeWorkout.keyboard.done"]
+        if keyboardDone.exists {
+            tapVisibleControl(keyboardDone, in: app, requireHittable: false)
+        }
+        // Commit the formatted numeric field before querying its accessibility
+        // value. CI can display the complete draft while its focused snapshot
+        // still reports the previous value.
+        let enteredDuration = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "10"), object: duration
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [enteredDuration], timeout: 10), .completed,
+                       "The committed duration must be 10 seconds")
+
         // Complete with the checkbox; starting and logging a timed set are distinct actions.
         completeFocusedSet(in: app)
 
         XCTAssertTrue(
             anyElement(app, "freeWorkout.restBar").waitForExistence(timeout: 15),
             "Rest bar should appear after completing a set"
+        )
+
+        // Rest persists through Close then Resume before finishing.
+        let close = app.buttons["freeWorkout.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        tapVisibleControl(close, in: app, requireHittable: false, timeout: 30)
+
+        let resume = app.buttons["freeWorkout.resume"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 8), "Active log should surface Resume after Close.")
+        tapVisibleButton(resume, in: app, timeout: 10)
+        XCTAssertTrue(anyElement(app, "freeWorkout.log").waitForExistence(timeout: 10))
+        XCTAssertTrue(
+            anyElement(app, "freeWorkout.restBar").waitForExistence(timeout: 15),
+            "Rest must persist through Close and Resume"
         )
 
         finishWorkoutSkippingTemplate(in: app)

@@ -34,12 +34,24 @@ struct FreeWorkoutGuidedHangCountdown: Equatable {
     /// Resolves a set duration, falling back to `defaultDuration`.
     static func resolvedDuration(_ duration: TimeInterval?) -> TimeInterval {
         let value = duration ?? defaultDuration
-        return max(1, value)
+        guard value.isFinite else { return defaultDuration }
+        return min(max(1, value), 86_400)
+    }
+
+    static func normalizedPullUpDuration(_ duration: TimeInterval?) -> TimeInterval? {
+        guard let duration else { return nil }
+        guard duration.isFinite, duration > 0 else { return nil }
+        return min(duration, 86_400)
+    }
+
+    static func isValidDurationInput(_ duration: TimeInterval?) -> Bool {
+        guard let duration else { return false }
+        return duration.isFinite && duration > 0 && duration <= 86_400
     }
 
     /// Starts a hang countdown of `duration` seconds from `now`.
     mutating func start(duration: TimeInterval, at now: Date = Date()) {
-        let clamped = max(1, duration)
+        let clamped = duration.isFinite ? min(max(1, duration), 86_400) : 1
         plannedDuration = clamped
         phase = .running(endsAt: now.addingTimeInterval(clamped))
     }
@@ -61,11 +73,21 @@ struct FreeWorkoutGuidedHangCountdown: Equatable {
         return max(0, plannedDuration - remaining(at: now))
     }
 
-    mutating func tick(at now: Date) {
-        guard case let .running(endsAt) = phase else { return }
+    /// Captures the scheduled end before a tick would discard it.
+    var scheduledEndsAt: Date? {
+        if case let .running(endsAt) = phase { return endsAt }
+        return nil
+    }
+
+    /// Returns the completion anchor date when the countdown completed on this tick.
+    @discardableResult
+    mutating func tick(at now: Date) -> Date? {
+        guard case let .running(endsAt) = phase else { return nil }
         if endsAt.timeIntervalSince(now) <= 0 {
             phase = .completed
+            return endsAt
         }
+        return nil
     }
 
     mutating func pause(at now: Date = Date()) {

@@ -163,19 +163,44 @@ struct FreeWorkoutStartSheet: View {
 
     private func startFromLatest() {
         guard let latest else { return }
-        var log = latest.uncheckedClone()
-        log.boardID = store.selectedBoard.id
+        let log = Self.resolvedClone(from: latest, selectedBoardID: store.selectedBoard.id)
         ActiveFreeWorkoutStore.save(log)
         activeLog = log
         path = [.session]
     }
 
     private func startFromTemplate(_ template: FreeWorkoutTemplate) {
-        var log = template.log.uncheckedClone()
-        log.boardID = store.selectedBoard.id
+        let log = Self.resolvedClone(from: template.log, selectedBoardID: store.selectedBoard.id)
         ActiveFreeWorkoutStore.save(log)
         activeLog = log
         path = [.session]
+    }
+
+    static func resolvedClone(from source: FreeWorkoutLog, selectedBoardID: String) -> FreeWorkoutLog {
+        var log = source.uncheckedClone()
+        let sourceBoardID = source.boardID
+        let hasExactHolds = source.exercises.contains { exercise in
+            if case .exact = exercise.holdSelection { return true }
+            return false
+        }
+
+        // Exact holds are board-specific. Keep the original board and contacts so
+        // resume/start can resolve them strictly; never invent a generic/jug fallback.
+        if hasExactHolds {
+            if let sourceBoardID {
+                log.boardID = sourceBoardID
+            }
+            return log
+        }
+
+        // Generic-only clones can move to the currently selected board.
+        log.boardID = sourceBoardID ?? selectedBoardID
+        if sourceBoardID == nil {
+            log.boardID = selectedBoardID
+        } else if sourceBoardID != selectedBoardID {
+            log.boardID = selectedBoardID
+        }
+        return log
     }
 
     private func resumeSubtitle(for log: FreeWorkoutLog) -> String {

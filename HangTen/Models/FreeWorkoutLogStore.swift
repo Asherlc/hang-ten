@@ -76,10 +76,20 @@ enum FreeWorkoutHistoryStore {
 
     /// Prepends `log` so `latest` / `load().first` is the most recently finished workout.
     static func append(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) {
+        _ = appendIfMissing(log, defaults: defaults)
+    }
+
+    /// Appends once per log ID. Returns true when the log is already present or was saved.
+    @discardableResult
+    static func appendIfMissing(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) -> Bool {
         var logs = load(defaults: defaults)
+        if logs.contains(where: { $0.id == log.id }) {
+            return true
+        }
         logs.insert(log, at: 0)
-        guard let data = try? JSONEncoder().encode(logs) else { return }
+        guard let data = try? JSONEncoder().encode(logs) else { return false }
         defaults.set(data, forKey: key)
+        return true
     }
 
     static func latest(defaults: UserDefaults = .standard) -> FreeWorkoutLog? {

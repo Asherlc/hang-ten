@@ -135,17 +135,21 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
     var startedAt: Date
     var boardID: String?
     var exercises: [FreeExercise]
+    /// Absolute rest deadline for the active session; not part of templates/history semantics.
+    var restEndsAt: Date?
 
     init(
         id: UUID = UUID(),
         startedAt: Date = Date(),
         boardID: String? = nil,
-        exercises: [FreeExercise] = []
+        exercises: [FreeExercise] = [],
+        restEndsAt: Date? = nil
     ) {
         self.id = id
         self.startedAt = startedAt
         self.boardID = boardID
         self.exercises = exercises
+        self.restEndsAt = restEndsAt
     }
 
     // MARK: - Exercise mutations
@@ -211,6 +215,14 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
         exercises[exerciseIndex].sets[setIndex].tag = tag
     }
 
+    func exercise(id: UUID) -> FreeExercise? {
+        exercises.first(where: { $0.id == id })
+    }
+
+    func set(exerciseID: UUID, setID: UUID) -> FreeSet? {
+        exercise(id: exerciseID)?.sets.first(where: { $0.id == setID })
+    }
+
     mutating func completeSet(
         exerciseID: UUID,
         setID: UUID,
@@ -260,8 +272,23 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
                         )
                     }
                 )
-            }
+            },
+            restEndsAt: nil
         )
+    }
+
+    /// Retains the original board/hold identity only when exact holds are present.
+    /// Generic-only logs stay board-agnostic.
+    func boardRetainingClone(startedAt: Date = Date()) -> FreeWorkoutLog {
+        var clone = uncheckedClone(startedAt: startedAt)
+        let hasExactHolds = exercises.contains { exercise in
+            if case .exact = exercise.holdSelection { return true }
+            return false
+        }
+        if !hasExactHolds {
+            clone.boardID = nil
+        }
+        return clone
     }
 
     /// Alias for template / last-workout reuse: same as `uncheckedClone()`.
@@ -281,8 +308,15 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
                 var copy = exercise
                 copy.sets = completed
                 return copy
-            }
+            },
+            restEndsAt: nil
         )
+    }
+
+    /// Finished log for save/recording; nil when no completed sets remain.
+    func finishedLogForSave() -> FreeWorkoutLog? {
+        let finished = finishedLog()
+        return finished.exercises.isEmpty ? nil : finished
     }
 
     // MARK: - Draft migration

@@ -32,9 +32,19 @@ enum FreeWorkoutFinish {
         _ log: FreeWorkoutLog,
         defaults: UserDefaults = .standard
     ) -> FreeWorkoutLog? {
-        guard completedSetCount(in: log) > 0 else { return nil }
-        let finished = log.finishedLog()
-        FreeWorkoutHistoryStore.append(finished, defaults: defaults)
+        guard let finished = log.finishedLogForSave() else { return nil }
+        return persistFinishedToHistory(finished, defaults: defaults)
+    }
+
+    /// Persists an already-validated finished log after the session record saved successfully.
+    /// Idempotent by log ID and does not clear active state unless history append succeeds.
+    @discardableResult
+    static func persistFinishedToHistory(
+        _ finished: FreeWorkoutLog,
+        defaults: UserDefaults = .standard
+    ) -> FreeWorkoutLog? {
+        guard !finished.exercises.isEmpty else { return nil }
+        guard FreeWorkoutHistoryStore.appendIfMissing(finished, defaults: defaults) else { return nil }
         ActiveFreeWorkoutStore.clear(defaults: defaults)
         return finished
     }
@@ -65,6 +75,28 @@ enum FreeWorkoutFinish {
         let session: WorkoutSessionRecord
         let startDate: Date
         let endDate: Date
+    }
+
+    enum FinishValidationError: LocalizedError, Equatable {
+        case noCompletedSets
+        case invalidCompletedSets
+
+        var errorDescription: String? {
+            switch self {
+            case .noCompletedSets:
+                return "Finish needs at least one completed set."
+            case .invalidCompletedSets:
+                return "Some completed sets have invalid values. Fix them before finishing."
+            }
+        }
+    }
+
+    static func validateForFinish(_ log: FreeWorkoutLog) -> Result<Void, FinishValidationError> {
+        guard completedSetCount(in: log) > 0 else { return .failure(.noCompletedSets) }
+        guard FreeWorkoutInputValidation.invalidCompletedSetIDs(in: log).isEmpty else {
+            return .failure(.invalidCompletedSets)
+        }
+        return .success(())
     }
 
     static func healthRecordingInput(
@@ -106,7 +138,7 @@ enum FreeWorkoutFinish {
             )
         }
         let record = WorkoutSessionRecord(
-            id: UUID(),
+            id: finished.id,
             planID: plan.id,
             planTitle: plan.title,
             recordedAt: endDate,
@@ -133,7 +165,8 @@ enum FreeWorkoutFinish {
         var number = 1
         for exercise in finished.exercises {
             for set in exercise.sets where set.isCompleted {
-                steps.append(step(for: exercise, set: set, number: number))
+                guard let step = step(for: exercise, set: set, number: number) else { continue }
+                steps.append(step)
                 number += 1
             }
         }
@@ -144,7 +177,7 @@ enum FreeWorkoutFinish {
         for exercise: FreeExercise,
         set: FreeSet,
         number: Int
-    ) -> WorkoutStep {
+    ) -> WorkoutStep? {
         let workDuration: TimeInterval
         let phase: WorkoutPhase
         let action: WorkoutAction
@@ -154,23 +187,33 @@ enum FreeWorkoutFinish {
 
         switch exercise.type {
         case .hang:
-            workDuration = FreeWorkoutGuidedHangCountdown.resolvedDuration(set.duration)
+            guard let duration = set.duration, FreeWorkoutGuidedHangCountdown.isValidDurationInput(duration) else { return nil }
+            workDuration = duration
             phase = .hang
             action = .hang
             reps = nil
-            instruction = "Hang for \(Int(workDuration)) seconds."
-            accessory = "\(Int(workDuration))s hang"
+            let seconds = Int(exactly: workDuration.rounded()) ?? 0
+            instruction = "Hang for \(seconds) seconds."
+            accessory = "\(seconds)s hang"
         case .pullUp:
-            workDuration = max(1, set.duration ?? defaultPullUpWorkDuration)
+            let explicitDuration = set.duration
+            if let explicitDuration {
+                guard explicitDuration.isFinite, explicitDuration > 0 else { return nil }
+                workDuration = explicitDuration
+            } else {
+                workDuration = defaultPullUpWorkDuration
+            }
             phase = .pull
             action = .loadedLift
-            let resolvedReps = max(1, set.reps ?? 1)
-            reps = resolvedReps
-            instruction = "Do \(resolvedReps) pull-ups."
-            accessory = "\(resolvedReps) reps"
+            // Preserve explicit zero reps; do not invent completed reps.
+            guard let repsValue = set.reps, repsValue >= 0 else { return nil }
+            reps = repsValue
+            instruction = "Do \(repsValue) pull-ups."
+            accessory = "\(repsValue) reps"
         }
 
-        let load = (set.weightKGF ?? 0) == 0 ? nil : set.weightKGF
+        let safeWeight = set.weightKGF.flatMap { ($0.isFinite && $0 >= 0) ? $0 : nil }
+        let load = (safeWeight ?? 0) == 0 ? nil : safeWeight
         let handUse: WorkoutHandUse = exercise.hand == .both ? .double : .single
         return WorkoutStep(
             id: "free.log.\(set.id.uuidString)",
@@ -200,8 +243,8 @@ enum FreeWorkoutFinish {
         for selection: FreeWorkoutHoldSelection
     ) -> [ContactRequirement] {
         switch selection {
-        case .generic(let kind):
-            return [.kind(kind)]
+        case .generic:
+            return []
         case .exact(let exact):
             return [
                 ContactRequirement(
