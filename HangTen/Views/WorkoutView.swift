@@ -1714,7 +1714,7 @@ struct WorkoutView: View {
 
 	@ViewBuilder
 	private func meter(step: WorkoutStep) -> some View {
-		if isRecovering, initialWeight.source == .sensor,
+		if initialWeight.source == .sensor,
 		   let originalDeviceID, let originalProfile,
 		   motherboardBluetoothService.state == .streaming,
 		   (motherboardBluetoothService.connectedDeviceID != originalDeviceID
@@ -1772,7 +1772,7 @@ struct WorkoutView: View {
 	}
 
 	private var canReconnectRecoveredSensor: Bool {
-		guard isRecovering, initialWeight.source == .sensor,
+		guard initialWeight.source == .sensor,
 		      originalDeviceID != nil, originalProfile != nil else { return false }
 		switch motherboardBluetoothService.state {
 		case .idle, .disconnected, .failed: return true

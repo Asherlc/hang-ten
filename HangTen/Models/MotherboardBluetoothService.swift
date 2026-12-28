@@ -518,15 +518,23 @@ final class MotherboardBluetoothService: ObservableObject {
         guard !accepted.isEmpty else { return }
         lastAcceptedDeviceTimestampMicroseconds = previousTimestamp
         let receiptDate = accepted.last?.sample.receivedAt ?? Date()
-        let newestAcceptedOffset = accepted.last?.offsetFromNewest ?? 0
-        for item in accepted {
+        var scale: TimeInterval = 1
+        if let previous = lastPublishedMeasurementUptime, newestOffset > 0 {
+            scale = min(1, max(0, receivedAtUptime - previous) / newestOffset)
+        }
+        for (index, item) in accepted.enumerated() {
             let sample = item.sample
-            let sampleUptime = receivedAtUptime + (item.offsetFromNewest - newestAcceptedOffset)
-            if let lastPublishedMeasurementUptime, sampleUptime <= lastPublishedMeasurementUptime { continue }
+            let offset: TimeInterval
+            if sample.deviceTimestampMicroseconds != nil {
+                offset = (item.offsetFromNewest - newestOffset) * scale
+            } else {
+                offset = -Double(accepted.count - 1 - index) * receivedAtUptime.ulp
+            }
+            let sampleUptime = receivedAtUptime + offset
             lastPublishedMeasurementUptime = sampleUptime
             nextForceSensorSampleNumber &+= 1
             let measurement = MotherboardMeasurement(
-                timestamp: receiptDate.addingTimeInterval(item.offsetFromNewest - newestAcceptedOffset),
+                timestamp: receiptDate.addingTimeInterval(offset),
                 sampleNumber: nextForceSensorSampleNumber,
                 batteryValue: 0,
                 sensorLoadsKGF: [],
