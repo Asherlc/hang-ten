@@ -749,15 +749,7 @@ jobs:
             only_testing: >-
               HangTenUITests/WorkoutEndUITests
               HangTenUITests/PendingWorkoutSummaryUITests
-              HangTenUITests/FreeWorkoutUITests/testFreeWorkoutEmptySessionShowsLogControls
-              HangTenUITests/FreeWorkoutUITests/testFreeWorkoutResumeAfterCloseAndDiscardKeepsLastLocked
-              HangTenUITests/FreeWorkoutUITests/testFreeWorkoutGuidedHangCancelLeavesSetUnchecked
-              HangTenUITests/FreeWorkoutUITests/testFreeWorkoutHangCompleteRestFinishUnlocksLastWorkout
-              HangTenUITests/FreeWorkoutUITests/testPullUpCompletionCanBeUndoneAfterSkippingRest
-              HangTenUITests/FreeWorkoutUITests/testTrainShowsCustomWorkoutAndFreeformEntries
-              HangTenUITests/FreeWorkoutUITests/testFreeformEntryOpensSetupWithDepthAndDisabledStart
-              HangTenUITests/FreeWorkoutUITests/testFreeformLifecycleRecordsPauseResumeFinishAndSavesDepthToHistory
-              HangTenUITests/FreeWorkoutUITests/testFreeformEmptyFinishKeepTrainingRecoversLiveSession
+              HangTenUITests/FreeWorkoutUITests
     timeout-minutes: 90
 
     steps:
