@@ -50,6 +50,11 @@ final class CustomRoutineEditorUITests: XCTestCase {
         app.launchEnvironment = ["HANGTEN_REVIEW_PLANS": "1", "HANGTEN_REVIEW_PORTRAIT": "1"]
         defer { app.terminate() }
         app.launch()
+        let plans = app.tabBars.buttons["Plans"]
+        XCTAssertTrue(plans.waitForExistence(timeout: 30))
+        if !plans.isSelected {
+            plans.tap()
+        }
         let create = app.buttons["customRoutine.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 30))
         create.tap()
@@ -77,11 +82,11 @@ final class CustomRoutineEditorUITests: XCTestCase {
                       "Correcting the routine name must first focus its text field")
         name.typeText("My routine")
         // Text injection can finish before the field publishes the complete value.
-        let enteredName = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "My routine"), object: name
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [enteredName], timeout: 5), .completed,
-                       "The complete typed name must reach the field before checking validation")
+        let enteredName = app.textFields.matching(NSPredicate(
+            format: "identifier == %@ AND value == %@", "customRoutine.name", "My routine"
+        )).firstMatch
+        XCTAssertTrue(enteredName.waitForExistence(timeout: 15),
+                      "The complete typed name must reach the field before checking validation")
         // Match both conditions in one accessibility snapshot as SwiftUI replaces the row.
         let updated = app.staticTexts.matching(NSPredicate(
             format: "identifier == %@ AND label CONTAINS %@ AND NOT (label CONTAINS %@)",

@@ -153,16 +153,27 @@ final class WorkoutEndUITests: XCTestCase {
             return max(3, elapsed - 1)
         }
 
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)
         let backgrounded = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
                 let state = app.state
-                return state == .runningBackground || state == .runningBackgroundSuspended
+                if state == .runningBackground || state == .runningBackgroundSuspended {
+                    return true
+                }
+                // XCTest can still report foreground after Home, so require a visible Home screen icon.
+                guard state == .runningForeground else { return false }
+                let icon = springboard.icons.firstMatch
+                return icon.exists && icon.isHittable
             },
             object: app
         )
         XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 45), .completed)
         Thread.sleep(forTimeInterval: 4)
+        guard [XCUIApplication.State.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(app.state) else {
+            XCTFail("Workout app must still be running before reactivation")
+            return
+        }
         app.activate()
 
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10))
