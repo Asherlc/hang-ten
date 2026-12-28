@@ -117,12 +117,14 @@ struct FreeWorkoutLogSessionView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
+                    .disabled(didFinish)
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .accessibilityIdentifier("freeWorkout.log.scroll")
             }
             .background(Color.hangBackground)
             .onChange(of: now) { _, date in
+                guard !didFinish else { return }
                 var timer = restTimer
                 timer.tick(at: date)
                 if timer != restTimer {
@@ -149,6 +151,7 @@ struct FreeWorkoutLogSessionView: View {
             }
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
+                    guard !didFinish else { return }
                     if let onClose {
                         onClose()
                     } else {
@@ -592,6 +595,7 @@ struct FreeWorkoutLogSessionView: View {
         Binding(
             get: { currentSet(exerciseID: exerciseID, setID: setID)?.weightKGF },
             set: { newValue in
+                guard !didFinish else { return }
                 guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
                 mutate { log in
                     log.updateSet(
@@ -611,6 +615,7 @@ struct FreeWorkoutLogSessionView: View {
         Binding(
             get: { currentSet(exerciseID: exerciseID, setID: setID)?.duration },
             set: { newValue in
+                guard !didFinish else { return }
                 guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
                 mutate { log in
                     log.updateSet(
@@ -630,6 +635,7 @@ struct FreeWorkoutLogSessionView: View {
         Binding(
             get: { currentSet(exerciseID: exerciseID, setID: setID)?.reps },
             set: { newValue in
+                guard !didFinish else { return }
                 guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
                 mutate { log in
                     log.updateSet(
@@ -653,6 +659,7 @@ struct FreeWorkoutLogSessionView: View {
     // MARK: - Mutations
 
     private func mutate(_ body: (inout FreeWorkoutLog) -> Void) {
+        guard !didFinish else { return }
         body(&log)
         ActiveFreeWorkoutStore.save(log)
     }
@@ -862,10 +869,6 @@ struct FreeWorkoutLogSessionView: View {
             showValidation("The board saved for this workout is missing. Choose a matching board before finishing.")
             return
         }
-        guard Self.boardContainsRequiredContacts(for: log, on: resolved) else {
-            showValidation("The selected board is missing holds used by this workout. Choose a board with those holds before finishing.")
-            return
-        }
 
         switch FreeWorkoutFinish.validateForFinish(log) {
         case .success:
@@ -884,6 +887,12 @@ struct FreeWorkoutLogSessionView: View {
         logForFinish.boardID = resolved.id
         guard let finished = logForFinish.finishedLogForSave() else {
             showsDiscardAlert = true
+            return
+        }
+
+        // Validate contacts only for completed work saved by finishedLogForSave.
+        guard Self.boardContainsRequiredContacts(for: finished, on: resolved) else {
+            showValidation("The selected board is missing holds used by this workout. Choose a board with those holds before finishing.")
             return
         }
 

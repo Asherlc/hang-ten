@@ -3507,6 +3507,95 @@ final class WorkoutActivityProgressTests: XCTestCase {
         XCTAssertEqual(progress.intervals, [55..<60])
         XCTAssertEqual(progress.snapshot(state, planDuration: 60, at: 120), [55..<60])
     }
+
+    func testCorruptLoadKeepsFileAndAllowsSafeDiscard() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HangTenCheckpointStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("corrupt-checkpoint.json")
+        let store = WorkoutCheckpointStore(fileURL: storeURL)
+        let checkpoint = WorkoutCheckpoint.freeform(FreeformWorkout(), summary: nil)
+        let saveExpectation = expectation(description: "save")
+        store.save(checkpoint) { result in
+            if case .failure(let error) = result { XCTFail("save failed: \(error)") }
+            saveExpectation.fulfill()
+        }
+        wait(for: [saveExpectation], timeout: 5)
+        store.flush()
+
+        let invalidData = Data("not json".utf8)
+        try invalidData.write(to: storeURL, options: .atomic)
+
+        var loadError: WorkoutCheckpointLoadError?
+        do {
+            _ = try store.load()
+        } catch let error as WorkoutCheckpointLoadError {
+            loadError = error
+        } catch {
+            return XCTFail("Expected typed load error, got \(error)")
+        }
+        guard case .dataCorrupted(let data) = loadError else {
+            return XCTFail("Expected dataCorrupted error")
+        }
+
+        // Corrupt load keeps the file with its original bytes.
+        XCTAssertEqual(data, invalidData)
+        XCTAssertEqual(try Data(contentsOf: storeURL), invalidData)
+
+        // Explicit discard removes the file once confirmed.
+        try store.discardCorrupted(data)
+        store.flush()
+        XCTAssertNil(try store.load())
+    }
+
+    func testStaleDiscardCannotTouchLaterValidCheckpoint() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("HangTenCheckpointStoreTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let storeURL = directory.appendingPathComponent("stale-checkpoint.json")
+        let store = WorkoutCheckpointStore(fileURL: storeURL)
+        let checkpoint = WorkoutCheckpoint.freeform(FreeformWorkout(), summary: nil)
+        let saveExpectation = expectation(description: "save")
+        store.save(checkpoint) { result in
+            if case .failure(let error) = result { XCTFail("save failed: \(error)") }
+            saveExpectation.fulfill()
+        }
+        wait(for: [saveExpectation], timeout: 5)
+        store.flush()
+
+        let invalidData = Data("corrupt".utf8)
+        try invalidData.write(to: storeURL, options: .atomic)
+
+        var loadError: WorkoutCheckpointLoadError?
+        do {
+            _ = try store.load()
+        } catch let error as WorkoutCheckpointLoadError {
+            loadError = error
+        } catch {
+            return XCTFail("Expected typed load error, got \(error)")
+        }
+        guard case .dataCorrupted(let token) = loadError else {
+            return XCTFail("Expected dataCorrupted error")
+        }
+
+        // A later valid checkpoint replaces the corrupt bytes.
+        let replacement = WorkoutCheckpoint.freeform(FreeformWorkout(), summary: nil)
+        let replaceExpectation = expectation(description: "replace")
+        store.save(replacement) { result in
+            if case .failure(let error) = result { XCTFail("save failed: \(error)") }
+            replaceExpectation.fulfill()
+        }
+        wait(for: [replaceExpectation], timeout: 5)
+        store.flush()
+
+        // Discarding with the stale token must not remove the replaced file.
+        try store.discardCorrupted(token)
+        store.flush()
+
+        let loaded = try store.load()
+        XCTAssertNotNil(loaded)
+        XCTAssertEqual(loaded?.id, replacement.id)
+    }
 }
 
 private final class HealthWorkoutSavingSpy: HealthWorkoutSaving {

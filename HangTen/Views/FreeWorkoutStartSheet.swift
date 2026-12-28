@@ -184,22 +184,16 @@ struct FreeWorkoutStartSheet: View {
             return false
         }
 
-        // Exact holds are board-specific. Keep the original board and contacts so
-        // resume/start can resolve them strictly; never invent a generic/jug fallback.
+        // Exact holds are board-specific. Keep the original board (or the
+        // selected board when the source had none) so resume/start resolves
+        // them strictly; never invent a generic/jug fallback.
         if hasExactHolds {
-            if let sourceBoardID {
-                log.boardID = sourceBoardID
-            }
+            log.boardID = sourceBoardID ?? selectedBoardID
             return log
         }
 
-        // Generic-only clones can move to the currently selected board.
-        log.boardID = sourceBoardID ?? selectedBoardID
-        if sourceBoardID == nil {
-            log.boardID = selectedBoardID
-        } else if sourceBoardID != selectedBoardID {
-            log.boardID = selectedBoardID
-        }
+        // Generic-only clones are pinned to the currently selected board.
+        log.boardID = selectedBoardID
         return log
     }
 

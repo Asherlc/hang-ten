@@ -107,9 +107,10 @@ struct RootView: View {
     @State private var recoveryGuidedBoard: BoardRevision?
     @State private var missingRecovery: MissingRecoveryContext?
     @State private var recoveryErrorMessage: String?
+    @State private var recoveryLoadError: WorkoutCheckpointLoadError?
     @State private var didLoadRecoveryCheckpoint = false
 
-    var body: some View {
+    private var workoutTabs: some View {
 		TabView(selection: $selectedTab) {
 			TrainView { selectedTab = .plans }
 				.tabItem { Label("Train", systemImage: "figure.climbing") }
@@ -144,6 +145,10 @@ struct RootView: View {
         .fullScreenCover(item: $recoveryCheckpoint, onDismiss: clearRecoveryPresentationState) { checkpoint in
             recoveryContent(for: checkpoint)
         }
+    }
+
+    var body: some View {
+        workoutTabs
         .alert(
             "Workout can’t be restored",
             isPresented: Binding(
@@ -157,6 +162,24 @@ struct RootView: View {
             }
         } message: { context in
             Text("The saved board “\(context.boardName)” isn’t available on this device. Discard the interrupted workout to continue.")
+        }
+        .alert("Workout can’t be restored",
+            isPresented: Binding(
+                get: { recoveryLoadError != nil },
+                set: { if !$0 { recoveryLoadError = nil } }
+            ),
+            presenting: recoveryLoadError
+        ) { failure in
+            Button("OK", role: .cancel) {}
+            Button("Discard workout", role: .destructive) {
+                do {
+                    try WorkoutCheckpointStore.shared.discardCorrupted(failure.tokenData)
+                } catch {
+                    recoveryErrorMessage = "Couldn’t discard the interrupted workout. \(error.localizedDescription)"
+                }
+            }
+        } message: { _ in
+            Text("The saved checkpoint is unreadable. Discard the interrupted workout to continue.")
         }
         .alert("Couldn’t restore workout", isPresented: Binding(
             get: { recoveryErrorMessage != nil },
@@ -258,6 +281,9 @@ struct RootView: View {
         let checkpoint: WorkoutCheckpoint?
         do {
             checkpoint = try WorkoutCheckpointStore.shared.load()
+        } catch let error as WorkoutCheckpointLoadError {
+            recoveryLoadError = error
+            return
         } catch {
             recoveryErrorMessage = "Couldn’t load the interrupted workout. \(error.localizedDescription)"
             return

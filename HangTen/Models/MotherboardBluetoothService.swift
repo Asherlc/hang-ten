@@ -528,7 +528,7 @@ final class MotherboardBluetoothService: ObservableObject {
             if sample.deviceTimestampMicroseconds != nil {
                 offset = (item.offsetFromNewest - newestOffset) * scale
             } else {
-                offset = -Double(accepted.count - 1 - index) * receivedAtUptime.ulp
+                offset = -Double(accepted.count - 1 - index) * 0.000_001  // microsecond spacing preserves order when projecting to continuous time after sleep
             }
             let sampleUptime = receivedAtUptime + offset
             lastPublishedMeasurementUptime = sampleUptime

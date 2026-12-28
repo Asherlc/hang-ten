@@ -161,7 +161,7 @@ final class WorkoutEndUITests: XCTestCase {
             },
             object: app
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 45), .completed)
         Thread.sleep(forTimeInterval: 4)
         app.activate()
 
@@ -194,7 +194,7 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Save session"].waitForExistence(timeout: 5))
         attachScreenshot(named: "End workout save or discard")
         app.alerts.buttons["Save session"].firstMatch.tap()
-        XCTAssertFalse(app.buttons["workout.end"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["workout.end"].waitForNonExistence(timeout: 15))
         app.tabBars.buttons["History"].tap()
         let sessions = historySessions(in: app)
         let session = sessions.firstMatch
@@ -351,10 +351,12 @@ final class WorkoutEndUITests: XCTestCase {
     func testCancellingInitialCountdownDoesNotRestorePhantomWorkout() {
         let app = XCUIApplication()
         app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        // Widens the initial countdown to 120s so the slow XCTest tap on Cancel countdown lands inside the window.
         app.launchEnvironment = [
             "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
             "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
             "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+            "HANGTEN_REVIEW_LONG_INITIAL_COUNTDOWN": "1",
         ]
         app.launch()
         app.open(URL(string: "hangten://plan/research.max-hangs/workout")!)

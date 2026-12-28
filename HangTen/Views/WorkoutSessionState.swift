@@ -239,7 +239,14 @@ enum WorkoutCountdownIntervalPolicy {
 }
 
 enum WorkoutSessionPolicy {
-    static let initialCountdownDuration: TimeInterval = 3
+    static let initialCountdownDuration: TimeInterval = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HANGTEN_REVIEW_LONG_INITIAL_COUNTDOWN"] == "1" {
+            return 120
+        }
+        #endif
+        return 3
+    }()
     static let skipCountdownDuration: TimeInterval = 3
 
     static func shouldPauseAfterCancellingPendingCountdown(

@@ -61,7 +61,7 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
     // After an incomplete directory read, only files we decoded or created
     // are safe to delete. An optimistic in-memory append can still fail.
     private var knownSessionIDs: Set<UUID>?
-    private var unknownDirectoryContents: Bool { knownSessionIDs != nil }
+
     private var loadCompletions: [(Result<Void, Error>) -> Void] = []
 
     var sessions: [WorkoutSessionRecord] {
@@ -270,6 +270,9 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
             }
             let sessionsToWrite = sessions
             let retainedIDs = Set(sessionsToWrite.map(\.id))
+            if let requestedSessionID, !retainedIDs.contains(requestedSessionID) {
+                return .failure(PersistenceFailure(message: "Requested workout session is not retained."))
+            }
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             for session in sessionsToWrite {
                 if unreadSessionIDs.contains(session.id) {
@@ -279,13 +282,14 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
                     continue
                 }
                 let data = try encoder.encode(session)
+                let isVerifiedDestination = knownSessionIDs?.contains(session.id) ?? true
                 do {
                     try data.write(to: fileURL(for: session.id),
-                                   options: unknownDirectoryContents ? .withoutOverwriting : .atomic)
+                                   options: isVerifiedDestination ? .atomic : .withoutOverwriting)
                     knownSessionIDs?.insert(session.id)
                 } catch {
                     let nsError = error as NSError
-                    if unknownDirectoryContents && session.id != requestedSessionID &&
+                    if !isVerifiedDestination && session.id != requestedSessionID &&
                         nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteFileExistsError {
                         continue
                     }

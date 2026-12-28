@@ -45,7 +45,12 @@ enum FreeWorkoutFinish {
     ) -> FreeWorkoutLog? {
         guard !finished.exercises.isEmpty else { return nil }
         guard FreeWorkoutHistoryStore.appendIfMissing(finished, defaults: defaults) else { return nil }
-        ActiveFreeWorkoutStore.clear(defaults: defaults)
+        // Clear active only when the persisted log matches the loaded active
+        // log; a different (newer) active log must be preserved.
+        if let loaded = ActiveFreeWorkoutStore.load(defaults: defaults),
+           loaded.id == finished.id {
+            ActiveFreeWorkoutStore.clear(defaults: defaults)
+        }
         return finished
     }
 

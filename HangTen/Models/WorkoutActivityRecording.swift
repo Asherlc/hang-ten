@@ -1494,6 +1494,16 @@ extension FreeformWorkout {
     }
 }
 
+enum WorkoutCheckpointLoadError: LocalizedError {
+    case dataCorrupted(Data)
+    var tokenData: Data {
+        switch self {
+        case .dataCorrupted(let data):
+            return data
+        }
+    }
+}
+
 final class WorkoutCheckpointStore {
     static let shared = WorkoutCheckpointStore()
 
@@ -1527,7 +1537,11 @@ final class WorkoutCheckpointStore {
     func load() throws -> WorkoutCheckpoint? {
         try queue.sync {
             guard let data = try readLocked() else { return nil }
-            return try decoder.decode(WorkoutCheckpoint.self, from: data)
+            do {
+                return try decoder.decode(WorkoutCheckpoint.self, from: data)
+            } catch {
+                throw WorkoutCheckpointLoadError.dataCorrupted(data)
+            }
         }
     }
 
@@ -1568,6 +1582,15 @@ final class WorkoutCheckpointStore {
             guard let data = try readLocked() else { return }
             let checkpoint = try decoder.decode(WorkoutCheckpoint.self, from: data)
             guard checkpoint.id == id else { return }
+            try fileManager.removeItem(at: fileURL)
+        }
+    }
+
+    /// Discards a checkpoint only when the file still holds exactly the given
+    /// bytes (the data captured by a failed load). No decoding is involved.
+    func discardCorrupted(_ token: Data) throws {
+        try queue.sync {
+            guard let data = try readLocked(), data == token else { return }
             try fileManager.removeItem(at: fileURL)
         }
     }

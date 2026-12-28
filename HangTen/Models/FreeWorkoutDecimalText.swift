@@ -74,7 +74,7 @@ enum FreeWorkoutDecimalText {
 
 enum FreeWorkoutInputValidation {
     static func isValidHangSet(weightKGF: Double?, duration: TimeInterval?) -> Bool {
-        guard let duration, duration.isFinite, duration > 0 else { return false }
+        guard FreeWorkoutGuidedHangCountdown.isValidDurationInput(duration) else { return false }
         if let weightKGF, (!weightKGF.isFinite || weightKGF < 0) { return false }
         return true
     }

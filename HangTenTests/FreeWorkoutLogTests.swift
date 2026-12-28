@@ -1255,4 +1255,70 @@ final class FreeWorkoutFinishTests: XCTestCase {
         XCTAssertFalse(FreeWorkoutInputValidation.isValidPullUpSet(weightKGF: nil, reps: nil))
         XCTAssertNil(FreeWorkoutDecimalText.parsePositiveReps("1e2"))
     }
+
+    func testIsValidHangSetDurationBoundary() {
+        XCTAssertTrue(FreeWorkoutInputValidation.isValidHangSet(weightKGF: 0, duration: 86_400))
+        XCTAssertFalse(FreeWorkoutInputValidation.isValidHangSet(weightKGF: 0, duration: 86_401))
+    }
+
+    func testResolvedClonePinsLegacyExactNilBoardToSelectedBoard() throws {
+        let all = BoardCatalog.all
+        let selectedBoard = try XCTUnwrap(all.dropFirst().first)
+        let sourceBoard = try XCTUnwrap(all.first)
+        let contact = try XCTUnwrap(sourceBoard.contacts.first)
+        var source = FreeWorkoutLog(boardID: nil)
+        _ = source.addExercise(
+            type: .hang,
+            holdSelection: .exact(
+                FreeWorkoutHoldSelection.ExactContact(
+                    contactID: contact.id,
+                    kind: contact.kind,
+                    shape: contact.shape,
+                    depth: contact.depth,
+                    fingerCapacity: contact.fingerCapacity
+                )
+            )
+        )
+        let clone = FreeWorkoutStartSheet.resolvedClone(from: source, selectedBoardID: selectedBoard.id)
+        XCTAssertEqual(clone.boardID, selectedBoard.id)
+        guard case let .exact(exact) = try XCTUnwrap(clone.exercises.first?.holdSelection) else {
+            return XCTFail("Expected exact hold")
+        }
+        XCTAssertEqual(exact.contactID, contact.id)
+    }
+
+    func testFinishedLogForSaveOmitsIncompleteExactHold() throws {
+        let all = BoardCatalog.all
+        let board = try XCTUnwrap(all.first)
+        var log = FreeWorkoutLog(boardID: board.id)
+        // completed generic hang
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSetID = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSetID, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSetID, mode: .manual)
+        // unchecked exact hold with contact missing from board
+        let otherBoard = try XCTUnwrap(all.dropFirst().first)
+        let otherContact = try XCTUnwrap(otherBoard.contacts.first)
+        _ = log.addExercise(type: .pullUp, holdSelection: .exact(FreeWorkoutHoldSelection.ExactContact(otherContact)))
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+        XCTAssertEqual(finished.exercises.count, 1)
+    }
+
+    func testPersistFinishedPreservesDifferentActiveLog() throws {
+        let active = FreeWorkoutLog(boardID: "active")
+        ActiveFreeWorkoutStore.save(active, defaults: defaults)
+
+        var log = FreeWorkoutLog(boardID: "board")
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSetID = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSetID, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSetID, mode: .manual)
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+
+        let persisted = try XCTUnwrap(FreeWorkoutFinish.persistFinishedToHistory(finished, defaults: defaults))
+
+        XCTAssertEqual(persisted.id, finished.id)
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults)?.id, active.id)
+        XCTAssertEqual(FreeWorkoutHistoryStore.load(defaults: defaults).map(\.id), [finished.id])
+    }
 }

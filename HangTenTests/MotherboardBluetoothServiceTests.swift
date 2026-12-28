@@ -427,6 +427,78 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         XCTAssertEqual(service.latestMeasurement?.timestamp, Date(timeIntervalSince1970: 20))
     }
 
+    func testProgressorSequenceProducesAllFourInOrderWithNoFutureTime() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectProgressor(service, with: transport)
+
+        // Subscribe to timedMeasurementUpdates BEFORE emitting
+        var batch: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { batch.append($0) }
+        defer { observation.cancel() }
+
+        // First notification: timestamps [1_000_000, 1_250_000], date 100s
+        transport.emit(.notification(progressorFrame(timestamps: [1_000_000, 1_250_000]), Date(timeIntervalSince1970: 100)))
+        // Second notification: timestamps [1_500_000, 1_750_000], date 100.1s
+        transport.emit(.notification(progressorFrame(timestamps: [1_500_000, 1_750_000]), Date(timeIntervalSince1970: 100.1)))
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(batch.count, 4)
+        guard batch.count == 4 else { return }
+        let times = batch.map(\.receivedAtUptime)
+        XCTAssertEqual(times[1] - times[0], 0.25, accuracy: 0.000_001)
+        XCTAssertLessThan(times[1], times[2])
+        XCTAssertLessThan(times[2], times[3])
+        XCTAssertLessThanOrEqual(times[3], WorkoutClock.monotonicTime)
+    }
+
+    func testPitchSixFrame0lbThen22lbRetainsBothAndLatestLoaded() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+
+        // Connect with PitchSix profile as specified
+        service.connect(profile: .pitchSix)
+        transport.emit(.powerChanged(.poweredOn))
+        transport.emit(.discovered(MotherboardDiscoveredDevice(
+            id: UUID(),
+            name: "Force Board",
+            profile: .pitchSix
+        )))
+        transport.emit(.connected)
+        transport.emit(.characteristicsReady)
+        transport.emit(.notificationsReady)
+
+        XCTAssertEqual(service.state, .streaming)
+        var batch: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { batch.append($0) }
+        defer { observation.cancel() }
+        // First notification: 0lb PitchSix frame (Data([0, 2, 0, 0, 0, 0, 0, 22]))
+        transport.emit(.notification(Data([0, 2, 0, 0, 0, 0, 0, 22]), Date(timeIntervalSince1970: 100)))
+
+        XCTAssertEqual(batch.count, 2)
+        let first = try XCTUnwrap(batch.first)
+        let last = try XCTUnwrap(batch.last)
+        XCTAssertEqual(first.measurement.sampleNumber, 1)
+        XCTAssertEqual(last.measurement.sampleNumber, 2)
+        XCTAssertGreaterThan(last.measurement.aggregateLoadKGF, first.measurement.aggregateLoadKGF)
+        XCTAssertEqual(last.measurement.timestamp, Date(timeIntervalSince1970: 100))
+        // Verify latest is 22 / 2.20462262185 kgf
+        let expectedKGF = 22.0 / 2.20462262185
+        XCTAssertEqual(last.measurement.aggregateLoadKGF, expectedKGF, accuracy: 0.000_001)
+        XCTAssertEqual(service.latestMeasurement, last.measurement)
+        var state = WorkoutSessionState(activeStartUptime: 199_999, pausedElapsed: 0, routineStartedAt: Date(timeIntervalSinceReferenceDate: 0))
+        for reading in [first, last] {
+            let projected = WorkoutSessionPolicy.projectedContinuousSampleTime(
+                continuousNow: 200_000,
+                monotonicNow: 100_000,
+                sampleUptime: 100_000 + (reading.receivedAtUptime - last.receivedAtUptime)
+            )
+            XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: projected))
+            state.markMeasurementAccepted(at: projected)
+        }
+        XCTAssertEqual(state.lastAcceptedMeasurementUptime, 200_000)
+    }
+
     func testRawPacketSequenceAcceptsWrapAndRejectsDuplicateAndReplay() throws {
         let transport = FakeMotherboardTransport()
         let service = MotherboardBluetoothService(transport: transport)

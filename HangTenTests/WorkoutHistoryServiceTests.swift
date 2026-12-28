@@ -105,7 +105,6 @@ final class WorkoutHistoryServiceTests: XCTestCase {
         let id = UUID()
         let localSave = expectation(description: "local persistence callback")
         let completion = expectation(description: "refresh completion")
-        var savedBeforeCompletion = false
 
         service.recordCompletion(
             planTitle: "Replay Plan", startDate: startDate, endDate: endDate, id: id,
@@ -113,11 +112,12 @@ final class WorkoutHistoryServiceTests: XCTestCase {
                 XCTAssertTrue(Thread.isMainThread)
                 XCTAssertTrue(success)
                 XCTAssertEqual(persistence.load().map(\.id), [id])
-                savedBeforeCompletion = true
                 localSave.fulfill()
             }
-        ) { completion.fulfill() }
-        wait(for: [localSave, completion], timeout: 1)
+        ) {
+            completion.fulfill()
+        }
+        wait(for: [localSave, completion], timeout: 1, enforceOrder: true)
         let replay = expectation(description: "same ID replay")
         service.recordCompletion(
             planTitle: "Replay Plan", startDate: startDate, endDate: endDate, id: id,
@@ -125,7 +125,6 @@ final class WorkoutHistoryServiceTests: XCTestCase {
         ) { }
         wait(for: [replay], timeout: 1)
 
-        XCTAssertTrue(savedBeforeCompletion)
         XCTAssertEqual(persistence.load().count, 1)
     }
 

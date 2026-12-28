@@ -133,8 +133,12 @@ final class WorkoutSessionStoreTests: XCTestCase {
         XCTAssertNotNil(store.persistenceError)
         let write = expectation(description: "blocked unread overwrite")
         store.append(session(id: unread.id.uuidString, recordedAt: 2)) { result in
-            guard case .failure = result else { XCTFail("Unread same-ID write must fail"); write.fulfill(); return }
-            write.fulfill()
+            if case .success = result {
+                XCTFail("Unread same-ID write must fail")
+                write.fulfill()
+            } else {
+                write.fulfill()
+            }
         }
         store.flush()
         wait(for: [write], timeout: asynchronousTimeout)
@@ -145,8 +149,12 @@ final class WorkoutSessionStoreTests: XCTestCase {
         let validAppend = expectation(description: "new ID append succeeds after protected collision")
         let newIDSession = session(id: "00000000-0000-0000-0000-000000000010", recordedAt: 3)
         store.append(newIDSession) { result in
-            guard case .success = result else { XCTFail("A distinct new ID should persist"); validAppend.fulfill(); return }
-            validAppend.fulfill()
+            if case .failure = result {
+                XCTFail("A distinct new ID should persist")
+                validAppend.fulfill()
+            } else {
+                validAppend.fulfill()
+            }
         }
         wait(for: [validAppend], timeout: asynchronousTimeout)
         XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: newIDSession).path))
@@ -164,8 +172,12 @@ final class WorkoutSessionStoreTests: XCTestCase {
         let added = session(id: "00000000-0000-0000-0000-000000000012", recordedAt: 2)
         let write = expectation(description: "new append succeeds")
         store.append(added) { result in
-            guard case .success = result else { XCTFail("New unique append should persist"); write.fulfill(); return }
-            write.fulfill()
+            if case .failure = result {
+                XCTFail("New unique append should persist")
+                write.fulfill()
+            } else {
+                write.fulfill()
+            }
         }
         fileManager.allowHistoryRead.signal()
         wait(for: [write], timeout: asynchronousTimeout)
@@ -208,8 +220,12 @@ final class WorkoutSessionStoreTests: XCTestCase {
         store.flush()
         let collision = expectation(description: "unknown destination collision is rejected")
         store.append(prior) { result in
-            guard case .failure = result else { XCTFail("Unknown existing destination must not be overwritten"); collision.fulfill(); return }
-            collision.fulfill()
+            if case .success = result {
+                XCTFail("Unknown existing destination must not be overwritten")
+                collision.fulfill()
+            } else {
+                collision.fulfill()
+            }
         }
         wait(for: [collision], timeout: asynchronousTimeout)
         XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
@@ -239,6 +255,38 @@ final class WorkoutSessionStoreTests: XCTestCase {
         XCTAssertTrue(reloaded.sessions.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: added).path))
         XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
+    }
+
+    func testSuccessfulRetryOfCreatedIDAfterListingFailure() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileManager = ListingFailureFileManager()
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory, fileManager: fileManager)
+        store.flush()
+        XCTAssertNotNil(store.persistenceError)
+
+        let first = session(id: "00000000-0000-0000-0000-000000000060", recordedAt: 1)
+        let firstWrite = expectation(description: "first append creates the file")
+        store.append(first) { result in
+            if case .failure = result { XCTFail("Created append must persist") }
+            firstWrite.fulfill()
+        }
+        wait(for: [firstWrite], timeout: asynchronousTimeout)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: first).path))
+
+        let second = session(id: first.id.uuidString, recordedAt: 2)
+        let retryWrite = expectation(description: "retry of created ID succeeds")
+        store.append(second) { result in
+            if case .failure = result { XCTFail("Retry of a created ID must succeed") }
+            retryWrite.fulfill()
+        }
+        wait(for: [retryWrite], timeout: asynchronousTimeout)
+
+        XCTAssertEqual(try sessionFiles().count, 1)
+        XCTAssertEqual(
+            try JSONDecoder().decode(WorkoutSessionRecord.self, from: Data(contentsOf: currentSessionFileURL(for: first))),
+            second
+        )
     }
 
     func testDirectoryAttributeFailureDoesNotTreatInaccessibleStoreAsEmpty() throws {
@@ -503,8 +551,16 @@ final class WorkoutSessionStoreTests: XCTestCase {
         store.flush()
 
         let oldRecord = session(id: "00000000-0000-0000-0000-000000000000", recordedAt: 0)
-        store.append(oldRecord)
-        store.flush()
+        let trimmedAppend = expectation(description: "trimmed append fails")
+        store.append(oldRecord) { result in
+            if case .success = result {
+                XCTFail("Append of a trimmed record must fail")
+                trimmedAppend.fulfill()
+            } else {
+                trimmedAppend.fulfill()
+            }
+        }
+        wait(for: [trimmedAppend], timeout: asynchronousTimeout)
 
         XCTAssertFalse(try sessionFiles().contains {
             $0.lastPathComponent == "session-v2-\(oldRecord.id.uuidString).json"
