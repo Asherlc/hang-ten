@@ -52,9 +52,20 @@ enum ActiveFreeWorkoutStore {
         return try? JSONDecoder().decode(FreeWorkoutLog.self, from: data)
     }
 
-    static func save(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(log) else { return }
+    @discardableResult
+    static func save(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) -> Bool {
+        guard let data = try? JSONEncoder().encode(log) else { return false }
         defaults.set(data, forKey: key)
+        return defaults.data(forKey: key) == data
+    }
+
+    /// Persists a validated pending-finish snapshot only for the matching active session.
+    @discardableResult
+    static func savePendingFinishSnapshot(_ snapshot: FreeWorkoutLog, defaults: UserDefaults = .standard) -> Bool {
+        guard snapshot.pendingFinishDate != nil,
+              let active = load(defaults: defaults), active.id == snapshot.id else { return false }
+        if active.pendingFinishDate != nil { return active == snapshot }
+        return save(snapshot, defaults: defaults)
     }
 
     static func clear(defaults: UserDefaults = .standard) {

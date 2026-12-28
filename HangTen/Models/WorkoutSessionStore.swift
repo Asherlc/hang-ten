@@ -296,21 +296,22 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
                     throw error
                 }
             }
-            if requestedSessionID == nil {
-                for id in idsToRemove.subtracting(retainedIDs) {
-                    let url = fileURL(for: id)
-                    do {
-                        _ = try fileManager.attributesOfItem(atPath: url.path)
-                    } catch {
-                        if Self.isMissingFile(error) { continue }
-                        throw error
-                    }
-                    guard !unreadSessionIDs.contains(id), knownSessionIDs?.contains(id) ?? true else {
-                        throw PersistenceFailure(message: "Could not safely delete an unread workout session.")
-                    }
-                    try fileManager.removeItem(at: url)
-                    knownSessionIDs?.remove(id)
+            let candidates = requestedSessionID == nil
+                ? idsToRemove
+                : (knownSessionIDs ?? []).subtracting(unreadSessionIDs)
+            for id in candidates.subtracting(retainedIDs) {
+                let url = fileURL(for: id)
+                do {
+                    _ = try fileManager.attributesOfItem(atPath: url.path)
+                } catch {
+                    if Self.isMissingFile(error) { continue }
+                    throw error
                 }
+                guard !unreadSessionIDs.contains(id), knownSessionIDs?.contains(id) ?? true else {
+                    throw PersistenceFailure(message: "Could not safely delete an unread workout session.")
+                }
+                try fileManager.removeItem(at: url)
+                knownSessionIDs?.remove(id)
             }
             guard !mustPreserveUnreadFiles else {
                 return .success(())
@@ -364,7 +365,7 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
         let loaded = Self.load(from: directory, decoder: decoder, fileManager: fileManager)
         mustPreserveUnreadFiles = loaded.unknownContents || !loaded.unreadIDs.isEmpty
         unreadSessionIDs = loaded.unreadIDs
-        knownSessionIDs = loaded.unknownContents ? Set(loaded.sessions.map(\.id)) : nil
+        knownSessionIDs = mustPreserveUnreadFiles ? Set(loaded.sessions.map(\.id)) : nil
         setPersistenceError(cleanupError ?? loaded.errorDescription)
 
         var mergedSessions = loaded.sessions

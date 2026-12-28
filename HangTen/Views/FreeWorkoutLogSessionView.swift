@@ -86,7 +86,7 @@ struct FreeWorkoutLogSessionView: View {
         TimelineView(.periodic(from: .now, by: 0.25)) { context in
             let now = context.date
             VStack(spacing: 0) {
-                header(at: now)
+                header(at: log.pendingFinishDate ?? now)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if !log.exercises.isEmpty {
@@ -117,14 +117,14 @@ struct FreeWorkoutLogSessionView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
-                    .disabled(didFinish)
+                    .disabled(didFinish || log.pendingFinishDate != nil)
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .accessibilityIdentifier("freeWorkout.log.scroll")
             }
             .background(Color.hangBackground)
             .onChange(of: now) { _, date in
-                guard !didFinish else { return }
+                guard !didFinish, log.pendingFinishDate == nil else { return }
                 var timer = restTimer
                 timer.tick(at: date)
                 if timer != restTimer {
@@ -158,10 +158,14 @@ struct FreeWorkoutLogSessionView: View {
                         dismiss()
                     }
                 }
+                .disabled(didFinish)
                 .accessibilityIdentifier("freeWorkout.close")
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Finish") { showsFinishConfirm = true }
+                Button(log.pendingFinishDate == nil ? "Finish" : "Retry save") {
+                    if log.pendingFinishDate != nil { performFinish() } else { showsFinishConfirm = true }
+                }
+                .disabled(didFinish)
                     .fontWeight(.semibold)
                     .buttonStyle(.borderedProminent)
                     .tint(.hangGreenDark)
@@ -659,7 +663,7 @@ struct FreeWorkoutLogSessionView: View {
     // MARK: - Mutations
 
     private func mutate(_ body: (inout FreeWorkoutLog) -> Void) {
-        guard !didFinish else { return }
+        guard !didFinish, log.pendingFinishDate == nil else { return }
         body(&log)
         ActiveFreeWorkoutStore.save(log)
     }
@@ -841,7 +845,7 @@ struct FreeWorkoutLogSessionView: View {
     }
 
     private func confirmFinish() {
-        guard !didFinish else { return }
+        guard !didFinish, log.pendingFinishDate == nil else { return }
         switch FreeWorkoutFinish.validateForFinish(log) {
         case .success:
             performFinish()
@@ -856,7 +860,7 @@ struct FreeWorkoutLogSessionView: View {
     }
 
     private func discardAndDismiss() {
-        guard !didFinish else { return }
+        guard !didFinish, log.pendingFinishDate == nil else { return }
         didFinish = true
         FreeWorkoutFinish.discardActive()
         dismissAfterFinish()
@@ -883,12 +887,12 @@ struct FreeWorkoutLogSessionView: View {
             return
         }
 
-        var logForFinish = log
-        logForFinish.boardID = resolved.id
-        guard let finished = logForFinish.finishedLogForSave() else {
+        let finishDate = log.pendingFinishDate ?? Date()
+        guard let pending = log.pendingFinishSnapshot(boardID: resolved.id, finishDate: finishDate) else {
             showsDiscardAlert = true
             return
         }
+        let finished = pending.finishedLog()
 
         // Validate contacts only for completed work saved by finishedLogForSave.
         guard Self.boardContainsRequiredContacts(for: finished, on: resolved) else {
@@ -896,7 +900,7 @@ struct FreeWorkoutLogSessionView: View {
             return
         }
 
-        let health = FreeWorkoutFinish.healthRecordingInput(from: finished)
+        let health = FreeWorkoutFinish.healthRecordingInput(from: finished, endDate: finishDate)
         do {
             _ = try WorkoutActivityRecorder().metadata(
                 for: health.plan,
@@ -908,6 +912,12 @@ struct FreeWorkoutLogSessionView: View {
             showValidation("This workout can't be saved with the selected board. \(error.localizedDescription)")
             return
         }
+
+        guard ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending) else {
+            showValidation("Couldn't preserve this workout for saving. Please try again.")
+            return
+        }
+        log = pending
 
         didFinish = true
         store.markSessionComplete(

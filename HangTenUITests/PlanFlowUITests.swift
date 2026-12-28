@@ -58,10 +58,13 @@ final class WorkoutEndUITests: XCTestCase {
     }
 
     func testImportedEntralpiRampKeepsUnspecifiedGripAndMinuteRecovery() {
+        // Start on the minute rest so the Pause tap isn't racing the 5-second hang auto-advance.
         let app = openWorkout(URL(string: "hangten://plan/warmup.entralpi.max-hang-ramp/workout")!,
-            historyTitle: "Entralpi · Pre-max-hang ramp", reviewStep: 1, trainingDepth: 20)
+            historyTitle: "Entralpi · Pre-max-hang ramp", reviewStep: 2, trainingDepth: 20)
         app.buttons["Pause"].tap()
-        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        selectWorkoutStep(titled: "Step 1, ", in: app)
+        XCTAssertTrue(app.buttons["workout.routinePicker"].label.hasPrefix("Step 1 of"))
         let cues = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workout.gripCue."))
         XCTAssertEqual(cues.count, 0, "An unspecified grip must not create a sourced grip illustration.")
         attachScreenshot(named: "Entralpi two-hand ramp hang")

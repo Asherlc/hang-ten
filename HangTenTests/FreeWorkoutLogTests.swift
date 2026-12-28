@@ -255,6 +255,59 @@ final class FreeWorkoutLogStoreTests: XCTestCase {
         XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults))
     }
 
+    func testSuccessfulHistorySaveClearsOnlyMatchingPendingActiveLog() throws {
+        let source = nontrivialLog()
+        ActiveFreeWorkoutStore.save(source, defaults: defaults)
+        let pending = try XCTUnwrap(source.pendingFinishSnapshot(boardID: "resolved-board", finishDate: Date(timeIntervalSince1970: 1_700_001_000)))
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        let finished = pending.finishedLog()
+        XCTAssertNotNil(FreeWorkoutFinish.persistFinishedToHistory(finished, defaults: defaults))
+        XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults))
+        XCTAssertNil(FreeWorkoutHistoryStore.latest(defaults: defaults)?.pendingFinishDate)
+    }
+
+    func testPendingFinishSnapshotSurvivesReloadAndRejectsChangedRetry() throws {
+        let source = nontrivialLog()
+        let finishDate = Date(timeIntervalSince1970: 1_700_001_000)
+        ActiveFreeWorkoutStore.save(source, defaults: defaults)
+        let pending = try XCTUnwrap(source.pendingFinishSnapshot(boardID: "resolved-board", finishDate: finishDate))
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults), pending)
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults)?.pendingFinishDate, finishDate)
+        XCTAssertEqual(pending.id, source.id)
+        XCTAssertEqual(pending.boardID, "resolved-board")
+        XCTAssertEqual(pending.exercises.flatMap(\.sets).filter(\.isCompleted).count, 1)
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        var changedRetry = pending
+        changedRetry.pendingFinishDate = finishDate.addingTimeInterval(1)
+        XCTAssertFalse(ActiveFreeWorkoutStore.savePendingFinishSnapshot(changedRetry, defaults: defaults))
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults), pending)
+    }
+
+    func testPendingSnapshotProtectsDifferentActiveAndFinishedCloneClearsDate() throws {
+        let pendingDate = Date(timeIntervalSince1970: 1_700_001_000)
+        let source = nontrivialLog()
+        ActiveFreeWorkoutStore.save(source, defaults: defaults)
+        let pending = try XCTUnwrap(source.pendingFinishSnapshot(boardID: "resolved-board", finishDate: pendingDate))
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        let different = FreeWorkoutLog(boardID: "new-board")
+        ActiveFreeWorkoutStore.save(different, defaults: defaults)
+        XCTAssertFalse(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults)?.id, different.id)
+        XCTAssertNil(pending.uncheckedClone().pendingFinishDate)
+        XCTAssertNil(pending.templateClone().pendingFinishDate)
+        XCTAssertNil(pending.finishedLog().pendingFinishDate)
+    }
+
+    func testLegacyActiveLogDecodesWithoutPendingFinishDate() throws {
+        let log = nontrivialLog()
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(log)) as? [String: Any])
+        object.removeValue(forKey: "pendingFinishDate")
+        defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: ActiveFreeWorkoutStore.key)
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults), log)
+        XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults)?.pendingFinishDate)
+    }
+
     func testActiveLogRoundTripPreservesNonNilRestEndsAt() {
         var log = nontrivialLog()
         log.restEndsAt = Date(timeIntervalSince1970: 1_700_000_500)

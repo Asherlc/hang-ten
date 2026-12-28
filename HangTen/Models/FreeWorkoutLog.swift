@@ -137,6 +137,9 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
     var exercises: [FreeExercise]
     /// Absolute rest deadline for the active session; not part of templates/history semantics.
     var restEndsAt: Date?
+    /// Set when a validated finish snapshot is persisted before Health/session completion.
+    /// Nil for normal active logs and history; legacy payloads decode without it.
+    var pendingFinishDate: Date?
 
     init(
         id: UUID = UUID(),
@@ -317,6 +320,15 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
     func finishedLogForSave() -> FreeWorkoutLog? {
         let finished = finishedLog()
         return finished.exercises.isEmpty ? nil : finished
+    }
+
+    /// Immutable validated finish snapshot for a resolved board, pinned to a finish timestamp.
+    func pendingFinishSnapshot(boardID: String, finishDate: Date) -> FreeWorkoutLog? {
+        guard let finished = finishedLogForSave() else { return nil }
+        var snapshot = finished
+        snapshot.boardID = boardID
+        snapshot.pendingFinishDate = finishDate
+        return snapshot
     }
 
     // MARK: - Draft migration

@@ -515,6 +515,41 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         XCTAssertEqual(service.latestMeasurement?.sampleNumber, 0)
     }
 
+    func testBatchedRawPacketNotificationPreservesDistinctReadingsAndRejectsReplay() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectAndStartStreaming(service, with: transport)
+        var samples: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { samples.append($0) }
+        defer { observation.cancel() }
+
+        var data = Data()
+        data.append(contentsOf: rawPacketLine(sampleNumber: 1, adcValues: [200, 100, 100, 100]))
+        data.append(contentsOf: rawPacketLine(sampleNumber: 2, adcValues: [200, 100, 100, 100]))
+        data.append(contentsOf: rawPacketLine(sampleNumber: 1, adcValues: [200, 100, 100, 100]))
+        transport.emit(.notification(data, Date()))
+
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertEqual(samples.map(\.measurement.sampleNumber), [1, 2])
+        let continuousNow = WorkoutClock.continuousTime
+        var state = WorkoutSessionState(activeStartUptime: 0, pausedElapsed: 0)
+        for sample in samples {
+            XCTAssertTrue(sample.sampleContinuous <= continuousNow)
+            XCTAssertTrue(WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: sample.sampleContinuous,
+                continuousNow: continuousNow,
+                activeStartUptime: 0
+            ))
+            XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: sample.sampleContinuous))
+            state.markMeasurementAccepted(at: sample.sampleContinuous)
+        }
+        let first = try XCTUnwrap(samples.first)
+        let last = try XCTUnwrap(samples.last)
+        XCTAssertGreaterThan(last.sampleContinuous, first.sampleContinuous)
+        XCTAssertGreaterThan(last.receivedAtUptime, first.receivedAtUptime)
+        XCTAssertGreaterThan(last.measurement.timestamp, first.measurement.timestamp)
+    }
+
     func testBoundDeviceMustBeExplicitlyRetaredAfterReconnect() {
         let transport = FakeMotherboardTransport()
         let service = MotherboardBluetoothService(transport: transport)
@@ -1678,6 +1713,10 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         sampleNumber: UInt16,
         adcValues: [Int32]
     ) {
+        transport.emit(.notification(rawPacketLine(sampleNumber: sampleNumber, adcValues: adcValues), Date()))
+    }
+
+    private func rawPacketLine(sampleNumber: UInt16, adcValues: [Int32]) -> Data {
         precondition(adcValues.count == 4)
         var bytes = [
             UInt8(sampleNumber & 0x00FF),
@@ -1691,7 +1730,7 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
             bytes.append(UInt8(truncatingIfNeeded: adc >> 16))
         }
         let line = bytes.map { String(format: "%02X", $0) }.joined() + "\r\n"
-        transport.emit(.notification(Data(line.utf8), Date()))
+        return Data(line.utf8)
     }
 
     private func makeBodyweightService(

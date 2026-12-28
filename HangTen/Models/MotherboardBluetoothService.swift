@@ -77,6 +77,7 @@ final class MotherboardBluetoothService: ObservableObject {
     struct TimedMeasurement {
         let measurement: MotherboardMeasurement
         let receivedAtUptime: TimeInterval
+        let sampleContinuous: TimeInterval
     }
 
     struct SessionBinding: Equatable {
@@ -382,7 +383,11 @@ final class MotherboardBluetoothService: ObservableObject {
             return
         }
 
-        for event in parser.append(data, receivedAt: receivedAt) {
+        // Capture one continuous clock receipt per batch.
+        let continuousNow = WorkoutClock.continuousTime
+        let monotonicNow = WorkoutClock.monotonicTime
+        let events = parser.append(data, receivedAt: receivedAt)
+        for (index, event) in events.enumerated() {
             switch event {
             case .calibration(let row):
                 guard (0...3).contains(row.sensor), (0...3).contains(row.calibrationPoint) else {
@@ -406,13 +411,20 @@ final class MotherboardBluetoothService: ObservableObject {
                 lastRawPacketSampleNumber = packet.sampleNumber
                 consecutiveStreamingParserErrors = 0
                 guard let calibration else { continue }
+                let offset = -Double(events.count - 1 - index) * 0.000_001
                 let measurement = MotherboardProtocol.decode(
                     packet,
-                    timestamp: timestamp,
+                    timestamp: timestamp.addingTimeInterval(offset),
                     calibration: calibration,
                     tareKGF: tareKGF
                 )
-                publishMeasurement(measurement, receivedAtUptime: receivedAtUptime)
+                let sampleUptime = receivedAtUptime + offset
+                let sampleContinuous = WorkoutSessionPolicy.projectedContinuousSampleTime(
+                    continuousNow: continuousNow,
+                    monotonicNow: monotonicNow,
+                    sampleUptime: sampleUptime
+                )
+                publishMeasurement(measurement, receivedAtUptime: sampleUptime, sampleContinuous: sampleContinuous)
                 batteryValue = measurement.batteryValue
                 collectTareSample(measurement)
                 collectBodyweightSample(measurement)
@@ -496,6 +508,9 @@ final class MotherboardBluetoothService: ObservableObject {
     }
 
     private func publish(_ samples: [ForceSensorSample], receivedAtUptime: TimeInterval) {
+        // Capture one continuous clock receipt for the whole force-sample batch.
+        let continuousNow = WorkoutClock.continuousTime
+        let monotonicNow = WorkoutClock.monotonicTime
         var accepted: [(sample: ForceSensorSample, offsetFromNewest: TimeInterval)] = []
         var newestOffset: TimeInterval = 0
         var previousTimestamp = lastAcceptedDeviceTimestampMicroseconds
@@ -531,6 +546,11 @@ final class MotherboardBluetoothService: ObservableObject {
                 offset = -Double(accepted.count - 1 - index) * 0.000_001  // microsecond spacing preserves order when projecting to continuous time after sleep
             }
             let sampleUptime = receivedAtUptime + offset
+            let sampleContinuous = WorkoutSessionPolicy.projectedContinuousSampleTime(
+                continuousNow: continuousNow,
+                monotonicNow: monotonicNow,
+                sampleUptime: sampleUptime
+            )
             lastPublishedMeasurementUptime = sampleUptime
             nextForceSensorSampleNumber &+= 1
             let measurement = MotherboardMeasurement(
@@ -540,16 +560,24 @@ final class MotherboardBluetoothService: ObservableObject {
                 sensorLoadsKGF: [],
                 aggregateLoadKGF: max(0, sample.kilogramsForce - aggregateTareKGF)
             )
-            publishMeasurement(measurement, receivedAtUptime: sampleUptime)
+            publishMeasurement(measurement, receivedAtUptime: sampleUptime, sampleContinuous: sampleContinuous)
             batteryValue = nil
             collectTareSample(measurement, untaredAggregateLoadKGF: sample.kilogramsForce)
             collectBodyweightSample(measurement)
         }
     }
 
-    private func publishMeasurement(_ measurement: MotherboardMeasurement, receivedAtUptime: TimeInterval) {
+    private func publishMeasurement(
+        _ measurement: MotherboardMeasurement,
+        receivedAtUptime: TimeInterval,
+        sampleContinuous: TimeInterval
+    ) {
         latestMeasurement = measurement
-        timedMeasurements.send(TimedMeasurement(measurement: measurement, receivedAtUptime: receivedAtUptime))
+        timedMeasurements.send(TimedMeasurement(
+            measurement: measurement,
+            receivedAtUptime: receivedAtUptime,
+            sampleContinuous: sampleContinuous
+        ))
     }
 
     private func handleDisconnect(_ message: String?) {

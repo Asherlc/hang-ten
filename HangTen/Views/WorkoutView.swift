@@ -593,13 +593,8 @@ struct WorkoutView: View {
 			guard scenePhase == .active,
                   sessionState.activeStartUptime != nil, isScaleTrackingReady else { return }
 			let continuousNow = WorkoutClock.continuousTime
-			let monotonicNow = WorkoutClock.monotonicTime
 			guard let activeStart = sessionState.activeStartUptime else { return }
-			let sampleContinuous = WorkoutSessionPolicy.projectedContinuousSampleTime(
-				continuousNow: continuousNow,
-				monotonicNow: monotonicNow,
-				sampleUptime: sample.receivedAtUptime
-			)
+			let sampleContinuous = sample.sampleContinuous
 			guard WorkoutSessionPolicy.isProjectedSampleEligible(
 				sampleContinuous: sampleContinuous,
 				continuousNow: continuousNow,

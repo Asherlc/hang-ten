@@ -9,6 +9,7 @@ struct FreeWorkoutStartSheet: View {
     @State private var latest: FreeWorkoutLog?
     @State private var templates: [FreeWorkoutTemplate] = []
     @State private var path: [FreeWorkoutStartRoute] = []
+    @State private var showsPendingDiscardConfirmation = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -20,6 +21,12 @@ struct FreeWorkoutStartSheet: View {
                 }
             }
             .background(Color.hangBackground)
+            .confirmationDialog("Discard the saved workout snapshot?", isPresented: $showsPendingDiscardConfirmation, titleVisibility: .visible) {
+                Button("Discard", role: .destructive) { discardActive() }
+                Button("Keep workout", role: .cancel) {}
+            } message: {
+                Text("This completed snapshot is waiting to be saved.")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { isPresented = false }
@@ -62,7 +69,7 @@ struct FreeWorkoutStartSheet: View {
                 Button {
                     path = [.session]
                 } label: {
-                    Label("Resume", systemImage: "play.fill")
+                    Label(activeLog?.pendingFinishDate == nil ? "Resume" : "Resume · Save pending", systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -71,7 +78,7 @@ struct FreeWorkoutStartSheet: View {
                 .accessibilityIdentifier("freeWorkout.resume")
 
                 Button(role: .destructive) {
-                    discardActive()
+                    if activeLog?.pendingFinishDate != nil { showsPendingDiscardConfirmation = true } else { discardActive() }
                 } label: {
                     Label("Discard", systemImage: "trash")
                         .frame(maxWidth: .infinity)

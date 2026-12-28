@@ -187,6 +187,51 @@ final class WorkoutSessionStoreTests: XCTestCase {
         XCTAssertNotNil(store.persistenceError)
     }
 
+    func testAppendAfterPartialReadPrunesOnlyVerifiedOldestRecord() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let malformed = session(id: "00000000-0000-0000-0000-000000000099", recordedAt: 0)
+        let malformedData = Data("not JSON".utf8)
+        try malformedData.write(to: currentSessionFileURL(for: malformed))
+        let readable = (1...20).map {
+            session(id: String(format: "00000000-0000-0000-0000-%012d", $0), recordedAt: TimeInterval($0))
+        }
+        for record in readable {
+            try JSONEncoder().encode(record).write(to: currentSessionFileURL(for: record))
+        }
+
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory)
+        store.flush()
+        XCTAssertEqual(store.sessions, readable.sorted(by: { $0.recordedAt > $1.recordedAt }))
+        XCTAssertNotNil(store.persistenceError)
+
+        let newest = session(id: "00000000-0000-0000-0000-000000000021", recordedAt: 21)
+        let append = expectation(description: "append newest during partial read")
+        store.append(newest) { result in
+            if case .failure = result {
+                XCTFail("New unique append should persist during partial read")
+            }
+            append.fulfill()
+        }
+        wait(for: [append], timeout: asynchronousTimeout)
+        store.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: readable[0]).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: newest).path))
+        for record in readable.dropFirst() {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: record).path))
+        }
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: malformed)), malformedData)
+        XCTAssertNotNil(store.persistenceError)
+
+        let reloaded = WorkoutSessionStore(defaults: defaults, directory: directory)
+        reloaded.flush()
+        let expected = ([newest] + Array(readable.dropFirst())).sorted(by: { $0.recordedAt > $1.recordedAt })
+        XCTAssertEqual(reloaded.sessions, expected)
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: malformed)), malformedData)
+        XCTAssertNotNil(reloaded.persistenceError)
+    }
+
     func testExplicitRemoveDeletesReadableRecordDuringPartialRead() throws {
         let defaults = UserDefaults(suiteName: suite)!
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
