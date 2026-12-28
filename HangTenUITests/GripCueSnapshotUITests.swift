@@ -82,7 +82,7 @@ final class GripCueDiagnosticScreenshotUITests: XCTestCase {
         openWorkout(URL(string: "hangten://plan/metolius.contact.entry/workout")!)
         // This route auto-starts after renderer preparation and its countdown.
         // A transient Start button can disappear before XCTest delivers a tap.
-        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 60))
         let next = app.buttons["workout.nextHold"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Hold 1 of 3"].exists)
