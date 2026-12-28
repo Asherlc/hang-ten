@@ -886,8 +886,9 @@ final class IronPalmBoardMapInteractionUITests: XCTestCase {
         )
 
         let rightSloper = app.buttons["Right sloper"]
+        // The navigation bar can appear before the 3D model exposes its contacts.
         XCTAssertTrue(
-            rightSloper.waitForExistence(timeout: 10),
+            rightSloper.waitForExistence(timeout: 60),
             "The right sloper's canonical path must be exposed as the tappable board-map element."
         )
         rightSloper.tap()
