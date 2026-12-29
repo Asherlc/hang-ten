@@ -1,2 +1,7 @@
-// Copy this file to Analytics.local.xcconfig and add the API key locally.
+// Copy this file to Analytics.local.xcconfig and fill in values locally.
+// Each key is read from the app's Info.plist at launch. The Strava client
+// ID and token host are public; the client secret stays in the worker
+// (Tools/Strava/worker.js) and is never shipped in the app.
 ANALYTICS_API_KEY = your_amplitude_api_key
+STRAVA_CLIENT_ID = your_strava_client_id
+STRAVA_TOKEN_HOST = your_token_host.example.com

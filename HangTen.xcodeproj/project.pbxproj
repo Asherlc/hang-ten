@@ -35,6 +35,7 @@
 		A3D000000000000000000003 /* hand-mesh.json in Resources */ = {isa = PBXBuildFile; fileRef = A3D000000000000000000004 /* hand-mesh.json */; };
 		AA0000000000000000000001 /* HangTenApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000001 /* HangTenApp.swift */; };
 		AA0000000000000000000002 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000002 /* AppStore.swift */; };
+		AA0000000000000000000094 /* StravaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000094 /* StravaService.swift */; };
 		C8395706A8CF867C5568979C /* PlanHoldSubstitutions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E56A3EEA8DF91A167E4565A1 /* PlanHoldSubstitutions.swift */; };
 		AA0000000000000000000003 /* TrainingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000003 /* TrainingModels.swift */; };
 		AA0000000000000000000004 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000004 /* DesignSystem.swift */; };
@@ -56,6 +57,7 @@
 		AA0000000000000000000022 /* MotherboardWorkoutRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000025 /* MotherboardWorkoutRecorderTests.swift */; };
 		AA0000000000000000000023 /* MotherboardWorkoutRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000026 /* MotherboardWorkoutRecorder.swift */; };
 		AA0000000000000000000024 /* WorkoutSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000027 /* WorkoutSessionStoreTests.swift */; };
+		AA0000000000000000000095 /* StravaServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000095 /* StravaServiceTests.swift */; };
 		AA0000000000000000000025 /* WorkoutSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000028 /* WorkoutSessionStore.swift */; };
 		AA0000000000000000000026 /* MotherboardBluetoothServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000029 /* MotherboardBluetoothServiceTests.swift */; };
 		AA0000000000000000000027 /* MotherboardBluetoothService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000030 /* MotherboardBluetoothService.swift */; };
@@ -334,6 +336,7 @@
 		AE0000000000000000000017 /* SettingsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsUITests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000001 /* HangTenApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HangTenApp.swift; sourceTree = "<group>"; };
 		BB0000000000000000000002 /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>"; };
+		BB0000000000000000000094 /* StravaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StravaService.swift; sourceTree = "<group>"; };
 		E56A3EEA8DF91A167E4565A1 /* PlanHoldSubstitutions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanHoldSubstitutions.swift; sourceTree = "<group>"; };
 		BB0000000000000000000003 /* TrainingModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingModels.swift; sourceTree = "<group>"; };
 		7387E97C7CC64DED8C447142 /* BoardModelRealityTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../Models/BoardModelRealityTypes.swift; sourceTree = "<group>"; };
@@ -359,6 +362,7 @@
 		BB0000000000000000000025 /* MotherboardWorkoutRecorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotherboardWorkoutRecorderTests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000026 /* MotherboardWorkoutRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotherboardWorkoutRecorder.swift; sourceTree = "<group>"; };
 		BB0000000000000000000027 /* WorkoutSessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutSessionStoreTests.swift; sourceTree = "<group>"; };
+		BB0000000000000000000095 /* StravaServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StravaServiceTests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000028 /* WorkoutSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutSessionStore.swift; sourceTree = "<group>"; };
 		BB0000000000000000000029 /* MotherboardBluetoothServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotherboardBluetoothServiceTests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000030 /* MotherboardBluetoothService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotherboardBluetoothService.swift; sourceTree = "<group>"; };
@@ -708,6 +712,7 @@
 				A271CE000000000000000005 /* WorkoutLiveActivity.swift */,
 				A271CE000000000000000006 /* WorkoutLiveActivityController.swift */,
 				BB0000000000000000000002 /* AppStore.swift */,
+				BB0000000000000000000094 /* StravaService.swift */,
 				BB0000000000000000000009 /* HealthKitService.swift */,
 				E56A3EEA8DF91A167E4565A1 /* PlanHoldSubstitutions.swift */,
 				BB0000000000000000000003 /* TrainingModels.swift */,
@@ -838,6 +843,7 @@
 				BB0000000000000000000023 /* MotherboardProtocolTests.swift */,
 				BB0000000000000000000025 /* MotherboardWorkoutRecorderTests.swift */,
 				BB0000000000000000000027 /* WorkoutSessionStoreTests.swift */,
+				BB0000000000000000000095 /* StravaServiceTests.swift */,
 				BB0000000000000000000029 /* MotherboardBluetoothServiceTests.swift */,
 				BB0000000000000000000031 /* AppStoreTests.swift */,
 				BB0000000000000000000033 /* WorkoutSummaryTests.swift */,
@@ -1186,6 +1192,7 @@
 			files = (
 				AA0000000000000000000001 /* HangTenApp.swift in Sources */,
 				AA0000000000000000000002 /* AppStore.swift in Sources */,
+				AA0000000000000000000094 /* StravaService.swift in Sources */,
 				C8395706A8CF867C5568979C /* PlanHoldSubstitutions.swift in Sources */,
 				AA0000000000000000000003 /* TrainingModels.swift in Sources */,
 				AA0000000000000000000004 /* DesignSystem.swift in Sources */,
@@ -1302,6 +1309,7 @@
 				AA0000000000000000000020 /* MotherboardProtocolTests.swift in Sources */,
 				AA0000000000000000000022 /* MotherboardWorkoutRecorderTests.swift in Sources */,
 				AA0000000000000000000024 /* WorkoutSessionStoreTests.swift in Sources */,
+				AA0000000000000000000095 /* StravaServiceTests.swift in Sources */,
 				AA0000000000000000000026 /* MotherboardBluetoothServiceTests.swift in Sources */,
 				AA0000000000000000000028 /* AppStoreTests.swift in Sources */,
 				AA0000000000000000000033 /* WorkoutSummaryTests.swift in Sources */,

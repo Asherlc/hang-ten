@@ -307,6 +307,8 @@ jobs:
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ANALYTICS_API_KEY: ${{ secrets.ANALYTICS_API_KEY }}
+          STRAVA_CLIENT_ID: ${{ vars.STRAVA_CLIENT_ID }}
+          STRAVA_TOKEN_HOST: ${{ vars.STRAVA_TOKEN_HOST }}
         run: |
           set -euo pipefail
           archive_path="$PWD/build/HangTen.xcarchive"
@@ -317,8 +319,12 @@ jobs:
           trap 'rm -f "$build_settings_xcconfig"' EXIT
           umask 077
           printf 'ANALYTICS_API_KEY = %s\n' "$ANALYTICS_API_KEY" > "$build_settings_xcconfig"
+          printf 'STRAVA_CLIENT_ID = %s\n' "${STRAVA_CLIENT_ID:-}" >> "$build_settings_xcconfig"
+          printf 'STRAVA_TOKEN_HOST = %s\n' "${STRAVA_TOKEN_HOST:-}" >> "$build_settings_xcconfig"
           chmod 600 "$build_settings_xcconfig"
           unset ANALYTICS_API_KEY
+          unset STRAVA_CLIENT_ID
+          unset STRAVA_TOKEN_HOST
           xcodebuild \
             -project HangTen.xcodeproj \
             ${XCTEST_TOOLCHAIN:+-toolchain "$XCTEST_TOOLCHAIN"} \

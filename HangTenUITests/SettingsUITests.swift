@@ -91,6 +91,24 @@ final class SettingsUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+
+    func testStravaConnectCardVisibility() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["train.settings"].waitForExistence(timeout: 10))
+        app.buttons["train.settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+
+        let connect = app.buttons["settings.strava.connect"]
+        app.swipeUp()
+        try XCTSkipUnless(connect.waitForExistence(timeout: 3), "Strava not configured in this build")
+        if !connect.isHittable { app.swipeUp() }
+        XCTAssertTrue(connect.isHittable)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "Settings with Strava Connect"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }
 
 final class WorkoutChooserUITests: XCTestCase {

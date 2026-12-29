@@ -507,7 +507,7 @@ a matching workout. Successful uploads retain their HealthKit UUID while read
 privacy hides them; failures remain retryable and do not discard local history.
 An empty query is ambiguous and does not prove denied read access or no workouts.
 Readable accepted HealthKit records govern the synced progress snapshot. Hang
-Ten has no network history synchronization.
+Ten never imports history from Strava.
 
 The Apple Health card uses sharing/write authorization for its status; Connected
 does not establish readable history. The action mapping is:
@@ -557,3 +557,47 @@ Repeat radio/force checks, HealthKit writes and cross-device restoration on
 signed physical devices before release. Review audible timing with audio enabled
 and alongside other audio to verify ducking. Simulator fixtures and UI tests do
 not establish device measurement accuracy or cross-device Health restoration.
+
+## Strava integration
+
+In Settings, **Connect with Strava** opts this installation into automatic
+posting. Hang Ten requests only `activity:write`. It sends the title, local
+start time (with UTC offset) and elapsed seconds of each newly saved session
+directly to [Strava](https://developers.strava.com/docs/reference/#api-Activities-createActivity)
+as a **Workout**. Strava applies the athlete’s activity privacy settings.
+Guided, custom and freeform sessions all require a successful local save and
+positive duration. The app never uploads prior history, Apple Health records,
+sensor readings or discarded sessions.
+
+### Configure a build
+
+1. Register Hang Ten in [Strava API settings](https://www.strava.com/settings/api).
+   Create a Cloudflare Worker using the ES module [worker.js](../Tools/Strava/worker.js).
+   Set `STRAVA_CLIENT_ID` as a Worker variable and `STRAVA_CLIENT_SECRET` as
+   an encrypted Worker secret. Deploy it on an HTTPS hostname you control.
+   Keep the secret out of Xcode, Git and mobile build settings.
+2. Set Strava’s **Authorization Callback Domain** to that hostname, without
+   a scheme or path. The iOS callback is `hangten://<hostname>/strava/callback`.
+   The Worker handles only token exchange, refresh and revocation. Disable
+   request body logging and apply rate limits at the host.
+3. For local builds, copy `HangTen/Config/Analytics.local.xcconfig.example` to
+   the ignored `HangTen/Config/Analytics.local.xcconfig` if needed. Set
+   `STRAVA_CLIENT_ID` to the numeric ID and `STRAVA_TOKEN_HOST` to the same
+   hostname. For release archives set those two public GitHub Actions repository
+   variables. Builds without both values hide the Strava card.
+4. Run `rtk proxy node --test Tools/Strava/worker.test.js` and the
+   `StravaServiceTests` and `SettingsUITests` suites. For a live check, use
+   a consenting test athlete and verify one saved workout and a disconnect.
+
+### Delivery and disconnect
+
+Hang Ten validates the [OAuth callback](https://developers.strava.com/docs/authentication/)
+and stores rotating tokens in device-only Keychain. A separate local connection
+ID binds pending uploads to that installation and sign-in. The app retries
+offline and rate-limited uploads on activation. When a request may have
+succeeded, check Strava before retrying or discarding pending uploads in
+Settings. Discarding uploads leaves the local workouts intact.
+
+Disconnect clears the local connection and queue immediately and requests
+revocation through the Worker. If offline, the athlete can also revoke access
+in [Strava’s app settings](https://www.strava.com/settings/apps).

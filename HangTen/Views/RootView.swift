@@ -73,6 +73,8 @@ struct RootView: View {
     @EnvironmentObject private var store: AppStore
     @StateObject private var workoutAudioCoach = WorkoutAudioCoach()
     @StateObject private var deepLinkManager = DeepLinkManager()
+    @EnvironmentObject private var stravaService: StravaService
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(WorkoutCountdownSound.storageKey) private var countdownSound = WorkoutCountdownSound.voice
     @State private var selectedTab = RootTab.initial(
         environment: ProcessInfo.processInfo.environment
@@ -128,6 +130,11 @@ struct RootView: View {
                 .iOS(interfaceOrientations: orientationMask)
             )
             #endif
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active {
+                Task { await stravaService.retryOnActivation() }
+            }
         }
         .onOpenURL { url in
             deepLinkManager.handle(url: url)

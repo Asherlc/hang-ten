@@ -36,6 +36,8 @@ rendering, highlighting, and interaction data.
   alongside Skip and Manual tracking choices. The Motherboard protocol is reverse-engineered;
   see [runtime-service notes](docs/IOS_RUNTIME_SERVICES.md) for its limits and
   physical-device validation requirements.
+- Athletes can [connect Strava](docs/IOS_RUNTIME_SERVICES.md#strava-integration)
+  in Settings to post new workouts automatically.
 - A source-linked plan library and lightweight local session progress.
 
 Audited routine definitions live in the checked-in canonical

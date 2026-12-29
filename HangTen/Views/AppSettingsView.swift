@@ -37,6 +37,7 @@ struct AppSettingsView: View {
     @EnvironmentObject private var motherboardSettingsStore: MotherboardSettingsStore
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var stravaService: StravaService
     @AppStorage(WorkoutCountdownSound.storageKey) private var countdownSound = WorkoutCountdownSound.voice
 
     var body: some View {
@@ -61,6 +62,10 @@ struct AppSettingsView: View {
                 }
 
                 healthCard
+
+                if stravaService.isConfigured {
+                    StravaCard(service: stravaService)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -284,5 +289,112 @@ struct AppSettingsView: View {
     private enum HealthAction {
         case connect
         case settings
+    }
+}
+
+private struct StravaCard: View {
+    @ObservedObject var service: StravaService
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "figure.run")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color.hangGreenDark)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        Color.hangGreen.opacity(0.22),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 5) {
+                    CardStatusHeading(
+                        title: "Strava",
+                        status: service.connectionState.label,
+                        tint: stravaStatusTint
+                    )
+
+                    if let message = service.statusMessage {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(Color.hangMuted)
+                    }
+
+                    Text("Automatically post new workouts with their title, start time and duration. Your Strava privacy settings control who can see them.")
+                        .font(.system(.footnote, design: .rounded, weight: .medium))
+                        .foregroundStyle(Color.hangMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !service.isSyncing && service.hasUncertainUpload {
+                Text("A recent upload may already exist on Strava. Check Strava before retrying, or discard pending uploads.")
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Color.holdActiveDeep)
+            }
+
+            if service.isConnected {
+                if !service.isSyncing && service.hasPendingUploads {
+                    Button {
+                        Task { await service.retryPendingUploads() }
+                    } label: {
+                        actionLabel("Retry pending uploads", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.strava.retry")
+
+                    Button {
+                        service.discardPendingUploads()
+                    } label: {
+                        actionLabel("Discard pending uploads", systemImage: "trash")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("settings.strava.discard")
+                }
+
+                Button(role: .destructive) {
+                    Task { await service.disconnect() }
+                } label: {
+                    actionLabel("Disconnect Strava", systemImage: "xmark.circle")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings.strava.disconnect")
+            } else {
+                Button {
+                    Task { await service.connect() }
+                } label: {
+                    actionLabel("Connect with Strava", systemImage: "link")
+                }
+                .buttonStyle(.plain)
+                .disabled(service.connectionState == .connecting)
+                .accessibilityIdentifier("settings.strava.connect")
+            }
+        }
+        .hangCard()
+    }
+
+    private var stravaStatusTint: Color {
+        switch service.connectionState {
+        case .connected: .hangGreenDark
+        case .error, .needsReconnect: .holdActiveDeep
+        case .notConnected, .connecting: .hangMuted
+        }
+    }
+
+    private func actionLabel(_ title: String, systemImage: String) -> some View {
+        HStack {
+            Image(systemName: systemImage)
+            Text(title)
+            Spacer()
+            Image(systemName: "arrow.right")
+        }
+        .font(.system(.subheadline, design: .rounded, weight: .bold))
+        .foregroundStyle(Color.hangInk)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            Color.hangCream,
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+        )
     }
 }

@@ -43,6 +43,7 @@ final class AppStore: ObservableObject {
     private let customRoutineStore: CustomRoutineStoring
     private let workoutAccessStore: WorkoutAccessStore
     private let telemetry: TelemetryDependencies
+    private let stravaService: StravaService?
     let purchaseManager: PurchaseManager
     private var customDefinitions: [CustomRoutineDefinition]
     private var preservesCompletionError = false
@@ -53,6 +54,7 @@ final class AppStore: ObservableObject {
         workoutSessionStore: WorkoutSessionStoring? = nil,
         workoutHistoryStore: (any WorkoutHistoryPersistence)? = nil,
         customRoutineStore: CustomRoutineStoring? = nil,
+        stravaService: StravaService? = nil,
         defaults: UserDefaults = .standard,
         workoutAccessStore: WorkoutAccessStore? = nil,
         purchaseManager: PurchaseManager? = nil,
@@ -73,6 +75,7 @@ final class AppStore: ObservableObject {
         #endif
         self.healthKitService = healthKitService
         self.telemetry = telemetry
+        self.stravaService = stravaService
 
         let resolvedCustomRoutineStore = customRoutineStore ?? CustomRoutineStore(defaults: defaults)
         self.customRoutineStore = resolvedCustomRoutineStore
@@ -549,15 +552,7 @@ final class AppStore: ObservableObject {
         activityIntervals: [Range<TimeInterval>]? = nil
     ) {
         if let session {
-            workoutSessionStore.append(session) { [weak self] result in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.recordSessionPersistence(result)
-                    if case .success = result {
-                        self.recordSavedWorkoutAccess()
-                    }
-                }
-            }
+            appendSession(session)
         }
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = plan.title
@@ -634,19 +629,26 @@ final class AppStore: ObservableObject {
         )
     }
 
-    /// Saves a scale-only Freeform session through the existing session and
-    /// workout-history stores. No board, hand, grip, or prescription context is
-    /// fabricated for HealthKit.
-    func saveFreeformSession(_ session: WorkoutSessionRecord) {
+    private func appendSession(_ session: WorkoutSessionRecord) {
+        let connection = stravaService?.connectionID
         workoutSessionStore.append(session) { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.recordSessionPersistence(result)
-                if case .success = result {
-                    self.recordSavedWorkoutAccess()
+                guard case .success = result else { return }
+                self.recordSavedWorkoutAccess()
+                if let connection {
+                    await self.stravaService?.handleSavedSession(session, for: connection)
                 }
             }
         }
+    }
+
+    /// Saves a scale-only Freeform session through the existing session and
+    /// workout-history stores. No board, hand, grip, or prescription context is
+    /// fabricated for HealthKit.
+    func saveFreeformSession(_ session: WorkoutSessionRecord) {
+        appendSession(session)
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = session.planTitle
         setHealthAuthorizationError(nil, kind: nil)

@@ -2792,7 +2792,7 @@ private enum SessionAppendTestError: Error {
     case failed
 }
 
-private final class ControllableAppendWorkoutSessionStore: WorkoutSessionStoring {
+final class ControllableAppendWorkoutSessionStore: WorkoutSessionStoring {
     private(set) var sessions: [WorkoutSessionRecord] = []
     var persistenceError: String? { nil }
     private var appendCompletion: ((Result<Void, Error>) -> Void)?
