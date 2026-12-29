@@ -532,6 +532,66 @@ values. Every builder stage reports failures. Saves require write authorization
 and a positive interval; the end is capped at the earlier of planned active end
 or Log session time so early completion cannot write a future end date.
 
+## Strava auto-post
+
+Strava posting is opt-in. The Settings card appears only when both build settings
+are present, `STRAVA_CLIENT_ID` (public) and `STRAVA_TOKEN_URL` (HTTPS token
+relay). No Strava client secret is bundled in the app.
+
+Connect uses `ASWebAuthenticationSession` only after an explicit user action.
+The app requests `activity:write` and validates the callback as
+`hangten://<STRAVA_TOKEN_URL host>/callback` with the expected state and scope
+before exchanging the code. Register that exact FQDN callback host on the Strava
+developer dashboard. Tokens are stored device-only in Keychain
+(`AfterFirstUnlockThisDeviceOnly`). Tokens are never forwarded through redirects.
+
+The token relay is a minimal dependency-free Cloudflare Worker
+(`Tools/Strava/worker.mjs`). It accepts `POST /token` JSON with either
+`grant_type=authorization_code` and `code` or `grant_type=refresh_token` and
+`refresh_token`. It validates the grant fields, injects server-side
+`STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET`, and forwards a form-encoded
+(`application/x-www-form-urlencoded`) POST to Strava's token endpoint with
+`redirect:error`. It returns only the allowlisted token fields
+`access_token`, `refresh_token`, and `expires_at` on success. Error responses
+are sanitized. 400, 401, and 429 map to fixed local error bodies. Unexpected
+upstream statuses, invalid upstream JSON or missing fields, and redirect
+failures return a generic 502. Raw upstream payloads and secrets are never
+returned.
+
+Deploy the Worker with `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` secrets.
+Set iOS build settings to the Worker URL. For local development put the values
+in `HangTen/Config/Analytics.local.xcconfig`. For release builds configure the
+GitHub repository Actions variables `STRAVA_CLIENT_ID` and `STRAVA_TOKEN_URL`.
+Apply a recommended edge rate limit to the public `/token` endpoint.
+
+Local xcconfig example
+
+```xcconfig
+STRAVA_CLIENT_ID = 12345
+STRAVA_TOKEN_URL = https:/$()/<your-worker-domain>/token
+```
+
+Official Strava references
+- [Strava API Authentication](https://developers.strava.com/docs/authentication/)
+- [Strava API Reference](https://developers.strava.com/docs/reference/)
+
+After a successful local workout save, Hang Ten may enqueue that saved session's
+title, local start time, and duration for Strava. It does not scan history. It
+does not post while disconnected or paused. It clears queued posts on disconnect
+or account change so stale cross-account posts cannot leak. Disconnect also
+attempts best-effort deauthorization and always clears local state.
+
+Delivery is best-effort. Offline and definite transport failures retry later.
+429 retries later. 5xx activity responses are treated as ambiguous (including
+502 and 504 proxy responses after a possible backend commit) and are not blindly
+retried to avoid duplicates. Revoked or invalid grants require reconnect.
+
+Release and privacy. Strava credentials are a public client ID and a server-held
+secret only. iOS CI passes only optional public vars (`STRAVA_CLIENT_ID`,
+`STRAVA_TOKEN_URL`) as xcodebuild build settings. No Strava secret is used in
+iOS CI. The in-app disclosure states that new workouts are posted with title,
+start time, and duration and that the user's Strava privacy settings apply.
+
 ## Orientation and validation
 
 The target supports portrait and both landscape orientations on iPhone, and all

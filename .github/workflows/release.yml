@@ -307,6 +307,8 @@ jobs:
         env:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           ANALYTICS_API_KEY: ${{ secrets.ANALYTICS_API_KEY }}
+          STRAVA_CLIENT_ID: ${{ vars.STRAVA_CLIENT_ID }}
+          STRAVA_TOKEN_URL: ${{ vars.STRAVA_TOKEN_URL }}
         run: |
           set -euo pipefail
           archive_path="$PWD/build/HangTen.xcarchive"
@@ -333,6 +335,8 @@ jobs:
             HANGTEN_LIVE_ACTIVITY_PROFILE_SPECIFIER="$LIVE_ACTIVITY_PROVISIONING_PROFILE_UUID" \
             MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            STRAVA_CLIENT_ID="$STRAVA_CLIENT_ID" \
+            STRAVA_TOKEN_URL="$STRAVA_TOKEN_URL" \
             -xcconfig "$build_settings_xcconfig" \
             COMPILER_INDEX_STORE_ENABLE=NO \
             clean archive

@@ -44,6 +44,7 @@ final class AppStore: ObservableObject {
     private let workoutAccessStore: WorkoutAccessStore
     private let telemetry: TelemetryDependencies
     let purchaseManager: PurchaseManager
+    let stravaPostingService: StravaPostingService
     private var customDefinitions: [CustomRoutineDefinition]
     private var preservesCompletionError = false
     private var healthAuthorizationErrorKind: HealthErrorKind?
@@ -56,12 +57,14 @@ final class AppStore: ObservableObject {
         defaults: UserDefaults = .standard,
         workoutAccessStore: WorkoutAccessStore? = nil,
         purchaseManager: PurchaseManager? = nil,
-        telemetry: TelemetryDependencies = .noOp()
+        telemetry: TelemetryDependencies = .noOp(),
+        stravaPostingService: StravaPostingService? = nil
     ) {
         self.defaults = defaults
         CustomRoutineStore.removeLegacyPersistence(from: defaults)
         self.workoutAccessStore = workoutAccessStore ?? WorkoutAccessStore(defaults: defaults)
         self.purchaseManager = purchaseManager ?? PurchaseManager()
+        self.stravaPostingService = stravaPostingService ?? StravaPostingService(defaults: defaults)
         let persistedBoardID = defaults.string(forKey: Self.selectedBoardIDKey)
         selectedBoard = BoardCatalog.all.first { $0.id == persistedBoardID }
             ?? BoardCatalog.defaultBoard
@@ -533,6 +536,25 @@ final class AppStore: ObservableObject {
         CustomRoutineStore.metadata(for: definition)
     }
 
+    /// Shared persistence path for every saved workout after the local append succeeds.
+    private func appendPersistedSession(_ session: WorkoutSessionRecord) {
+        workoutSessionStore.append(session) { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.recordSessionPersistence(result)
+                if case .success = result {
+                    self.stravaPostingService.enqueue(
+                        sessionID: session.id,
+                        name: session.planTitle,
+                        startDate: session.startDate,
+                        endDate: session.endDate
+                    )
+                    self.recordSavedWorkoutAccess()
+                }
+            }
+        }
+    }
+
     func markSessionComplete(
         _ plan: TrainingPlan,
         board: BoardRevision,
@@ -549,15 +571,7 @@ final class AppStore: ObservableObject {
         activityIntervals: [Range<TimeInterval>]? = nil
     ) {
         if let session {
-            workoutSessionStore.append(session) { [weak self] result in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.recordSessionPersistence(result)
-                    if case .success = result {
-                        self.recordSavedWorkoutAccess()
-                    }
-                }
-            }
+            appendPersistedSession(session)
         }
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = plan.title
@@ -634,19 +648,8 @@ final class AppStore: ObservableObject {
         )
     }
 
-    /// Saves a scale-only Freeform session through the existing session and
-    /// workout-history stores. No board, hand, grip, or prescription context is
-    /// fabricated for HealthKit.
     func saveFreeformSession(_ session: WorkoutSessionRecord) {
-        workoutSessionStore.append(session) { [weak self] result in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.recordSessionPersistence(result)
-                if case .success = result {
-                    self.recordSavedWorkoutAccess()
-                }
-            }
-        }
+        appendPersistedSession(session)
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = session.planTitle
         setHealthAuthorizationError(nil, kind: nil)

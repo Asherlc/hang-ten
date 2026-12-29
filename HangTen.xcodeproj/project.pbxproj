@@ -18,6 +18,8 @@
 		CB707FE2387AC0729033FBAF /* PlansView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96F75E43E3A9E27C57CE4FD4 /* PlansView.swift */; };
 		A4D000000000000000000001 /* BoardWoodSurfaceShader.metal in Sources */ = {isa = PBXBuildFile; fileRef = A4D000000000000000000002 /* BoardWoodSurfaceShader.metal */; };
 		00EF7326782F40D0B2C91B8B /* DeepLinkManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5C810A83CBE426896962023 /* DeepLinkManager.swift */; settings = {ATTRIBUTES = (); }; };
+		AA00000000000000000000E9 /* StravaPostingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000000E9 /* StravaPostingService.swift */; };
+		AA00000000000000000000EA /* StravaPostingServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000000EA /* StravaPostingServiceTests.swift */; };
 		36C9B0D20A18D7D5A46A4A67 /* FreeWorkoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A564BC280D6FB491874B17 /* FreeWorkoutTests.swift */; };
 		5F8F1B1E5F16242FFEF5C807 /* FreeWorkoutUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6670079FFE3AE1A4777B8E1A /* FreeWorkoutUITests.swift */; };
 		603989B98E5B7304174C4475 /* FreeWorkoutDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3230C10F7BBC83F3F9EB919 /* FreeWorkoutDraft.swift */; };
@@ -514,6 +516,8 @@
 		E32000000000000000000005 /* SuspensionProfiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuspensionProfiles.swift; sourceTree = "<group>"; };
 		E32000000000000000000006 /* OrbitPanGestureDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbitPanGestureDelegate.swift; sourceTree = "<group>"; };
 		E5C810A83CBE426896962023 /* DeepLinkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HangTen/Models/DeepLinkManager.swift; sourceTree = "<group>"; };
+		BB00000000000000000000E9 /* StravaPostingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StravaPostingService.swift; sourceTree = "<group>"; };
+		BB00000000000000000000EA /* StravaPostingServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StravaPostingServiceTests.swift; sourceTree = "<group>"; };
 		JB0000000000000000000002 /* j-bryant-ftg-32 Hangboards */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "j-bryant-ftg-32 Hangboards"; path = "$(DERIVED_FILE_DIR)/HangTenModelODR/j-bryant-ftg-32/Hangboards"; sourceTree = "<absolute>"; };
 		D20000000000000000000045 /* yy-verticalboard-first Hangboards */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "yy-verticalboard-first Hangboards"; path = "$(DERIVED_FILE_DIR)/HangTenModelODR/yy-verticalboard-first/Hangboards"; sourceTree = "<absolute>"; };
 		D20000000000000000000046 /* yy-verticalboard-light Hangboards */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "yy-verticalboard-light Hangboards"; path = "$(DERIVED_FILE_DIR)/HangTenModelODR/yy-verticalboard-light/Hangboards"; sourceTree = "<absolute>"; };
@@ -708,6 +712,7 @@
 				A271CE000000000000000005 /* WorkoutLiveActivity.swift */,
 				A271CE000000000000000006 /* WorkoutLiveActivityController.swift */,
 				BB0000000000000000000002 /* AppStore.swift */,
+				BB00000000000000000000E9 /* StravaPostingService.swift */,
 				BB0000000000000000000009 /* HealthKitService.swift */,
 				E56A3EEA8DF91A167E4565A1 /* PlanHoldSubstitutions.swift */,
 				BB0000000000000000000003 /* TrainingModels.swift */,
@@ -886,6 +891,7 @@
 				AD0000000000000000000006 /* OrbitPanArbitrationTests.swift */,
 				BB00000000000000000000A2 /* BoardPickerFiltersTests.swift */,
 				BB00000000000000000000A3 /* DeepLinkManagerTests.swift */,
+				BB00000000000000000000EA /* StravaPostingServiceTests.swift */,
 				C8A564BC280D6FB491874B17 /* FreeWorkoutTests.swift */,
 				4F112E2145AE4C0AA500D26A /* FreeWorkoutLogTests.swift */,
 				FD0000000000000000000006 /* FreeformWorkoutTests.swift */,
@@ -1263,6 +1269,7 @@
 				AB0000000000000000000001 /* Telemetry.swift in Sources */,
 				AB0000000000000000000002 /* AmplitudeAnalyticsTelemetry.swift in Sources */,
 				00EF7326782F40D0B2C91B8B /* DeepLinkManager.swift in Sources */,
+				AA00000000000000000000E9 /* StravaPostingService.swift in Sources */,
 				AB0000000000000000000003 /* SentryDiagnostics.swift in Sources */,
 				AB0000000000000000000009 /* SentryUserReports.swift in Sources */,
 				AA00000000000000000000E8 /* ReportProblemView.swift in Sources */,
@@ -1345,6 +1352,7 @@
 				AA00000000000000000000A1 /* TelemetryTests.swift in Sources */,
 				AA00000000000000000000A2 /* BoardPickerFiltersTests.swift in Sources */,
 				AA00000000000000000000A3 /* DeepLinkManagerTests.swift in Sources */,
+				AA00000000000000000000EA /* StravaPostingServiceTests.swift in Sources */,
 				D17B041F5B0D1C9C2EBFC1A4 /* PlanHoldSubstitutionTests.swift in Sources */,
 				AA0000000000000000000090 /* BoardTargetSubstitutionTests.swift in Sources */,
 				AD0000000000000000000001 /* GripHandCueCardTests.swift in Sources */,

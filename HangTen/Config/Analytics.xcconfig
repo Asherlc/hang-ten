@@ -1,3 +1,5 @@
 ANALYTICS_API_KEY =
 SENTRY_DSN = https://088ccff208bb716d4f9a6684fdaed553@o4511073249067008.ingest.us.sentry.io/4511905306640384
+STRAVA_CLIENT_ID =
+STRAVA_TOKEN_URL =
 #include? "Analytics.local.xcconfig"

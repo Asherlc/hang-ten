@@ -71,6 +71,7 @@ enum RootTab: Hashable, CaseIterable {
 
 struct RootView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var workoutAudioCoach = WorkoutAudioCoach()
     @StateObject private var deepLinkManager = DeepLinkManager()
     @AppStorage(WorkoutCountdownSound.storageKey) private var countdownSound = WorkoutCountdownSound.voice
@@ -107,6 +108,11 @@ struct RootView: View {
 		.onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
 			store.flushSessionPersistenceSynchronously()
 		}
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                store.stravaPostingService.resume()
+            }
+        }
         .onAppear {
             #if DEBUG
             let environment = ProcessInfo.processInfo.environment

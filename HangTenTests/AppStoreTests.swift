@@ -2417,6 +2417,92 @@ private final class FakeWorkoutHealthStore: WorkoutHealthStore {
         withExtendedLifetime(observation) {}
     }
 
+    func testSuccessfulLocalSaveEnqueuesStravaPost() async throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: "HangTen.strava.autoPostEnabled.v1")
+        let tokenStore = MockStravaTokenStore(session: StravaStoredSession(
+            accountID: UUID(),
+            tokens: StravaTokens(accessToken: "access-token", refreshToken: "refresh-token", expiresAt: .distantFuture)
+        ))
+        let transport = MockStravaTransport()
+        transport.setResult(data: Data(), statusCode: 201)
+        let strava = StravaPostingService(
+            configuration: StravaConfiguration(clientID: "123456", tokenURL: try XCTUnwrap(URL(string: "https://tokens.example.invalid/token"))),
+            tokenStore: tokenStore,
+            transport: transport,
+            authenticator: MockStravaAuthorizer(),
+            defaults: defaults
+        )
+        let store = AppStore(
+            workoutSessionStore: PreloadedWorkoutSessionStore(sessions: []),
+            defaults: defaults,
+            stravaPostingService: strava
+        )
+        let record = workoutSessionRecord(planTitle: "Strava Save")
+        let start = record.startDate
+        let end = record.endDate
+
+        store.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: start,
+            endDate: end,
+            session: record
+        )
+
+        let posted = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in transport.requests.count == 1 },
+            object: nil
+        )
+        await fulfillment(of: [posted], timeout: 5)
+
+        XCTAssertEqual(transport.requests.count, 1)
+        let request = try XCTUnwrap(transport.requests.first)
+        XCTAssertEqual(request.url?.absoluteString, "https://www.strava.com/api/v3/activities")
+        let body = try XCTUnwrap(String(data: XCTUnwrap(request.httpBody), encoding: .utf8))
+        XCTAssertTrue(body.contains("name=Strava+Save"))
+    }
+
+    func testFailedLocalSaveDoesNotEnqueueStravaPost() async throws {
+        let defaults = makeDefaults()
+        defaults.set(true, forKey: "HangTen.strava.autoPostEnabled.v1")
+        let tokenStore = MockStravaTokenStore(session: StravaStoredSession(
+            accountID: UUID(),
+            tokens: StravaTokens(accessToken: "access-token", refreshToken: "refresh-token", expiresAt: .distantFuture)
+        ))
+        let transport = MockStravaTransport()
+        transport.setResult(data: Data(), statusCode: 201)
+        let strava = StravaPostingService(
+            configuration: StravaConfiguration(clientID: "123456", tokenURL: try XCTUnwrap(URL(string: "https://tokens.example.invalid/token"))),
+            tokenStore: tokenStore,
+            transport: transport,
+            authenticator: MockStravaAuthorizer(),
+            defaults: defaults
+        )
+        let store = AppStore(
+            workoutSessionStore: FailingWorkoutSessionStore(),
+            defaults: defaults,
+            stravaPostingService: strava
+        )
+        let record = workoutSessionRecord(planTitle: "Should Not Post")
+
+        store.markSessionComplete(
+            PlanCatalog.metoliusTenMinute,
+            startDate: record.startDate,
+            endDate: record.endDate,
+            session: record
+        )
+
+        let failed = expectation(description: "local save failed")
+        let failureObservation = store.$sessionPersistenceError.compactMap { $0 }.first().sink { _ in
+            failed.fulfill()
+        }
+        await fulfillment(of: [failed], timeout: 5)
+        withExtendedLifetime(failureObservation) {}
+
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertEqual(strava.pendingCount, 0)
+    }
+
     func testBackgroundPersistenceKeepsBackgroundTaskUntilAsyncFlushCompletes() async {
         let defaults = makeDefaults()
         let sessionStore = DeferredFlushWorkoutSessionStore()
@@ -2827,6 +2913,7 @@ private final class ControllableAppendWorkoutSessionStore: WorkoutSessionStoring
         }
     }
 }
+
 
 private final class DeferredFlushWorkoutSessionStore: WorkoutSessionStoring {
     private(set) var sessions: [WorkoutSessionRecord] = []

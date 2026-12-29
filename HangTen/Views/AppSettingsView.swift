@@ -61,6 +61,10 @@ struct AppSettingsView: View {
                 }
 
                 healthCard
+
+                if StravaPostingService.isConfigured {
+                    StravaSettingsCard(service: store.stravaPostingService)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.top, 18)
@@ -284,5 +288,102 @@ struct AppSettingsView: View {
     private enum HealthAction {
         case connect
         case settings
+    }
+}
+
+private struct StravaSettingsCard: View {
+    @ObservedObject var service: StravaPostingService
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "figure.climbing")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color.hangGreenDark)
+                    .frame(width: 34, height: 34)
+                    .background(
+                        Color.hangGreen.opacity(0.22),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+
+                VStack(alignment: .leading, spacing: 5) {
+                    CardStatusHeading(
+                        title: "Strava",
+                        status: service.statusLabel,
+                        tint: statusTint
+                    )
+                    if let detail = service.statusDetail {
+                        Text(detail)
+                            .font(.system(.footnote, design: .rounded, weight: .medium))
+                            .foregroundStyle(Color.hangMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if !service.isConnected && !service.isConnecting {
+                        Text("Automatically post new workouts with their title, start time and duration. Your Strava privacy settings apply.")
+                            .font(.system(.footnote, design: .rounded, weight: .medium))
+                            .foregroundStyle(Color.hangMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            if let errorMessage = service.errorMessage {
+                Text(errorMessage)
+                    .font(.system(.caption, design: .rounded, weight: .semibold))
+                    .foregroundStyle(Color.holdActiveDeep)
+            }
+
+            if service.isConnected {
+                Toggle("Auto-post completed workouts", isOn: Binding(
+                    get: { service.isAutoPostEnabled },
+                    set: { service.setAutoPostEnabled($0) }
+                ))
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangInk)
+
+                Button(action: { service.disconnect() }) {
+                    Text("Disconnect from Strava")
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(Color.hangInk)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("strava.disconnect")
+            } else if !service.isConnecting {
+                Button(action: { Task { await service.connect() } }) {
+                    HStack {
+                        Text("Connect Strava")
+                        Spacer()
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangInk)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color.hangCream, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(service.isConnecting)
+                .accessibilityIdentifier("strava.connect")
+            } else {
+                Text("Connecting…")
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.hangMuted)
+            }
+        }
+        .padding(16)
+        .background(
+            Color.hangGreen.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+        )
+    }
+
+    private var statusTint: Color {
+        switch service.statusLabel {
+        case "Connecting": return .hangMuted
+        case "Not connected": return .holdActiveDeep
+        default: return .hangGreenDark
+        }
     }
 }
