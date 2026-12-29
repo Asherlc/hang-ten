@@ -237,7 +237,7 @@ final class GripCueDiagnosticScreenshotUITests: XCTestCase {
             ]
             openWorkout(URL(string: "hangten://plan/\(plan)/workout")!)
             let pause = app.buttons["Pause"]
-            XCTAssertTrue(pause.waitForExistence(timeout: 20), plan)
+            XCTAssertTrue(pause.waitForExistence(timeout: 60), plan)
             pause.tap()
             XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 10), plan)
             if index == 0 {

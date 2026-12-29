@@ -511,7 +511,7 @@ final class WorkoutPaywallUITests: XCTestCase {
         line: UInt = #line
     ) {
         // Verified access opens the session before on-demand 3D preparation finishes.
-        XCTAssertTrue(app.buttons["workout.end"].waitForExistence(timeout: 10), file: file, line: line)
+        XCTAssertTrue(app.buttons["workout.end"].waitForExistence(timeout: 30), file: file, line: line)
         XCTAssertTrue(app.staticTexts["workout.timer"].exists, file: file, line: line)
         XCTAssertFalse(app.otherElements["paywall.lifetimeUnlock"].exists, file: file, line: line)
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

@@ -463,8 +463,10 @@ final class WorkoutEndUITests: XCTestCase {
     private func historySessions(in app: XCUIApplication) -> XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", activeHistoryTitle))
     }
+}
 
-    private func selectWorkoutStep(titled title: String, in app: XCUIApplication) {
+extension XCTestCase {
+    func selectWorkoutStep(titled title: String, in app: XCUIApplication) {
         app.buttons["workout.routinePicker"].tap()
         let navigationBar = app.navigationBars["Routine"]
         XCTAssertTrue(navigationBar.waitForExistence(timeout: 5))
@@ -491,7 +493,10 @@ final class WorkoutEndUITests: XCTestCase {
                 return
             }
             if frame.height > 0, frame.height.isFinite, frame.minY < top {
-                scrollView.swipeDown()
+                // Dragging in the margin avoids activating a row and crossing the target in landscape.
+                let start = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.25))
+                let end = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.75))
+                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
             } else {
                 scrollView.swipeUp()
             }
@@ -500,7 +505,7 @@ final class WorkoutEndUITests: XCTestCase {
         XCTFail("Workout step must be selectable: \(title)")
     }
 
-    private func attachScreenshot(named name: String) {
+    fileprivate func attachScreenshot(named name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
