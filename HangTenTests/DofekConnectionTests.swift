@@ -385,7 +385,10 @@ final class DofekConnectionTests: XCTestCase {
         connection.recordSaved(activity())
         try await waitUntil { !connection.connected }
         XCTAssertTrue(connection.requiresReconnect)
-        XCTAssertEqual(connection.status, "Dofek authorization expired. Reconnect to resume uploads.")
+        XCTAssertEqual(
+            connection.status,
+            "Dofek authorization expired. Pending uploads were cleared. Your workouts are still saved in Hang Ten. Reconnect to send new workouts."
+        )
         XCTAssertNil(credentials.values["grant"])
         XCTAssertEqual(connection.pendingCount, 0)
     }

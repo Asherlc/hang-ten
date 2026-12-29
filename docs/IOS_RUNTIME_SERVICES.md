@@ -54,7 +54,8 @@ consent are excluded, including finishes still pending at consent time. It
 never queries or uploads historical sessions. Immutable JSON payloads and retry
 deadlines persist locally per grant; one serialized uploader refreshes expired
 tokens, retries a `401` once, honors `Retry-After`, and backs off on transient
-failures. Invalid grants require reconnecting; permanent submission errors are
+failures. Invalid grants clear pending uploads and require reconnecting; after
+reconnect, only new workouts are sent. Permanent submission errors are
 removed from the retry queue with a visible status. Disconnect revokes the
 refresh token best-effort, drops pending uploads, and keeps local workout
 records. Dofek activity upload does not change Apple Health behavior.

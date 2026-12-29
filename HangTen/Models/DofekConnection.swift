@@ -663,7 +663,7 @@ final class DofekConnection: ObservableObject {
         case "invalid_grant":
             disconnect()
             requiresReconnect = true
-            status = "Dofek authorization expired. Reconnect to resume uploads."
+            status = "Dofek authorization expired. Pending uploads were cleared. Your workouts are still saved in Hang Ten. Reconnect to send new workouts."
         case "invalid_client":
             draining = false
             status = "Dofek app setup error. Check the registered client ID."
