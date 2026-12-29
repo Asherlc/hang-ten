@@ -44,6 +44,7 @@ final class AppStore: ObservableObject {
     private let workoutAccessStore: WorkoutAccessStore
     private let telemetry: TelemetryDependencies
     let purchaseManager: PurchaseManager
+    let dofekConnection: DofekConnection
     private var customDefinitions: [CustomRoutineDefinition]
     private var preservesCompletionError = false
     private var healthAuthorizationErrorKind: HealthErrorKind?
@@ -56,12 +57,14 @@ final class AppStore: ObservableObject {
         defaults: UserDefaults = .standard,
         workoutAccessStore: WorkoutAccessStore? = nil,
         purchaseManager: PurchaseManager? = nil,
+        dofekConnection: DofekConnection? = nil,
         telemetry: TelemetryDependencies = .noOp()
     ) {
         self.defaults = defaults
         CustomRoutineStore.removeLegacyPersistence(from: defaults)
         self.workoutAccessStore = workoutAccessStore ?? WorkoutAccessStore(defaults: defaults)
         self.purchaseManager = purchaseManager ?? PurchaseManager()
+        self.dofekConnection = dofekConnection ?? DofekConnection(configuration: DofekConfiguration(clientID: "", callbackHost: ""), defaults: defaults)
         let persistedBoardID = defaults.string(forKey: Self.selectedBoardIDKey)
         selectedBoard = BoardCatalog.all.first { $0.id == persistedBoardID }
             ?? BoardCatalog.defaultBoard
@@ -551,6 +554,15 @@ final class AppStore: ObservableObject {
         onLocalSave: ((Bool) -> Void)? = nil
     ) {
         let sessionID = session?.id ?? UUID()
+        let dofekSaveSnapshot = session.flatMap {
+            dofekConnection.captureForSave(
+                id: $0.id,
+                title: $0.planTitle,
+                startDate: $0.startDate,
+                endDate: $0.endDate,
+                startUTCOffsetSeconds: $0.startUTCOffsetSeconds
+            )
+        }
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = plan.title
         setHealthAuthorizationError(nil, kind: nil)
@@ -600,6 +612,7 @@ final class AppStore: ObservableObject {
                             activityContext: activityContext,
                             shouldUploadToHealthKit: recordingErrorMessage == nil,
                             recordQuotaForSessionID: sessionID,
+                            dofekSaveSnapshot: dofekSaveSnapshot,
                             recordingErrorMessage: recordingErrorMessage,
                             onLocalSave: onLocalSave
                         )
@@ -619,6 +632,7 @@ final class AppStore: ObservableObject {
                 activityContext: activityContext,
                 shouldUploadToHealthKit: recordingErrorMessage == nil,
                 recordQuotaForSessionID: nil,
+                dofekSaveSnapshot: nil,
                 recordingErrorMessage: recordingErrorMessage,
                 onLocalSave: onLocalSave
             )
@@ -653,6 +667,13 @@ final class AppStore: ObservableObject {
     /// workout-history stores. No board, hand, grip, or prescription context is
     /// fabricated for HealthKit.
     func saveFreeformSession(_ session: WorkoutSessionRecord, onLocalSave: ((Bool) -> Void)? = nil) {
+        let dofekSaveSnapshot = dofekConnection.captureForSave(
+            id: session.id,
+            title: session.planTitle,
+            startDate: session.startDate,
+            endDate: session.endDate,
+            startUTCOffsetSeconds: session.startUTCOffsetSeconds
+        )
         sessionHistory = workoutSessionStore.sessions
         lastSessionTitle = session.planTitle
         setHealthAuthorizationError(nil, kind: nil)
@@ -672,6 +693,7 @@ final class AppStore: ObservableObject {
                         activityContext: nil,
                         shouldUploadToHealthKit: true,
                         recordQuotaForSessionID: session.id,
+                        dofekSaveSnapshot: dofekSaveSnapshot,
                         recordingErrorMessage: nil,
                         onLocalSave: onLocalSave
                     )
@@ -691,6 +713,7 @@ final class AppStore: ObservableObject {
         activityContext: PendingWorkoutActivityContext?,
         shouldUploadToHealthKit: Bool,
         recordQuotaForSessionID: UUID?,
+        dofekSaveSnapshot: DofekSaveSnapshot?,
         recordingErrorMessage: String?,
         onLocalSave: ((Bool) -> Void)?
     ) {
@@ -706,6 +729,10 @@ final class AppStore: ObservableObject {
                 guard let self else { return }
                 if didPersist, let recordQuotaForSessionID {
                     self.recordSavedWorkoutAccess(id: recordQuotaForSessionID)
+                }
+                if didPersist, let dofekSaveSnapshot,
+                   recordQuotaForSessionID == dofekSaveSnapshot.activity.id {
+                    self.dofekConnection.recordSaved(dofekSaveSnapshot)
                 }
                 onLocalSave?(didPersist)
             }

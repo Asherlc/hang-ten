@@ -1,3 +1,6 @@
 ANALYTICS_API_KEY =
+DOFEK_CLIENT_ID =
+DOFEK_CALLBACK_HOST =
 SENTRY_DSN = https://088ccff208bb716d4f9a6684fdaed553@o4511073249067008.ingest.us.sentry.io/4511905306640384
+HANGTEN_APP_ENTITLEMENTS = HangTen/HangTen.entitlements
 #include? "Analytics.local.xcconfig"

@@ -133,6 +133,7 @@ struct FreeExercise: Codable, Hashable, Identifiable {
 struct FreeWorkoutLog: Codable, Hashable, Identifiable {
     var id: UUID
     var startedAt: Date
+    var startUTCOffsetSeconds: Int?
     var boardID: String?
     var exercises: [FreeExercise]
     /// Absolute rest deadline for the active session; not part of templates/history semantics.
@@ -144,12 +145,14 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
     init(
         id: UUID = UUID(),
         startedAt: Date = Date(),
+        startUTCOffsetSeconds: Int? = nil,
         boardID: String? = nil,
         exercises: [FreeExercise] = [],
         restEndsAt: Date? = nil
     ) {
         self.id = id
         self.startedAt = startedAt
+        self.startUTCOffsetSeconds = startUTCOffsetSeconds ?? TimeZone.current.secondsFromGMT(for: startedAt)
         self.boardID = boardID
         self.exercises = exercises
         self.restEndsAt = restEndsAt
@@ -304,6 +307,7 @@ struct FreeWorkoutLog: Codable, Hashable, Identifiable {
         FreeWorkoutLog(
             id: id,
             startedAt: startedAt,
+            startUTCOffsetSeconds: startUTCOffsetSeconds,
             boardID: boardID,
             exercises: exercises.compactMap { exercise in
                 let completed = exercise.sets.filter(\.isCompleted)

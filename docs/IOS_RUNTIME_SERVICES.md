@@ -4,6 +4,61 @@ This reference covers navigation, scale tracking, workout timing, audio,
 orientation, recording and Apple Health. Use the
 [isolated simulator guide](IOS_SIMULATOR_VALIDATION.md) for review commands.
 
+## Dofek activity summaries
+
+The optional Dofek connection is configured only when all three build settings
+are explicit: `HANGTEN_APP_ENTITLEMENTS=HangTen/HangTen.Dofek.entitlements`,
+`DOFEK_CLIENT_ID=<registered public client ID>`, and
+`DOFEK_CALLBACK_HOST=<registered HTTPS host>`. The default
+`HANGTEN_APP_ENTITLEMENTS` is `HangTen/HangTen.entitlements`, which preserves
+HealthKit signing without enabling Dofek. The Info.plist gate requires the
+selected Dofek entitlement file and both nonempty Dofek values.
+
+At [Dofek Developer Integrations](https://dofek.fit/developer-integrations),
+register the exact HTTPS callback
+`https://<host>/oauth/dofek` with Dofek. Add **both** `webcredentials:<host>`
+(required by `ASWebAuthenticationSession` for an HTTPS callback) and
+`applinks:<host>` to the app's Associated Domains entitlement. Serve an
+`application/json` AASA file at `https://<host>/.well-known/apple-app-site-association`
+with matching application identifiers in both sections, for example:
+
+```json
+{
+  "webcredentials": {
+    "apps": ["68LEL35DQ9.com.hangten.training"]
+  },
+  "applinks": {
+    "details": [{
+      "appIDs": ["68LEL35DQ9.com.hangten.training"],
+      "components": [{ "/": "/oauth/dofek" }]
+    }]
+  }
+}
+```
+
+Replace `<host>` with the registered callback host. `68LEL35DQ9` is the
+repository's `APPLE_TEAM_ID`; `com.hangten.training` is the effective simulator
+app target identifier (`PRODUCT_BUNDLE_IDENTIFIER`).
+The provisioning profile must enable HealthKit and Associated Domains and
+include both associated domains. Request only the `activity:write` scope; the
+client adds `offline_access` for background delivery. No registration values
+are included in this repository, so builds without the full setting set show
+the connection as unavailable. Authorization uses the system authentication
+session, authorization code with S256 PKCE, and validates the exact HTTPS
+callback, state, and issuer before exchanging the code.
+
+After the workout record saves locally, an opted-in connection queues that new
+summary only: its saved UUID, title, start timestamp with the offset captured at
+session start, and positive elapsed seconds. Sessions that started before
+consent are excluded, including finishes still pending at consent time. It
+never queries or uploads historical sessions. Immutable JSON payloads and retry
+deadlines persist locally per grant; one serialized uploader refreshes expired
+tokens, retries a `401` once, honors `Retry-After`, and backs off on transient
+failures. Invalid grants require reconnecting; permanent submission errors are
+removed from the retry queue with a visible status. Disconnect revokes the
+refresh token best-effort, drops pending uploads, and keeps local workout
+records. Dofek activity upload does not change Apple Health behavior.
+
 ## Navigation and reports
 
 Train is the default tab, with the selected board and favorite plans. Both
@@ -506,8 +561,9 @@ locally before HealthKit upload and removed only after a readable query confirms
 a matching workout. Successful uploads retain their HealthKit UUID while read
 privacy hides them; failures remain retryable and do not discard local history.
 An empty query is ambiguous and does not prove denied read access or no workouts.
-Readable accepted HealthKit records govern the synced progress snapshot. Hang
-Ten has no network history synchronization.
+Readable accepted HealthKit records govern the synced progress snapshot.
+Hang Ten does not synchronize its workout history to Dofek; Dofek receives only
+new opted-in activity summaries after local saves.
 
 The Apple Health card uses sharing/write authorization for its status; Connected
 does not establish readable history. The action mapping is:

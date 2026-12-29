@@ -38,6 +38,12 @@
 	<string>$(ANALYTICS_API_KEY)</string>
 	<key>SENTRY_DSN</key>
 	<string>$(SENTRY_DSN)</string>
+	<key>DOFEK_CLIENT_ID</key>
+	<string>$(DOFEK_CLIENT_ID)</string>
+	<key>DOFEK_CALLBACK_HOST</key>
+	<string>$(DOFEK_CALLBACK_HOST)</string>
+	<key>HANGTEN_APP_ENTITLEMENTS</key>
+	<string>$(HANGTEN_APP_ENTITLEMENTS)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

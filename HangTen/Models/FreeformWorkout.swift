@@ -43,6 +43,7 @@ struct FreeformWorkout: Codable {
     private(set) var liveMeasurement: MotherboardMeasurement?
 
     private var startDate: Date?
+    private(set) var startUTCOffsetSeconds: Int?
     private(set) var sensorIdentifier: String?
     private var sensorBatteryValue: UInt16?
     private(set) var forceSensorProfile: ForceSensorProfile = .automatic
@@ -125,6 +126,7 @@ struct FreeformWorkout: Codable {
         sessionID = UUID()
         edgeDepthMM = depthMM
         self.startDate = startDate
+        startUTCOffsetSeconds = TimeZone.current.secondsFromGMT(for: startDate)
         self.sensorIdentifier = sensorIdentifier
         self.sensorBatteryValue = sensorBatteryValue
         self.forceSensorProfile = forceSensorProfile
@@ -296,7 +298,8 @@ struct FreeformWorkout: Codable {
             stepTitles: stepTitles,
             forceSensorProfile: forceSensorProfile,
             initialWeight: .sensor,
-            edgeDepthMM: edgeDepthMM
+            edgeDepthMM: edgeDepthMM,
+            startUTCOffsetSeconds: startUTCOffsetSeconds
         )
         state = .finished
         liveMeasurement = nil

@@ -60,6 +60,7 @@ struct AppSettingsView: View {
                     unitsCard
                 }
 
+                dofekCard
                 healthCard
             }
             .padding(.horizontal, 20)
@@ -245,6 +246,10 @@ struct AppSettingsView: View {
         }
     }
 
+    private var dofekCard: some View {
+        DofekSettingsCard(connection: store.dofekConnection)
+    }
+
     private func handleHealthAuthorization(_ healthAction: HealthAction) {
         if healthAction == .settings,
            let settingsURL = URL(string: UIApplication.openSettingsURLString) {
@@ -284,5 +289,57 @@ struct AppSettingsView: View {
     private enum HealthAction {
         case connect
         case settings
+    }
+}
+
+private struct DofekSettingsCard: View {
+    @ObservedObject var connection: DofekConnection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionLabel(title: "Dofek")
+            VStack(alignment: .leading, spacing: 10) {
+                Text(connection.status)
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(Color.hangInk)
+                if let skippedError = connection.lastSkippedUploadError,
+                    skippedError != connection.status
+                {
+                    Text(skippedError)
+                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .foregroundStyle(Color.hangMuted)
+                }
+                Text("New workouts only. If you opt in, Hang Ten sends the title, start time with UTC offset, and elapsed seconds. Saved workout history is never uploaded.")
+                    .font(.system(.footnote, design: .rounded, weight: .medium))
+                    .foregroundStyle(Color.hangMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if connection.connected {
+                    Button("Retry pending uploads") { connection.retry() }
+                        .disabled(connection.pendingCount == 0 || connection.retryBlockedByRateLimit)
+                    if connection.retryBlockedByRateLimit, let retryDate = connection.pendingRetryDate {
+                        Text("Retry available \(retryDate.formatted(date: .omitted, time: .shortened)).")
+                            .font(.system(.caption, design: .rounded, weight: .medium))
+                            .foregroundStyle(Color.hangMuted)
+                    }
+                    Button("Disconnect", role: .destructive) { connection.disconnect() }
+                    Text("Disconnecting drops pending uploads. Workouts already saved in Hang Ten stay on this device.")
+                        .font(.system(.caption, design: .rounded, weight: .medium))
+                        .foregroundStyle(Color.hangMuted)
+                } else if connection.requiresReconnect {
+                    Button("Reconnect to Dofek") { connection.beginConnect() }
+                        .disabled(!connection.available)
+                } else {
+                    Button("Connect to Dofek") { connection.beginConnect() }
+                        .disabled(!connection.available)
+                    if !connection.available {
+                        Text("Dofek connection is not configured for this build.")
+                            .font(.system(.caption, design: .rounded, weight: .medium))
+                            .foregroundStyle(Color.hangMuted)
+                    }
+                }
+            }
+            .hangCard()
+            .accessibilityIdentifier("settings.dofek")
+        }
     }
 }

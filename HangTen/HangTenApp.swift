@@ -3,6 +3,7 @@ import Sentry
 
 @main
 struct HangTenApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
     // Hosted unit tests load their bundle in this process. UI tests run in a
     // separate runner, so they must still launch the full application UI.
@@ -106,6 +107,7 @@ struct HangTenApp: App {
 		let customRoutineStore: CustomRoutineStoring? = nil
 		#endif
 		let telemetry = TelemetryComposition.make(bundle: .main)
+        let dofek = DofekConnection(configuration: Self.dofekConfiguration(bundle: .main))
 
 		_motherboardBluetoothService = StateObject(wrappedValue: motherboardBluetoothService)
 		_motherboardSettingsStore = StateObject(wrappedValue: motherboardSettingsStore)
@@ -115,6 +117,7 @@ struct HangTenApp: App {
 			customRoutineStore: customRoutineStore,
 			workoutAccessStore: workoutAccessStore,
 			purchaseManager: purchaseManager,
+            dofekConnection: dofek,
 			telemetry: telemetry
 		))
 
@@ -153,6 +156,25 @@ struct HangTenApp: App {
 					await purchaseManager.prepare()
 				}
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                store.dofekConnection.resumeUploads()
+            }
+        }
+    }
+
+    private static func dofekConfiguration(bundle: Bundle) -> DofekConfiguration {
+        #if DEBUG
+        if isUnitTestHost {
+            return DofekConfiguration(clientID: "", callbackHost: "", enabled: false)
+        }
+        #endif
+        let clientID = bundle.object(forInfoDictionaryKey: "DOFEK_CLIENT_ID") as? String ?? ""
+        let callbackHost = bundle.object(forInfoDictionaryKey: "DOFEK_CALLBACK_HOST") as? String ?? ""
+        let entitlements = bundle.object(forInfoDictionaryKey: "HANGTEN_APP_ENTITLEMENTS") as? String ?? ""
+        let enabled = entitlements == "HangTen/HangTen.Dofek.entitlements"
+            && !clientID.isEmpty && !callbackHost.isEmpty
+        return DofekConfiguration(clientID: clientID, callbackHost: callbackHost, enabled: enabled)
     }
 }
 

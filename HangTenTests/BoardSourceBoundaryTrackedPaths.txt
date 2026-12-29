@@ -1,6 +1,7 @@
 HangTen.xcodeproj/project.pbxproj
 HangTen/Config/Analytics.local.xcconfig.example
 HangTen/Config/Analytics.xcconfig
+HangTen/HangTen.Dofek.entitlements
 HangTen/HangTen.entitlements
 HangTen/HangTenApp.swift
 HangTen/Info.plist
@@ -13,6 +14,7 @@ HangTen/Models/CountdownAudioScheduler.swift
 HangTen/Models/CustomRoutineDraft.swift
 HangTen/Models/CustomRoutineStore.swift
 HangTen/Models/DeepLinkManager.swift
+HangTen/Models/DofekConnection.swift
 HangTen/Models/ForceSensorModels.swift
 HangTen/Models/FreeWorkoutDecimalText.swift
 HangTen/Models/FreeWorkoutDraft.swift
