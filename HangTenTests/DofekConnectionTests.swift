@@ -40,14 +40,24 @@ final class DofekConnectionTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DofekActivity.self, from: data), activity)
     }
 
-    func testWorkoutStartOffsetIsCapturedAndPreservedByFinishedFreeWorkout() {
+    func testWorkoutStartOffsetIsCapturedAndPreservedByFinishedFreeWorkout() throws {
         let startedAt = Date(timeIntervalSince1970: 1_798_566_900)
         var guided = WorkoutSessionState()
         guided.toggleRunning(uptime: 500, now: startedAt)
+        let routineStartedAt = try XCTUnwrap(guided.routineStartedAt)
         XCTAssertEqual(
             guided.startUTCOffsetSeconds,
-            TimeZone.current.secondsFromGMT(for: startedAt)
+            TimeZone.current.secondsFromGMT(for: routineStartedAt)
         )
+
+        let transitionNow = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-08T09:59:59Z"))
+        let losAngeles = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        var crossingDST = WorkoutSessionState()
+        crossingDST.toggleRunning(uptime: 500, now: transitionNow, timeZone: losAngeles)
+        let actualRoutineStart = try XCTUnwrap(crossingDST.routineStartedAt)
+        XCTAssertEqual(losAngeles.secondsFromGMT(for: transitionNow), -8 * 60 * 60)
+        XCTAssertEqual(losAngeles.secondsFromGMT(for: actualRoutineStart), -7 * 60 * 60)
+        XCTAssertEqual(crossingDST.startUTCOffsetSeconds, -7 * 60 * 60)
 
         let freeLog = FreeWorkoutLog(startedAt: startedAt, startUTCOffsetSeconds: -28_800)
         XCTAssertEqual(freeLog.finishedLog().startUTCOffsetSeconds, -28_800)
@@ -178,6 +188,24 @@ final class DofekConnectionTests: XCTestCase {
         replacement.disconnect()
     }
 
+    func testCancelledAndStaleAuthorizationAttemptsDoNotExchange() throws {
+        let connection = makeConnection()
+        let (cancelledAttempt, _) = try XCTUnwrap(connection.startAuthorization())
+        connection.completeAuthorization(nil, error: URLError(.cancelled), attempt: cancelledAttempt)
+        XCTAssertEqual(connection.status, "Dofek sign-in was canceled or could not be completed")
+
+        let (staleAttempt, _) = try XCTUnwrap(connection.startAuthorization())
+        connection.disconnect()
+        let callback = URL(
+            string:
+                "https://connect.example/oauth/dofek?code=stale&state=\(staleAttempt.state)&iss=https%3A%2F%2Fdofek.fit%2F"
+        )!
+        connection.completeAuthorization(callback, error: nil, attempt: staleAttempt)
+
+        XCTAssertEqual(connection.status, "Not connected")
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
     func testDisabledConfigurationNeverReadsCredentialsOrUploads() {
         XCTAssertNil(
             DofekConfiguration(clientID: "client", callbackHost: "https://connect.example").callbackURL)
@@ -243,6 +271,41 @@ final class DofekConnectionTests: XCTestCase {
         connection.disconnect()
     }
 
+    func test503UploadPersistsRetryAfterAndManualRetryCannotBypassIt() async throws {
+        seedConnected(expiring: false)
+        transport.responses = [.http(503, ["Retry-After": "120"], Data())]
+        let connection = makeConnection()
+        connection.recordSaved(activity())
+        try await waitUntil { connection.status == "Upload paused · retry scheduled" }
+
+        let data = try XCTUnwrap(defaults.data(forKey: "HangTen.dofek.pending.v1.grant"))
+        let item = try XCTUnwrap(JSONDecoder().decode([DofekStoredActivity].self, from: data).first)
+        XCTAssertTrue(item.retryIsRateLimited == true)
+        XCTAssertGreaterThan(try XCTUnwrap(item.retryDate).timeIntervalSinceNow, 100)
+        connection.retry()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(transport.requests.count, 1)
+        connection.disconnect()
+    }
+
+    func test503RefreshPersistsRetryAfterAndManualRetryCannotBypassIt() async throws {
+        seedConnected(expiring: true)
+        transport.responses = [.http(503, ["Retry-After": "120"], Data())]
+        let connection = makeConnection()
+        connection.recordSaved(activity())
+        try await waitUntil { connection.status == "Upload paused · retry scheduled" }
+
+        let data = try XCTUnwrap(defaults.data(forKey: "HangTen.dofek.pending.v1.grant"))
+        let item = try XCTUnwrap(JSONDecoder().decode([DofekStoredActivity].self, from: data).first)
+        XCTAssertTrue(item.retryIsRateLimited == true)
+        XCTAssertGreaterThan(try XCTUnwrap(item.retryDate).timeIntervalSinceNow, 100)
+        XCTAssertEqual(transport.requests.map { $0.url?.path }, ["/token"])
+        connection.retry()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(transport.requests.count, 1)
+        connection.disconnect()
+    }
+
     func testManualRetryCanRetryExpiredTransientBackoff() async throws {
         seedConnected(expiring: false)
         transport.responses = [.http(503, [:], Data()), .http(201, [:], Data())]
@@ -277,8 +340,42 @@ final class DofekConnectionTests: XCTestCase {
         let item = try XCTUnwrap(JSONDecoder().decode([DofekStoredActivity].self, from: data).first)
         XCTAssertEqual(item.attempts, 1)
         XCTAssertGreaterThan(try XCTUnwrap(item.retryDate).timeIntervalSinceNow, 4)
+        XCTAssertFalse(item.retryIsRateLimited == true)
         XCTAssertEqual(connection.pendingCount, 1)
         connection.disconnect()
+    }
+
+    func testInvalidRetryAfterOn503FallsBackToExponentialBackoff() async throws {
+        seedConnected(expiring: false)
+        transport.responses = [.http(503, ["Retry-After": "not-a-date"], Data())]
+        let connection = makeConnection()
+        connection.recordSaved(activity())
+        try await waitUntil { connection.status == "Upload paused · retry scheduled" }
+
+        let data = try XCTUnwrap(defaults.data(forKey: "HangTen.dofek.pending.v1.grant"))
+        let item = try XCTUnwrap(JSONDecoder().decode([DofekStoredActivity].self, from: data).first)
+        XCTAssertFalse(item.retryIsRateLimited == true)
+        XCTAssertGreaterThan(try XCTUnwrap(item.retryDate).timeIntervalSinceNow, 4)
+        connection.disconnect()
+    }
+
+    func testRefresh503MissingOrInvalidRetryAfterFallsBackToExponentialBackoff() async throws {
+        for headers: [String: String] in [[:], ["Retry-After": "not-a-date"]] {
+            defaults.removePersistentDomain(forName: suite)
+            credentials = FakeDofekCredentials()
+            transport = FakeDofekTransport()
+            seedConnected(expiring: true)
+            transport.responses = [.http(503, headers, Data())]
+            let connection = makeConnection()
+            connection.recordSaved(activity())
+            try await waitUntil { connection.status == "Upload paused · retry scheduled" }
+
+            let data = try XCTUnwrap(defaults.data(forKey: "HangTen.dofek.pending.v1.grant"))
+            let item = try XCTUnwrap(JSONDecoder().decode([DofekStoredActivity].self, from: data).first)
+            XCTAssertFalse(item.retryIsRateLimited == true)
+            XCTAssertGreaterThan(try XCTUnwrap(item.retryDate).timeIntervalSinceNow, 4)
+            connection.disconnect()
+        }
     }
 
     func testInvalidGrantClearsCredentialsAndRequestsReconnect() async throws {

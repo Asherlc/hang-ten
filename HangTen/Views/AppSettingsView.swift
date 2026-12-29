@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import UIKit
 
@@ -294,6 +295,7 @@ struct AppSettingsView: View {
 
 private struct DofekSettingsCard: View {
     @ObservedObject var connection: DofekConnection
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -326,10 +328,10 @@ private struct DofekSettingsCard: View {
                         .font(.system(.caption, design: .rounded, weight: .medium))
                         .foregroundStyle(Color.hangMuted)
                 } else if connection.requiresReconnect {
-                    Button("Reconnect to Dofek") { connection.beginConnect() }
+                    Button("Reconnect to Dofek", action: connect)
                         .disabled(!connection.available)
                 } else {
-                    Button("Connect to Dofek") { connection.beginConnect() }
+                    Button("Connect to Dofek", action: connect)
                         .disabled(!connection.available)
                     if !connection.available {
                         Text("Dofek connection is not configured for this build.")
@@ -340,6 +342,12 @@ private struct DofekSettingsCard: View {
             }
             .hangCard()
             .accessibilityIdentifier("settings.dofek")
+        }
+    }
+
+    private func connect() {
+        Task {
+            await connection.beginConnect(using: webAuthenticationSession)
         }
     }
 }

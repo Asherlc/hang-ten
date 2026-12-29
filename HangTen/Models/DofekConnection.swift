@@ -3,7 +3,7 @@ import Combine
 import CryptoKit
 import Foundation
 import Security
-import UIKit
+import SwiftUI
 
 struct DofekConfiguration {
     let clientID: String
@@ -163,7 +163,7 @@ struct KeychainDofekCredentialStore: DofekCredentialStore {
 }
 
 @MainActor
-final class DofekConnection: NSObject, ObservableObject {
+final class DofekConnection: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var pendingCount = 0
     @Published private(set) var status = "Not connected"
@@ -175,7 +175,6 @@ final class DofekConnection: NSObject, ObservableObject {
     private let transport: any DofekTransport
     private let credentials: any DofekCredentialStore
     private let redirectDelegate = DofekRedirectDelegate()
-    private var authSession: ASWebAuthenticationSession?
     private var authorizationAttempt: DofekAuthorizationAttempt?
     private var grantID: String?
     private var draining = false
@@ -204,7 +203,6 @@ final class DofekConnection: NSObject, ObservableObject {
         let session = URLSession(
             configuration: sessionConfiguration, delegate: redirectDelegate, delegateQueue: nil)
         self.transport = transport ?? URLSessionDofekTransport(session: session)
-        super.init()
         grantID = defaults.string(forKey: grantKey)
         connected = available && loadTokens() != nil
         pendingCount = connected ? queue.count : 0
@@ -232,39 +230,34 @@ final class DofekConnection: NSObject, ObservableObject {
         else { return nil }
         return value
     }
-    func beginConnect() {
+    func beginConnect(using webAuthenticationSession: WebAuthenticationSession) async {
+        guard authorizationAttempt == nil else { return }
+        guard let callback = configuration.callbackURL, let callbackHost = callback.host else {
+            status = "Dofek setup is unavailable"
+            return
+        }
         guard let (attempt, url) = startAuthorization() else {
             status = "Dofek setup is unavailable"
             return
         }
         let attemptGeneration = generation
-        guard let callback = configuration.callbackURL, let callbackHost = callback.host else {
-            status = "Dofek setup is unavailable"
-            return
-        }
-        let web = ASWebAuthenticationSession(
-            url: url, callback: .https(host: callbackHost, path: callback.path)
-        ) { [weak self] callbackURL, error in
-            Task { @MainActor in
-                guard let self, self.generation == attemptGeneration else { return }
-                self.completeAuthorization(callbackURL, error: error, attempt: attempt)
-            }
-        }
-        web.prefersEphemeralWebBrowserSession = false
-        web.presentationContextProvider = self
-        authSession = web
-        guard web.start() else {
-            authorizationAttempt = nil
-            authSession = nil
-            status = "Could not open the system sign-in window"
-            return
+        do {
+            let callbackURL = try await webAuthenticationSession.authenticate(
+                using: url,
+                callback: .https(host: callbackHost, path: callback.path),
+                additionalHeaderFields: [:]
+            )
+            guard generation == attemptGeneration else { return }
+            completeAuthorization(callbackURL, error: nil, attempt: attempt)
+        } catch {
+            guard generation == attemptGeneration else { return }
+            completeAuthorization(nil, error: error, attempt: attempt)
         }
     }
 
     func startAuthorization() -> (attempt: DofekAuthorizationAttempt, url: URL)? {
-        guard let callback = configuration.callbackURL else { return nil }
+        guard authorizationAttempt == nil, let callback = configuration.callbackURL else { return nil }
         generation += 1
-        authSession?.cancel()
         let attempt = DofekAuthorizationAttempt(state: randomToken(), verifier: randomToken())
         guard let url = authorizationURL(callback: callback, state: attempt.state, verifier: attempt.verifier)
         else { return nil }
@@ -288,14 +281,16 @@ final class DofekConnection: NSObject, ObservableObject {
     func completeAuthorization(_ url: URL?, error: Error?, attempt: DofekAuthorizationAttempt) {
         guard authorizationAttempt == attempt else { return }
         defer {
-            authSession = nil
             authorizationAttempt = nil
         }
         guard error == nil, let url, let callback = configuration.callbackURL,
             var currentAttempt = authorizationAttempt,
             let code = currentAttempt.consume(callbackURL: url, callback: callback)
         else {
-            status = error == nil ? "Connection declined or invalid response" : "Connection canceled"
+            status =
+                error == nil
+                ? "Connection declined or invalid response"
+                : "Dofek sign-in was canceled or could not be completed"
             return
         }
         authorizationAttempt = currentAttempt
@@ -387,6 +382,7 @@ final class DofekConnection: NSObject, ObservableObject {
     func disconnect() {
         generation += 1
         retryTask?.cancel()
+        authorizationAttempt = nil
         draining = false
         if let id = grantID {
             if let tokens = loadTokens() {
@@ -594,6 +590,9 @@ final class DofekConnection: NSObject, ObservableObject {
                 throw DofekRequestError.rateLimited(retryAfter(response))
             }
             if (500...599).contains(response.statusCode) {
+                if response.statusCode == 503, let delay = retryAfter(response) {
+                    throw DofekRequestError.rateLimited(delay)
+                }
                 throw DofekRequestError.transient(nil)
             }
             let error = (try? decoder.decode(OAuthError.self, from: data).error) ?? "request_failed"
@@ -639,7 +638,11 @@ final class DofekConnection: NSObject, ObservableObject {
             scheduleRetry(
                 item, after: retryAfter(http) ?? backoff(item.attempts), rateLimited: true, generation: run)
         case 500...599:
-            scheduleTransientRetry(item, generation: run)
+            if http.statusCode == 503, let delay = retryAfter(http) {
+                scheduleRetry(item, after: delay, rateLimited: true, generation: run)
+            } else {
+                scheduleTransientRetry(item, generation: run)
+            }
         case 401:
             disconnect()
             requiresReconnect = true
@@ -760,12 +763,5 @@ private final class DofekRedirectDelegate: NSObject, URLSessionTaskDelegate {
         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
     ) {
         completionHandler(nil)
-    }
-}
-
-extension DofekConnection: ASWebAuthenticationPresentationContextProviding {
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }.first
-        { $0.isKeyWindow } ?? ASPresentationAnchor()
     }
 }

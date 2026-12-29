@@ -531,7 +531,7 @@ struct WorkoutSessionState: Codable, Equatable {
             && currentElapsed(planDuration: planDuration, at: uptime) < planDuration
     }
 
-    mutating func toggleRunning(uptime: TimeInterval, now: Date? = nil) {
+    mutating func toggleRunning(uptime: TimeInterval, now: Date? = nil, timeZone: TimeZone = .current) {
         if let activeStartUptime {
             if activeStartUptime > uptime {
                 cancelCountdown(at: uptime)
@@ -545,8 +545,9 @@ struct WorkoutSessionState: Codable, Equatable {
             let isFirstStart = WorkoutSessionPolicy.isFirstStart(routineStartedAt: routineStartedAt)
             if isFirstStart {
                 guard let now else { return }
-                routineStartedAt = WorkoutSessionPolicy.startDate(for: .initial, now: now)
-                startUTCOffsetSeconds = TimeZone.current.secondsFromGMT(for: now)
+                let startDate = WorkoutSessionPolicy.startDate(for: .initial, now: now)
+                routineStartedAt = startDate
+                startUTCOffsetSeconds = timeZone.secondsFromGMT(for: startDate)
                 let start = WorkoutSessionPolicy.startUptime(for: .initial, at: uptime)
                 activeStartUptime = start
                 countdownKind = .initial
