@@ -1911,7 +1911,8 @@ struct WorkoutView: View {
 				? motherboardMeasurementCollector.measurements
 				: [],
 			motherboardMeasurementsTruncated: initialWeight.source == .sensor
-				&& motherboardMeasurementCollector.didTruncate
+				&& motherboardMeasurementCollector.didTruncate,
+			startUTCOffsetSeconds: sessionState.startUTCOffsetSeconds
 		)
 		completedSession = session
 		if presentsSummary { summarySession = session }

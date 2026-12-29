@@ -406,6 +406,7 @@ struct WorkoutSessionState: Codable, Equatable {
     var countdownKind: WorkoutCountdownKind?
     var pausedElapsed: TimeInterval
     var routineStartedAt: Date?
+    var startUTCOffsetSeconds: Int?
     var manualStepStartOffsets: [TimeInterval] = []
     /// Rest windows for this pass through source cycles. The execution ledger
     /// captures their actual intersections before navigation rebases the clock.
@@ -421,12 +422,14 @@ struct WorkoutSessionState: Codable, Equatable {
         activeStartUptime: TimeInterval? = nil,
         countdownKind: WorkoutCountdownKind? = nil,
         pausedElapsed: TimeInterval = 0,
-        routineStartedAt: Date? = nil
+        routineStartedAt: Date? = nil,
+        startUTCOffsetSeconds: Int? = nil
     ) {
         self.activeStartUptime = activeStartUptime
         self.countdownKind = countdownKind
         self.pausedElapsed = pausedElapsed
         self.routineStartedAt = routineStartedAt
+        self.startUTCOffsetSeconds = startUTCOffsetSeconds
     }
 
     mutating func markMeasurementAccepted(at uptime: TimeInterval) {
@@ -528,7 +531,7 @@ struct WorkoutSessionState: Codable, Equatable {
             && currentElapsed(planDuration: planDuration, at: uptime) < planDuration
     }
 
-    mutating func toggleRunning(uptime: TimeInterval, now: Date? = nil) {
+    mutating func toggleRunning(uptime: TimeInterval, now: Date? = nil, timeZone: TimeZone = .current) {
         if let activeStartUptime {
             if activeStartUptime > uptime {
                 cancelCountdown(at: uptime)
@@ -542,7 +545,9 @@ struct WorkoutSessionState: Codable, Equatable {
             let isFirstStart = WorkoutSessionPolicy.isFirstStart(routineStartedAt: routineStartedAt)
             if isFirstStart {
                 guard let now else { return }
-                routineStartedAt = WorkoutSessionPolicy.startDate(for: .initial, now: now)
+                let startDate = WorkoutSessionPolicy.startDate(for: .initial, now: now)
+                routineStartedAt = startDate
+                startUTCOffsetSeconds = timeZone.secondsFromGMT(for: startDate)
                 let start = WorkoutSessionPolicy.startUptime(for: .initial, at: uptime)
                 activeStartUptime = start
                 countdownKind = .initial
@@ -565,6 +570,7 @@ struct WorkoutSessionState: Codable, Equatable {
         case .initial, nil:
             activeStartUptime = nil
             routineStartedAt = nil
+            startUTCOffsetSeconds = nil
             countdownKind = nil
         }
     }

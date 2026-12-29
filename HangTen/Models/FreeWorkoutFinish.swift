@@ -152,7 +152,8 @@ enum FreeWorkoutFinish {
             motherboardIdentifier: nil,
             batteryValue: nil,
             steps: measurements,
-            stepTitles: steps.map(\.title)
+            stepTitles: steps.map(\.title),
+            startUTCOffsetSeconds: finished.startUTCOffsetSeconds
         )
         return HealthRecordingInput(
             plan: plan,

@@ -521,6 +521,7 @@ struct WorkoutSessionRecord: Codable, Equatable, Identifiable {
     /// User-entered edge depth in millimeters for a Freeform (scale-only) session.
     /// Optional so previously saved sessions remain decodable.
     let edgeDepthMM: Double?
+    let startUTCOffsetSeconds: Int?
 
     private enum CodingKeys: String, CodingKey {
         case id, planID, planTitle, recordedAt, startDate, endDate
@@ -530,6 +531,7 @@ struct WorkoutSessionRecord: Codable, Equatable, Identifiable {
         case loadAdjustmentDisplayUnit
         case motherboardMeasurements, motherboardMeasurementsTruncated
         case edgeDepthMM
+        case startUTCOffsetSeconds
     }
 
     init(
@@ -550,7 +552,8 @@ struct WorkoutSessionRecord: Codable, Equatable, Identifiable {
         loadAdjustmentDisplayUnit: WorkoutLoadAdjustmentDisplayUnit = .kilograms,
         motherboardMeasurements: [MotherboardMeasurement] = [],
         motherboardMeasurementsTruncated: Bool = false,
-        edgeDepthMM: Double? = nil
+        edgeDepthMM: Double? = nil,
+        startUTCOffsetSeconds: Int? = nil
     ) {
         self.id = id
         self.planID = planID
@@ -572,6 +575,7 @@ struct WorkoutSessionRecord: Codable, Equatable, Identifiable {
         self.motherboardMeasurements = motherboardMeasurements
         self.motherboardMeasurementsTruncated = motherboardMeasurementsTruncated
         self.edgeDepthMM = edgeDepthMM
+        self.startUTCOffsetSeconds = startUTCOffsetSeconds
     }
 
     func stepTitle(at index: Int) -> String {
@@ -624,6 +628,7 @@ struct WorkoutSessionRecord: Codable, Equatable, Identifiable {
         motherboardMeasurements = try container.decode([MotherboardMeasurement].self, forKey: .motherboardMeasurements)
         motherboardMeasurementsTruncated = try container.decode(Bool.self, forKey: .motherboardMeasurementsTruncated)
         edgeDepthMM = try container.decodeIfPresent(Double.self, forKey: .edgeDepthMM)
+        startUTCOffsetSeconds = try container.decodeIfPresent(Int.self, forKey: .startUTCOffsetSeconds)
     }
 
     private static func normalizedLoadAdjustment(_ value: Double) -> Double {

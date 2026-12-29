@@ -117,6 +117,8 @@
 		AA0000000000000000000090 /* BoardTargetSubstitutionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000090 /* BoardTargetSubstitutionTests.swift */; };
 		AA0000000000000000000091 /* TrainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000091 /* TrainView.swift */; };
 		AA0000000000000000000092 /* AppSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000092 /* AppSettingsView.swift */; };
+		AA0000000000000000000D01 /* DofekConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000D01 /* DofekConnection.swift */; };
+		AA0000000000000000000D02 /* DofekConnectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000D02 /* DofekConnectionTests.swift */; };
 		AA0000000000000000000093 /* CountdownAudioScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000093 /* CountdownAudioScheduler.swift */; };
 		AA00000000000000000000A1 /* TelemetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000000A1 /* TelemetryTests.swift */; };
 		AA00000000000000000000A2 /* BoardPickerFiltersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB00000000000000000000A2 /* BoardPickerFiltersTests.swift */; };
@@ -419,6 +421,8 @@
 		BB0000000000000000000090 /* BoardTargetSubstitutionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardTargetSubstitutionTests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000091 /* TrainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainView.swift; sourceTree = "<group>"; };
 		BB0000000000000000000092 /* AppSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsView.swift; sourceTree = "<group>"; };
+		BB0000000000000000000D01 /* DofekConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DofekConnection.swift; sourceTree = "<group>"; };
+		BB0000000000000000000D02 /* DofekConnectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DofekConnectionTests.swift; sourceTree = "<group>"; };
 		BB0000000000000000000093 /* CountdownAudioScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CountdownAudioScheduler.swift; sourceTree = "<group>"; };
 		BB00000000000000000000A1 /* TelemetryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryTests.swift; sourceTree = "<group>"; };
 		BB00000000000000000000A2 /* BoardPickerFiltersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardPickerFiltersTests.swift; sourceTree = "<group>"; };
@@ -764,6 +768,7 @@
 				F1A2B3C4D5E6F708192A3B59 /* FreeWorkoutFinish.swift */,
 				F1A2B3C4D5E6F708192A3B57 /* FreeWorkoutGuidedHangCountdown.swift */,
 				F1A2B3C4D5E6F708192A3B5B /* FreeWorkoutDecimalText.swift */,
+				BB0000000000000000000D01 /* DofekConnection.swift */,
 				FD0000000000000000000002 /* FreeformWorkout.swift */,
 			);
 			path = Models;
@@ -838,6 +843,7 @@
 				BB0000000000000000000023 /* MotherboardProtocolTests.swift */,
 				BB0000000000000000000025 /* MotherboardWorkoutRecorderTests.swift */,
 				BB0000000000000000000027 /* WorkoutSessionStoreTests.swift */,
+				BB0000000000000000000D02 /* DofekConnectionTests.swift */,
 				BB0000000000000000000029 /* MotherboardBluetoothServiceTests.swift */,
 				BB0000000000000000000031 /* AppStoreTests.swift */,
 				BB0000000000000000000033 /* WorkoutSummaryTests.swift */,
@@ -1221,6 +1227,7 @@
 				CB707FE2387AC0729033FBAF /* PlansView.swift in Sources */,
 				AA0000000000000000000091 /* TrainView.swift in Sources */,
 				AA0000000000000000000092 /* AppSettingsView.swift in Sources */,
+				AA0000000000000000000D01 /* DofekConnection.swift in Sources */,
 				AA0000000000000000000008 /* GripDiagramView.swift in Sources */,
 				A3D000000000000000000001 /* GripHandModelView.swift in Sources */,
 				A3D000000000000000000005 /* GripHandSurfaceShader.metal in Sources */,
@@ -1302,6 +1309,7 @@
 				AA0000000000000000000020 /* MotherboardProtocolTests.swift in Sources */,
 				AA0000000000000000000022 /* MotherboardWorkoutRecorderTests.swift in Sources */,
 				AA0000000000000000000024 /* WorkoutSessionStoreTests.swift in Sources */,
+				AA0000000000000000000D02 /* DofekConnectionTests.swift in Sources */,
 				AA0000000000000000000026 /* MotherboardBluetoothServiceTests.swift in Sources */,
 				AA0000000000000000000028 /* AppStoreTests.swift in Sources */,
 				AA0000000000000000000033 /* WorkoutSummaryTests.swift in Sources */,
@@ -1515,7 +1523,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_ENTITLEMENTS = HangTen/HangTen.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(HANGTEN_APP_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				EMBED_ASSET_PACKS_IN_PRODUCT_BUNDLE = YES;
@@ -1557,7 +1565,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_ENTITLEMENTS = HangTen/HangTen.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(HANGTEN_APP_ENTITLEMENTS)";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
 				CURRENT_PROJECT_VERSION = 1;
