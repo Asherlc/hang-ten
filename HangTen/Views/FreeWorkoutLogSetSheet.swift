@@ -10,6 +10,7 @@ struct FreeWorkoutLogSetSheet: View {
     @State private var weightText: String
     @State private var durationText: String
     @State private var repsText: String
+    @State private var validationMessage: String?
 
     init(
         exerciseType: FreeExerciseType,
@@ -24,13 +25,13 @@ struct FreeWorkoutLogSetSheet: View {
         self.holdName = holdName
         self.onSave = onSave
         self.onCancel = onCancel
-        _weightText = State(initialValue: FreeWorkoutDecimalText.format(initialWeightKGF))
+        _weightText = State(initialValue: FreeWorkoutDecimalText.formatCanonicalKGF(initialWeightKGF))
         _durationText = State(
             initialValue: FreeWorkoutDecimalText.format(
                 initialDuration ?? FreeWorkoutGuidedHangCountdown.defaultDuration
             )
         )
-        _repsText = State(initialValue: FreeWorkoutDecimalText.format(initialReps.map(Double.init)))
+        _repsText = State(initialValue: initialReps.map(String.init) ?? "")
     }
 
     var body: some View {
@@ -55,6 +56,13 @@ struct FreeWorkoutLogSetSheet: View {
                             .keyboardType(.numberPad)
                             .accessibilityIdentifier("freeWorkout.logSet.reps")
                     }
+
+                    if let validationMessage {
+                        Text(validationMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("freeWorkout.logSet.validation")
+                    }
                 }
             }
             .navigationTitle("Log set")
@@ -78,14 +86,38 @@ struct FreeWorkoutLogSetSheet: View {
     }
 
     private func save() {
-        let weight = FreeWorkoutDecimalText.parse(weightText)
+        let trimmedWeight = weightText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let weight: Double?
+        if trimmedWeight.isEmpty {
+            weight = nil
+        } else {
+            guard let parsed = FreeWorkoutDecimalText.parseNonNegative(trimmedWeight) else {
+                validationMessage = "Enter a valid weight."
+                return
+            }
+            weight = parsed
+        }
+
         switch exerciseType {
         case .hang:
-            let durationValue = FreeWorkoutDecimalText.parse(durationText)
-            let duration = FreeWorkoutGuidedHangCountdown.resolvedDuration(durationValue)
-            onSave(weight, duration, nil)
+            guard let durationValue = FreeWorkoutDecimalText.parse(durationText),
+                  FreeWorkoutGuidedHangCountdown.isValidDurationInput(durationValue) else {
+                validationMessage = "Enter a valid duration."
+                return
+            }
+            onSave(weight, durationValue, nil)
         case .pullUp:
-            let repsValue = Int(repsText.trimmingCharacters(in: .whitespacesAndNewlines))
+            let trimmedReps = repsText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedReps.isEmpty else {
+                validationMessage = "Enter reps (0 or more)."
+                return
+            }
+            guard let repsValue = FreeWorkoutDecimalText.parseNonNegativeSeconds(trimmedReps),
+                  repsValue >= 0 else {
+                validationMessage = "Enter valid reps."
+                return
+            }
+            // Explicit zero is preserved; negative/blank rejected above.
             onSave(weight, nil, repsValue)
         }
     }

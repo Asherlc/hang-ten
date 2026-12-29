@@ -52,9 +52,20 @@ enum ActiveFreeWorkoutStore {
         return try? JSONDecoder().decode(FreeWorkoutLog.self, from: data)
     }
 
-    static func save(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) {
-        guard let data = try? JSONEncoder().encode(log) else { return }
+    @discardableResult
+    static func save(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) -> Bool {
+        guard let data = try? JSONEncoder().encode(log) else { return false }
         defaults.set(data, forKey: key)
+        return defaults.data(forKey: key) == data
+    }
+
+    /// Persists a validated pending-finish snapshot only for the matching active session.
+    @discardableResult
+    static func savePendingFinishSnapshot(_ snapshot: FreeWorkoutLog, defaults: UserDefaults = .standard) -> Bool {
+        guard snapshot.pendingFinishDate != nil,
+              let active = load(defaults: defaults), active.id == snapshot.id else { return false }
+        if active.pendingFinishDate != nil { return active == snapshot }
+        return save(snapshot, defaults: defaults)
     }
 
     static func clear(defaults: UserDefaults = .standard) {
@@ -76,10 +87,20 @@ enum FreeWorkoutHistoryStore {
 
     /// Prepends `log` so `latest` / `load().first` is the most recently finished workout.
     static func append(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) {
+        _ = appendIfMissing(log, defaults: defaults)
+    }
+
+    /// Appends once per log ID. Returns true when the log is already present or was saved.
+    @discardableResult
+    static func appendIfMissing(_ log: FreeWorkoutLog, defaults: UserDefaults = .standard) -> Bool {
         var logs = load(defaults: defaults)
+        if logs.contains(where: { $0.id == log.id }) {
+            return true
+        }
         logs.insert(log, at: 0)
-        guard let data = try? JSONEncoder().encode(logs) else { return }
+        guard let data = try? JSONEncoder().encode(logs) else { return false }
         defaults.set(data, forKey: key)
+        return true
     }
 
     static func latest(defaults: UserDefaults = .standard) -> FreeWorkoutLog? {

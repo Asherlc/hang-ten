@@ -11,6 +11,7 @@ struct FreeformWorkoutView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @Binding var isPresented: Bool
+    private let isRecovering: Bool
 
     @State private var workout = FreeformWorkout()
     @State private var depthText = ""
@@ -26,6 +27,22 @@ struct FreeformWorkoutView: View {
     /// Carries only accepted samples from the model's live measurement to the
     /// meter's stabilized balance display; raw scale packets never pass through.
     @State private var meterMeasurements = PassthroughSubject<MotherboardMeasurement?, Never>()
+    @State private var checkpointError: String?
+    @State private var checkpointIsCurrent = true
+    @State private var isSaving = false
+    @State private var lastCheckpointUptime: TimeInterval = 0
+
+    init(
+        isPresented: Binding<Bool>,
+        recovering: FreeformWorkout = FreeformWorkout(),
+        summary: WorkoutSessionRecord? = nil
+    ) {
+        self._isPresented = isPresented
+        self.isRecovering = recovering.state != .idle
+        self._workout = State(initialValue: recovering)
+        self._accumulatedElapsed = State(initialValue: recovering.elapsed)
+        self._summarySession = State(initialValue: summary)
+    }
 
     private var resolvedDepth: Double? {
         FreeformWorkout.normalizedDepth(from: depthText)
@@ -36,7 +53,7 @@ struct FreeformWorkoutView: View {
     }
 
     private var canResume: Bool {
-        service.state == .streaming && !service.isTaring &&
+        service.isMeasurementEligibleForBoundSession &&
             workout.canResume(
                 deviceID: service.connectedDeviceID?.uuidString,
                 profile: service.connectedProfile ?? settings.forceSensorProfile
@@ -77,7 +94,7 @@ struct FreeformWorkoutView: View {
             }
         }
         .interactiveDismissDisabled(
-            workout.state == .active || workout.state == .paused
+            workout.state == .active || workout.state == .paused || summarySession != nil
         )
         .confirmationDialog(
             "Discard this Freeform session?",
@@ -85,8 +102,7 @@ struct FreeformWorkoutView: View {
             titleVisibility: .visible
         ) {
             Button("Discard session", role: .destructive) {
-                workout.discard()
-                close()
+                discardSession()
             }
             .accessibilityIdentifier("freeform.discard.confirm")
             Button("Keep training", role: .cancel) {}
@@ -95,8 +111,7 @@ struct FreeformWorkoutView: View {
         }
         .alert("No efforts recorded", isPresented: $showsEmptyDiscard) {
             Button("Discard", role: .destructive) {
-                workout.discard()
-                close()
+                discardSession()
             }
             .accessibilityIdentifier("freeform.empty.discard")
             Button("Keep training", role: .cancel) {}
@@ -104,25 +119,54 @@ struct FreeformWorkoutView: View {
         } message: {
             Text("No loaded effort was detected. Discard this session or keep training.")
         }
+        .alert("Could not save workout", isPresented: Binding(
+            get: { checkpointError != nil && summarySession == nil },
+            set: { if !$0 { checkpointError = nil } }
+        )) {
+            Button("OK") { checkpointError = nil }
+        } message: {
+            Text(checkpointError ?? "The workout could not be saved.")
+        }
         .sheet(item: $summarySession) { session in
             WorkoutSummaryView(
                 session: session,
                 unit: settings.forceUnit,
                 loadAdjustmentUnit: settings.loadAdjustmentUnit,
                 onSave: {
-                    store.saveFreeformSession(session)
-                    summarySession = nil
-                    close()
+                    guard !isSaving else { return }
+                    isSaving = true
+                    store.saveFreeformSession(session) { succeeded in
+                        isSaving = false
+                        guard checkpointIsCurrent, workout.sessionID == session.id else { return }
+                        guard succeeded else {
+                            checkpointError = "The session could not be saved. Try again to keep it in history."
+                            return
+                        }
+                        guard clearCheckpoint() else { return }
+                        summarySession = nil
+                        close()
+                    }
                 },
                 onDiscard: {
-                    summarySession = nil
-                    close()
+                    discardSession()
                 }
             )
             .environmentObject(store)
+            .disabled(isSaving)
+            .alert("Could not save workout", isPresented: Binding(
+                get: { checkpointError != nil && summarySession != nil },
+                set: { if !$0 { checkpointError = nil } }
+            )) {
+                Button("OK") { checkpointError = nil }
+            } message: {
+                Text(checkpointError ?? "The workout could not be saved.")
+            }
         }
         .onReceive(service.timedMeasurementUpdates) { sample in
-            guard workout.state == .active || (canResume && !streamRestartedWhilePaused) else { return }
+            guard workout.state == .active || (canResume && !streamRestartedWhilePaused),
+                  service.isMeasurementEligibleForBoundSession,
+                  !service.isTaring,
+                  sample.receivedAtUptime >= startUptime else { return }
             let now = WorkoutClock.monotonicTime
             guard sample.receivedAtUptime <= now else { return }
             let sampleElapsed = workout.state == .active
@@ -149,11 +193,27 @@ struct FreeformWorkoutView: View {
                 meterMeasurements.send(nil)
             }
             workout.updateElapsed(current)
+            let now = WorkoutClock.monotonicTime
+            if now - lastCheckpointUptime >= 3 {
+                saveCheckpoint()
+            }
+        }
+        .onAppear {
+            guard isRecovering else { return }
+            accumulatedElapsed = workout.elapsed
+            if workout.state == .paused,
+               let deviceID = UUID(uuidString: workout.sensorIdentifier ?? "") {
+                service.bindSession(deviceID: deviceID, profile: workout.forceSensorProfile)
+                service.markSoftwareTareRequired()
+                streamRestartedWhilePaused = true
+            }
+            if summarySession != nil { saveCheckpoint() }
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase != .active else { return }
             pauseForInterruption()
         }
+        .onDisappear { service.clearSessionBinding() }
         // Observe the publisher directly: a rapid streaming -> disconnected ->
         // streaming transition can coalesce away an `onChange` observation.
         // Track loss while paused too, so only a real stream restart resets the
@@ -268,16 +328,36 @@ struct FreeformWorkoutView: View {
                             .foregroundStyle(Color.hangMuted)
                             .accessibilityIdentifier("freeform.paused.disconnected")
                         MotherboardCard(service: service, settings: settings)
-                    } else if !canResume {
+                    } else if !workout.canResume(
+                        deviceID: service.connectedDeviceID?.uuidString,
+                        profile: service.connectedProfile ?? settings.forceSensorProfile
+                    ) {
                         Text("A different scale is connected. This session keeps the original scale's data — finish now to save those efforts, then start a new session.")
                             .font(.system(.footnote, design: .rounded, weight: .medium))
                             .foregroundStyle(Color.hangMuted)
                             .accessibilityIdentifier("freeform.paused.differentScale")
                     } else {
-                        Text("Paused — no time is counted while paused. Resume when you are ready.")
-                            .font(.system(.footnote, design: .rounded, weight: .medium))
-                            .foregroundStyle(Color.hangMuted)
-                            .accessibilityIdentifier("freeform.paused.user")
+                        if service.requiresSoftwareTare {
+                            Text("Sensor reconnected. Zero the scale before resuming so stale samples are not counted.")
+                                .font(.system(.footnote, design: .rounded, weight: .medium))
+                                .foregroundStyle(Color.hangMuted)
+                                .accessibilityIdentifier("freeform.paused.retareRequired")
+                            Button {
+                                service.tare()
+                            } label: {
+                                Text(service.isTaring ? "Taring \(service.tareSamplesCollected)/\(service.tareSampleTarget)…" : "Zero scale")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.hangGreenDark)
+                            .disabled(service.state != .streaming || service.isTaring)
+                            .accessibilityIdentifier("freeform.retare")
+                        } else {
+                            Text("Paused — no time is counted while paused. Resume when you are ready.")
+                                .font(.system(.footnote, design: .rounded, weight: .medium))
+                                .foregroundStyle(Color.hangMuted)
+                                .accessibilityIdentifier("freeform.paused.user")
+                        }
                     }
                 }
 
@@ -380,7 +460,9 @@ struct FreeformWorkoutView: View {
     private func start() {
         guard let depth = resolvedDepth, canStart else { return }
         let startedAt = Date()
-        let connectedProfile = service.connectedProfile ?? settings.forceSensorProfile
+        guard let deviceID = service.connectedDeviceID,
+              let connectedProfile = service.connectedProfile else { return }
+        service.bindSession(deviceID: deviceID, profile: connectedProfile)
         workout = FreeformWorkout(
             configuration: MotherboardDetectionConfiguration(
                 thresholdKGF: settings.thresholdKGF
@@ -392,7 +474,7 @@ struct FreeformWorkoutView: View {
         workout.start(
             depthMM: depth,
             startDate: startedAt,
-            sensorIdentifier: service.connectedDeviceID?.uuidString,
+            sensorIdentifier: deviceID.uuidString,
             sensorBatteryValue: service.batteryValue,
             forceSensorProfile: connectedProfile,
             latestSampleNumber: service.latestMeasurement?.sampleNumber
@@ -400,6 +482,8 @@ struct FreeformWorkoutView: View {
         streamRestartedWhilePaused = false
         accumulatedElapsed = 0
         startUptime = WorkoutClock.monotonicTime
+        checkpointIsCurrent = true
+        saveCheckpoint()
     }
 
     /// Elapsed active time from the single monotonic clock, freezing on pause.
@@ -423,6 +507,7 @@ struct FreeformWorkoutView: View {
         accumulatedElapsed = current
         workout.pause(at: current)
         meterMeasurements.send(nil)
+        saveCheckpoint()
     }
 
     private func pauseForInterruption() {
@@ -431,6 +516,7 @@ struct FreeformWorkoutView: View {
         accumulatedElapsed = current
         workout.pause(at: current)
         meterMeasurements.send(nil)
+        saveCheckpoint()
     }
 
     private func resume() {
@@ -443,6 +529,7 @@ struct FreeformWorkoutView: View {
             streamRestarted: streamRestartedWhilePaused
         )
         streamRestartedWhilePaused = false
+        saveCheckpoint()
     }
 
     private func finish() {
@@ -452,10 +539,38 @@ struct FreeformWorkoutView: View {
             return
         }
         summarySession = session
+        saveCheckpoint()
     }
 
     private func close() {
         summarySession = nil
         isPresented = false
+    }
+
+    private func saveCheckpoint() {
+        guard checkpointIsCurrent, workout.state != .idle else { return }
+        lastCheckpointUptime = WorkoutClock.monotonicTime
+        let checkpoint = WorkoutCheckpoint.freeform(workout.paused(at: elapsed()), summary: summarySession)
+        WorkoutCheckpointStore.shared.save(checkpoint) { result in
+            guard checkpointIsCurrent, checkpoint.id == workout.sessionID else { return }
+            if case .failure(let error) = result { checkpointError = error.localizedDescription }
+        }
+    }
+
+    private func clearCheckpoint() -> Bool {
+        do {
+            try WorkoutCheckpointStore.shared.clear(id: workout.sessionID)
+            checkpointIsCurrent = false
+            return true
+        } catch {
+            checkpointError = error.localizedDescription
+            return false
+        }
+    }
+
+    private func discardSession() {
+        guard clearCheckpoint() else { return }
+        workout.discard()
+        close()
     }
 }

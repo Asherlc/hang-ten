@@ -32,6 +32,15 @@ final class MotherboardWorkoutRecorderTests: XCTestCase {
         )
     }
 
+    private func gapTimeoutRecorder(
+        configuration: MotherboardDetectionConfiguration
+    ) -> MotherboardWorkoutRecorder {
+        MotherboardWorkoutRecorder(
+            configuration: configuration,
+            streamGapTimeout: FreeformWorkout.recordingGapTimeout(for: .motherboard)
+        )
+    }
+
     func testLoadedIntervalsUseMeasurementTimesWithoutChangingScheduledDuration() {
         var recorder = MotherboardWorkoutRecorder(configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0))
         recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 7, workoutElapsed: 1, isActive: true)
@@ -158,5 +167,112 @@ final class MotherboardWorkoutRecorderTests: XCTestCase {
         XCTAssertEqual(result.count, 1)
         XCTAssertEqual(result[0].status, .interrupted)
         XCTAssertEqual(result[0].sampleCount, 0)
+    }
+
+    func testTimedStepLateReleaseAfterStreamGapClosesAtLastAcceptedElapsed() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 1.5), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1.5, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 0, at: 10), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 10, stepStartElapsed: 0, isActive: true)
+
+        let result = recorder.finish(at: 10)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 1, end: 1.5)])
+    }
+
+    func testTimedStepLateFinishClosesAtLastAcceptedElapsed() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 1.5), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1.5, stepStartElapsed: 0, isActive: true)
+
+        let result = recorder.finish(at: 10)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 1, end: 1.5)])
+    }
+
+    func testEndStepAfterTimedStreamGapClosesAtLastAcceptedElapsed() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 1.5), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1.5, stepStartElapsed: 0, isActive: true)
+        recorder.endStep(stepID: "step", at: 10)
+
+        let result = recorder.finish(at: 10)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 1, end: 1.5)])
+    }
+
+    func testPauseAfterTimedStreamGapClosesAtLastAcceptedElapsed() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 1.5), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1.5, stepStartElapsed: 0, isActive: true)
+        recorder.pause(at: 10)
+
+        let result = recorder.finish(at: 10)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 1, end: 1.5)])
+    }
+
+    func testInterruptAfterTimedStreamGapClosesAtLastAcceptedElapsed() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 1.5), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1.5, stepStartElapsed: 0, isActive: true)
+        recorder.interrupt(at: 10)
+
+        let result = recorder.finish(at: 10)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 1, end: 1.5)])
+        XCTAssertEqual(result[0].status, .interrupted)
+    }
+
+    func testPendingStartIsResetOnTimedStreamGap() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0.1, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 10, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 5), stepID: "step", plannedActiveDuration: 10, workoutElapsed: 5, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 5.2), stepID: "step", plannedActiveDuration: 10, workoutElapsed: 5.2, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 0, at: 5.4), stepID: "step", plannedActiveDuration: 10, workoutElapsed: 5.4, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 0, at: 5.6), stepID: "step", plannedActiveDuration: 10, workoutElapsed: 5.6, stepStartElapsed: 0, isActive: true)
+
+        let result = recorder.finish(at: 5.6)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 5, end: 5.4)])
+    }
+
+    func testManualStepStreamGapIsIgnoredInObservedElapsed() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 0), stepID: "manual", plannedActiveDuration: 0, workoutElapsed: 0, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 0.4), stepID: "manual", plannedActiveDuration: 0, workoutElapsed: 0, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 0, at: 100), stepID: "manual", plannedActiveDuration: 0, workoutElapsed: 0, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 3, at: 100.2), stepID: "manual", plannedActiveDuration: 0, workoutElapsed: 0, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 0, at: 100.6), stepID: "manual", plannedActiveDuration: 0, workoutElapsed: 0, stepStartElapsed: 0, isActive: true)
+
+        let result = recorder.finish(at: 0)
+        let intervals = result[0].intervals
+        XCTAssertEqual(intervals.count, 2)
+        guard intervals.count == 2, let first = intervals.first, let second = intervals.last else {
+            return XCTFail()
+        }
+        XCTAssertEqual(first.start, 0, accuracy: 0.000001)
+        XCTAssertEqual(first.end, 0.4, accuracy: 0.000001)
+        XCTAssertEqual(second.start, 0.6, accuracy: 0.000001)
+        XCTAssertEqual(second.end, 1.0, accuracy: 0.000001)
+    }
+
+    func testHealthyTimedStreamWithGapTimeoutKeepsShortGapBehavior() {
+        var recorder = gapTimeoutRecorder(
+            configuration: .init(thresholdKGF: 2.5, releaseRatio: 0.8, debounceDuration: 0, mergeGapDuration: 0)
+        )
+        recorder.consume(measurement(load: 3, at: 1), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1, stepStartElapsed: 0, isActive: true)
+        recorder.consume(measurement(load: 0, at: 1.4), stepID: "step", plannedActiveDuration: 5, workoutElapsed: 1.4, stepStartElapsed: 0, isActive: true)
+
+        let result = recorder.finish(at: 1.4)
+        XCTAssertEqual(result[0].intervals, [LoadInterval(start: 1, end: 1.4)])
     }
 }

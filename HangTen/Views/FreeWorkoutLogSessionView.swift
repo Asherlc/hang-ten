@@ -30,18 +30,33 @@ struct FreeWorkoutLogSessionView: View {
     @State private var guidedHangTarget: FreeWorkoutSetTarget?
     @State private var logSetTarget: FreeWorkoutSetTarget?
     @FocusState private var focusedSetField: String?
+    @State private var validationMessage: String?
+    @State private var showsValidationAlert = false
 
     init(onFinished: (() -> Void)? = nil, onClose: (() -> Void)? = nil) {
         self.onFinished = onFinished
         self.onClose = onClose
-        _log = State(initialValue: ActiveFreeWorkoutStore.load() ?? FreeWorkoutLog())
+        let loaded = ActiveFreeWorkoutStore.load() ?? FreeWorkoutLog()
+        _log = State(initialValue: loaded)
+        if let restEndsAt = loaded.restEndsAt {
+            let remaining = restEndsAt.timeIntervalSince(Date())
+            var timer = FreeWorkoutRestTimer()
+            timer.start(duration: max(0, remaining), at: Date())
+            _restTimer = State(initialValue: timer)
+        } else {
+            _restTimer = State(initialValue: FreeWorkoutRestTimer())
+        }
     }
 
     private var board: BoardRevision {
-        if let boardID = log.boardID {
-            return BoardCatalog.board(for: boardID)
-        }
-        return store.selectedBoard
+        Self.resolvedBoard(for: log.boardID, selectedBoard: store.selectedBoard) ?? store.selectedBoard
+    }
+
+    /// Strict board resolution: nil saved ID uses selected board; any non-nil ID must resolve exactly.
+    static func resolvedBoard(for boardID: String?, selectedBoard: BoardRevision) -> BoardRevision? {
+        guard let boardID else { return selectedBoard }
+        // Do not use BoardCatalog.board(for:) here: it silently falls back to default.
+        return BoardCatalog.all.first(where: { $0.id == boardID })
     }
 
     private var focusedTarget: (exerciseID: UUID, setID: UUID)? {
@@ -71,7 +86,7 @@ struct FreeWorkoutLogSessionView: View {
         TimelineView(.periodic(from: .now, by: 0.25)) { context in
             let now = context.date
             VStack(spacing: 0) {
-                header(at: now)
+                header(at: log.pendingFinishDate ?? now)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if !log.exercises.isEmpty {
@@ -102,15 +117,25 @@ struct FreeWorkoutLogSessionView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.vertical, 16)
+                    .disabled(didFinish || log.pendingFinishDate != nil)
                 }
                 .scrollDismissesKeyboard(.immediately)
                 .accessibilityIdentifier("freeWorkout.log.scroll")
             }
             .background(Color.hangBackground)
             .onChange(of: now) { _, date in
+                guard !didFinish, log.pendingFinishDate == nil else { return }
                 var timer = restTimer
                 timer.tick(at: date)
                 if timer != restTimer {
+                    if timer.isActive == false {
+                        // preserve completed state, clear running end only when dismissed
+                        if case .inactive = timer.phase {
+                            if log.restEndsAt != nil {
+                                mutate { $0.restEndsAt = nil }
+                            }
+                        }
+                    }
                     restTimer = timer
                 }
             }
@@ -126,16 +151,21 @@ struct FreeWorkoutLogSessionView: View {
             }
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
+                    guard !didFinish else { return }
                     if let onClose {
                         onClose()
                     } else {
                         dismiss()
                     }
                 }
+                .disabled(didFinish)
                 .accessibilityIdentifier("freeWorkout.close")
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Finish") { showsFinishConfirm = true }
+                Button(log.pendingFinishDate == nil ? "Finish" : "Retry save") {
+                    if log.pendingFinishDate != nil { performFinish() } else { showsFinishConfirm = true }
+                }
+                .disabled(didFinish)
                     .fontWeight(.semibold)
                     .buttonStyle(.borderedProminent)
                     .tint(.hangGreenDark)
@@ -180,6 +210,11 @@ struct FreeWorkoutLogSessionView: View {
         } message: {
             Text("Finish needs at least one completed set. Discard this workout without saving history?")
         }
+        .alert("Can't finish yet", isPresented: $showsValidationAlert) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(validationMessage ?? "Fix invalid set values before finishing.")
+        }
         .alert("Save as template?", isPresented: $showsTemplatePrompt) {
             Button("Save as template") {
                 showsTemplateNamePrompt = true
@@ -219,12 +254,13 @@ struct FreeWorkoutLogSessionView: View {
                 weightKGF: set.weightKGF,
                 duration: duration,
                 highlightedHoldIDs: Self.contactIDs(for: exercise.holdSelection, hand: exercise.hand, on: board),
-                onComplete: { elapsed in
+                onComplete: { elapsed, completionDate in
                     completeGuidedHang(
                         exerciseID: target.exerciseID,
                         setID: target.setID,
                         plannedDuration: duration,
-                        elapsed: elapsed
+                        elapsed: elapsed,
+                        completionDate: completionDate
                     )
                     guidedHangTarget = nil
                 },
@@ -284,7 +320,7 @@ struct FreeWorkoutLogSessionView: View {
     }
 
     private func restBar(at now: Date) -> some View {
-        let remaining = restTimer.remaining(at: now)
+        let remaining = log.restEndsAt.map { max(0, $0.timeIntervalSince(now)) } ?? restTimer.remaining(at: now)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionLabel(title: restTimer.isCompleted ? "Rest complete" : "Rest", tint: .restBlueDeep)
@@ -563,6 +599,7 @@ struct FreeWorkoutLogSessionView: View {
         Binding(
             get: { currentSet(exerciseID: exerciseID, setID: setID)?.weightKGF },
             set: { newValue in
+                guard !didFinish else { return }
                 guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
                 mutate { log in
                     log.updateSet(
@@ -582,6 +619,7 @@ struct FreeWorkoutLogSessionView: View {
         Binding(
             get: { currentSet(exerciseID: exerciseID, setID: setID)?.duration },
             set: { newValue in
+                guard !didFinish else { return }
                 guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
                 mutate { log in
                     log.updateSet(
@@ -601,6 +639,7 @@ struct FreeWorkoutLogSessionView: View {
         Binding(
             get: { currentSet(exerciseID: exerciseID, setID: setID)?.reps },
             set: { newValue in
+                guard !didFinish else { return }
                 guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
                 mutate { log in
                     log.updateSet(
@@ -624,8 +663,14 @@ struct FreeWorkoutLogSessionView: View {
     // MARK: - Mutations
 
     private func mutate(_ body: (inout FreeWorkoutLog) -> Void) {
+        guard !didFinish, log.pendingFinishDate == nil else { return }
         body(&log)
         ActiveFreeWorkoutStore.save(log)
+    }
+
+    private func showValidation(_ message: String) {
+        validationMessage = message
+        showsValidationAlert = true
     }
 
     private func addExercise(type: FreeExerciseType, holdSelection: FreeWorkoutHoldSelection, hand: WorkoutSide) {
@@ -653,14 +698,42 @@ struct FreeWorkoutLogSessionView: View {
     }
 
     private func toggleSetCompletion(exerciseID: UUID, setID: UUID) {
-        guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
+        guard let exercise = log.exercises.first(where: { $0.id == exerciseID }),
+              let set = exercise.sets.first(where: { $0.id == setID }) else { return }
         if set.isCompleted {
             mutate { log in
                 log.uncompleteSet(exerciseID: exerciseID, setID: setID)
             }
-        } else {
-            // Checkbox is a quick manual complete (hang or pull-up).
+            return
+        }
+        guard let validationError = validationErrorForCompletion(exercise: exercise, set: set) else {
             completeSet(exerciseID: exerciseID, setID: setID, mode: .manual)
+            return
+        }
+        showValidation(validationError)
+    }
+
+    private func validationErrorForCompletion(exercise: FreeExercise, set: FreeSet) -> String? {
+        if let weight = set.weightKGF, (!weight.isFinite || weight < 0) {
+            return "Enter a valid weight."
+        }
+        switch exercise.type {
+        case .hang:
+            guard let duration = set.duration, FreeWorkoutGuidedHangCountdown.isValidDurationInput(duration) else {
+                return "Enter a valid hang duration before completing this set."
+            }
+            return nil
+        case .pullUp:
+            guard let reps = set.reps else {
+                return "Enter reps before completing this pull-up set."
+            }
+            guard reps >= 0 else {
+                return "Enter valid reps (0 or more)."
+            }
+            if let duration = set.duration, (!duration.isFinite || duration <= 0) {
+                return "Enter a valid pull-up duration."
+            }
+            return nil
         }
     }
 
@@ -685,22 +758,25 @@ struct FreeWorkoutLogSessionView: View {
         exerciseID: UUID,
         setID: UUID,
         plannedDuration: TimeInterval,
-        elapsed: TimeInterval
+        elapsed: TimeInterval,
+        completionDate: Date?
     ) {
         guard let set = currentSet(exerciseID: exerciseID, setID: setID) else { return }
         // Complete-early records actual hang time; natural end keeps planned duration.
         let recordedDuration = elapsed + 0.5 < plannedDuration ? elapsed : plannedDuration
+        let normalized = FreeWorkoutGuidedHangCountdown.resolvedDuration(recordedDuration)
+        let completedAt = completionDate ?? Date()
         mutate { log in
             log.updateSet(
                 exerciseID: exerciseID,
                 setID: setID,
                 weightKGF: set.weightKGF,
-                duration: recordedDuration,
+                duration: normalized,
                 reps: set.reps,
                 tag: set.tag
             )
         }
-        completeSet(exerciseID: exerciseID, setID: setID, mode: .guided)
+        completeSet(exerciseID: exerciseID, setID: setID, mode: .guided, completedAt: completedAt)
     }
 
     private func completeLoggedSet(
@@ -724,36 +800,67 @@ struct FreeWorkoutLogSessionView: View {
         completeSet(exerciseID: exerciseID, setID: setID, mode: .manual)
     }
 
-    private func completeSet(exerciseID: UUID, setID: UUID, mode: FreeSetMode) {
+    private func completeSet(exerciseID: UUID, setID: UUID, mode: FreeSetMode, completedAt: Date = Date()) {
         // Completing / starting the next set dismisses any active rest, then starts a new one.
         dismissRest()
         let restSeconds = log.exercises.first(where: { $0.id == exerciseID })?.restAfterSeconds
             ?? FreeExercise.defaultRestAfterSeconds
         mutate { log in
-            log.completeSet(exerciseID: exerciseID, setID: setID, mode: mode)
+            log.completeSet(exerciseID: exerciseID, setID: setID, mode: mode, completedAt: completedAt)
         }
-        restTimer.start(duration: restSeconds)
+        startRest(duration: restSeconds, at: completedAt)
+    }
+
+    private func startRest(duration: TimeInterval, at now: Date) {
+        let clamped = max(0, duration)
+        guard clamped > 0 else {
+            mutate { $0.restEndsAt = nil }
+            restTimer.start(duration: 0, at: now)
+            return
+        }
+        let endsAt = now.addingTimeInterval(clamped)
+        mutate { $0.restEndsAt = endsAt }
+        restTimer = FreeWorkoutRestTimer()
+        restTimer.start(duration: clamped, at: now)
     }
 
     private func adjustRest(by delta: TimeInterval, at now: Date) {
-        restTimer.adjust(by: delta, at: now)
+        guard let restEndsAt = log.restEndsAt else { return }
+        let newRemaining = max(0, restEndsAt.timeIntervalSince(now) + delta)
+        if newRemaining == 0 {
+            mutate { $0.restEndsAt = nil }
+            restTimer = FreeWorkoutRestTimer()
+            restTimer.start(duration: 0, at: now)
+            return
+        }
+        let newEndsAt = now.addingTimeInterval(newRemaining)
+        mutate { $0.restEndsAt = newEndsAt }
+        restTimer = FreeWorkoutRestTimer()
+        restTimer.start(duration: newRemaining, at: now)
     }
 
     private func dismissRest() {
+        mutate { $0.restEndsAt = nil }
         restTimer.dismiss()
     }
 
     private func confirmFinish() {
-        guard !didFinish else { return }
-        if FreeWorkoutFinish.completedSetCount(in: log) == 0 {
-            showsDiscardAlert = true
-            return
+        guard !didFinish, log.pendingFinishDate == nil else { return }
+        switch FreeWorkoutFinish.validateForFinish(log) {
+        case .success:
+            performFinish()
+        case .failure(let error):
+            switch error {
+            case .noCompletedSets:
+                showsDiscardAlert = true
+            case .invalidCompletedSets:
+                showValidation(error.localizedDescription ?? "Fix invalid set values before finishing.")
+            }
         }
-        performFinish()
     }
 
     private func discardAndDismiss() {
-        guard !didFinish else { return }
+        guard !didFinish, log.pendingFinishDate == nil else { return }
         didFinish = true
         FreeWorkoutFinish.discardActive()
         dismissAfterFinish()
@@ -761,25 +868,99 @@ struct FreeWorkoutLogSessionView: View {
 
     private func performFinish() {
         guard !didFinish else { return }
-        guard let finished = FreeWorkoutFinish.persistToHistory(log) else {
+        // Validate against the actual board before persistToHistory clears active log.
+        guard let resolved = Self.resolvedBoard(for: log.boardID, selectedBoard: store.selectedBoard) else {
+            showValidation("The board saved for this workout is missing. Choose a matching board before finishing.")
+            return
+        }
+
+        switch FreeWorkoutFinish.validateForFinish(log) {
+        case .success:
+            break
+        case .failure(let error):
+            switch error {
+            case .noCompletedSets:
+                showsDiscardAlert = true
+            case .invalidCompletedSets:
+                showValidation(error.localizedDescription ?? "Fix invalid set values before finishing.")
+            }
+            return
+        }
+
+        let finishDate = log.pendingFinishDate ?? Date()
+        guard let pending = log.pendingFinishSnapshot(boardID: resolved.id, finishDate: finishDate) else {
             showsDiscardAlert = true
             return
         }
-        didFinish = true
-        finishedForTemplate = finished
-        log = finished
+        let finished = pending.finishedLog()
 
-        let health = FreeWorkoutFinish.healthRecordingInput(from: finished)
+        // Validate contacts only for completed work saved by finishedLogForSave.
+        guard Self.boardContainsRequiredContacts(for: finished, on: resolved) else {
+            showValidation("The selected board is missing holds used by this workout. Choose a board with those holds before finishing.")
+            return
+        }
+
+        let health = FreeWorkoutFinish.healthRecordingInput(from: finished, endDate: finishDate)
+        do {
+            _ = try WorkoutActivityRecorder().metadata(
+                for: health.plan,
+                on: resolved,
+                sessionSteps: health.sessionSteps,
+                stepMeasurements: health.session.steps
+            )
+        } catch {
+            showValidation("This workout can't be saved with the selected board. \(error.localizedDescription)")
+            return
+        }
+
+        guard ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending) else {
+            showValidation("Couldn't preserve this workout for saving. Please try again.")
+            return
+        }
+        log = pending
+
+        didFinish = true
         store.markSessionComplete(
             health.plan,
+            board: resolved,
+            stopwatchDurations: [:],
             startDate: health.startDate,
             endDate: health.endDate,
             sessionSteps: health.sessionSteps,
-            session: health.session
+            session: health.session,
+            onLocalSave: { didPersist in
+                guard didPersist else {
+                    DispatchQueue.main.async {
+                        self.didFinish = false
+                        self.showValidation("Couldn't save this workout. Please try again.")
+                    }
+                    return
+                }
+                DispatchQueue.main.async {
+                    // Persist custom history only after local session save succeeds.
+                    guard FreeWorkoutFinish.persistFinishedToHistory(finished) != nil else {
+                        self.didFinish = false
+                        self.showValidation("Couldn't save this workout. Please try again.")
+                        return
+                    }
+                    self.finishedForTemplate = finished
+                    self.log = finished
+                    self.templateName = ""
+                    self.showsTemplatePrompt = true
+                }
+            }
         )
+    }
 
-        templateName = ""
-        showsTemplatePrompt = true
+    static func boardContainsRequiredContacts(for log: FreeWorkoutLog, on board: BoardRevision) -> Bool {
+        let available = Set(board.contacts.map(\.id))
+        for exercise in log.exercises {
+            guard case let .exact(contact) = exercise.holdSelection else { continue }
+            if !available.contains(contact.contactID) {
+                return false
+            }
+        }
+        return true
     }
 
     private func saveTemplateAndDismiss() {
@@ -802,14 +983,15 @@ struct FreeWorkoutLogSessionView: View {
 
     private func elapsedLabel(at date: Date) -> String {
         let elapsed = max(0, date.timeIntervalSince(log.startedAt))
-        let totalSeconds = Int(elapsed.rounded(.down))
+        let totalSeconds = Int(exactly: elapsed.rounded(.down)) ?? 0
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
         return String(format: "Elapsed %d:%02d", minutes, seconds)
     }
 
     private func countdownLabel(_ remaining: TimeInterval) -> String {
-        let totalSeconds = Int(remaining.rounded(.up))
+        let safe = remaining.isFinite ? max(0, remaining) : 0
+        let totalSeconds = Int(min(safe, 86_400).rounded(.up))
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
         return String(format: "%d:%02d", minutes, seconds)

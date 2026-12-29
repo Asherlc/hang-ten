@@ -47,13 +47,24 @@ struct HangTenApp: App {
 			transport: transport
 		)
 		let motherboardSettingsStore = MotherboardSettingsStore()
-		let workoutSessionStore = WorkoutSessionStore()
+		let workoutSessionStore: WorkoutSessionStore
+		#if DEBUG
+		if environment["HANGTEN_REVIEW_FAIL_LOCAL_SAVE"] == "1" {
+			workoutSessionStore = WorkoutSessionStore(
+				directory: Bundle.main.bundleURL.appendingPathComponent("Info.plist").appendingPathComponent("unwritable")
+			)
+		} else {
+			workoutSessionStore = WorkoutSessionStore()
+		}
+		#else
+		workoutSessionStore = WorkoutSessionStore()
+		#endif
 		#if DEBUG
 		if let reviewedFreeWorkouts = environment["HANGTEN_REVIEW_FREE_WORKOUTS_USED"].flatMap(Int.init) {
-			UserDefaults.standard.set(
-				min(max(reviewedFreeWorkouts, 0), 2),
-				forKey: "HangTen.freeWorkoutsUsed.v1"
-			)
+			let bounded = min(max(reviewedFreeWorkouts, 0), 2)
+			// Reset receipt-backed state too so review fixtures don't inherit a prior receipt.
+			UserDefaults.standard.removeObject(forKey: "HangTen.freeWorkoutAccessReceipt.v1")
+			UserDefaults.standard.set(bounded, forKey: "HangTen.freeWorkoutsUsed.v1")
 		}
 		#endif
 		let workoutAccessStore = WorkoutAccessStore()

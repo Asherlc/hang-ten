@@ -383,14 +383,193 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         let measurement = try XCTUnwrap(service.latestMeasurement)
         XCTAssertEqual(batch.count, 2)
         let first = try XCTUnwrap(batch.first)
-        XCTAssertGreaterThanOrEqual(first.receivedAtUptime, beforeReception)
-        XCTAssertLessThanOrEqual(first.receivedAtUptime, WorkoutClock.monotonicTime)
-        XCTAssertTrue(batch.allSatisfy { $0.receivedAtUptime == first.receivedAtUptime })
-        XCTAssertTrue(batch.allSatisfy { $0.measurement.timestamp == wallDate })
+        let last = try XCTUnwrap(batch.last)
+        XCTAssertGreaterThanOrEqual(last.receivedAtUptime, beforeReception)
+        XCTAssertLessThanOrEqual(last.receivedAtUptime, WorkoutClock.monotonicTime)
+        XCTAssertEqual(last.receivedAtUptime - first.receivedAtUptime, 0.25, accuracy: 0.000_001)
+        XCTAssertEqual(last.measurement.timestamp, wallDate)
+        XCTAssertEqual(last.measurement.timestamp.timeIntervalSince(first.measurement.timestamp), 0.25, accuracy: 0.000_001)
+        var recorder = MotherboardWorkoutRecorder(configuration: .init(debounceDuration: 0, mergeGapDuration: 0))
+        for sample in batch {
+            recorder.consume(
+                sample.measurement,
+                stepID: "progressor-effort",
+                plannedActiveDuration: 0,
+                workoutElapsed: sample.receivedAtUptime - first.receivedAtUptime,
+                stepStartElapsed: 0,
+                isActive: true
+            )
+        }
+        XCTAssertEqual(recorder.finish(at: 0)[0].actualLoadedDuration, 0.25, accuracy: 0.000_001)
         XCTAssertEqual(batch.last?.measurement, measurement)
         XCTAssertEqual(measurement.aggregateLoadKGF, 0.5, accuracy: 0.000_001)
         XCTAssertEqual(measurement.sensorLoadsKGF, [])
         XCTAssertNil(service.batteryValue)
+    }
+
+    func testProgressorRejectsDuplicateAndReplayTimestamps() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectProgressor(service, with: transport)
+        let frame = progressorFrame(timestamps: [1_000_000, 1_250_000])
+        transport.emit(.notification(frame, Date(timeIntervalSince1970: 10)))
+        transport.emit(.notification(progressorFrame(timestamps: [1_250_000, 1_100_000]), Date(timeIntervalSince1970: 11)))
+        XCTAssertEqual(service.latestMeasurement?.sampleNumber, 2)
+        XCTAssertEqual(service.latestMeasurement?.timestamp, Date(timeIntervalSince1970: 10))
+    }
+
+    func testProgressorAcceptsUInt32TimestampWrap() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectProgressor(service, with: transport)
+        transport.emit(.notification(progressorFrame(timestamps: [UInt32.max - 99_999, 100_000]), Date(timeIntervalSince1970: 20)))
+        XCTAssertEqual(service.latestMeasurement?.sampleNumber, 2)
+        XCTAssertEqual(service.latestMeasurement?.timestamp, Date(timeIntervalSince1970: 20))
+    }
+
+    func testProgressorSequenceProducesAllFourInOrderWithNoFutureTime() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectProgressor(service, with: transport)
+
+        // Subscribe to timedMeasurementUpdates BEFORE emitting
+        var batch: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { batch.append($0) }
+        defer { observation.cancel() }
+
+        // First notification: timestamps [1_000_000, 1_250_000], date 100s
+        transport.emit(.notification(progressorFrame(timestamps: [1_000_000, 1_250_000]), Date(timeIntervalSince1970: 100)))
+        // Second notification: timestamps [1_500_000, 1_750_000], date 100.1s
+        transport.emit(.notification(progressorFrame(timestamps: [1_500_000, 1_750_000]), Date(timeIntervalSince1970: 100.1)))
+
+        XCTAssertEqual(service.state, .streaming)
+        XCTAssertEqual(batch.count, 4)
+        guard batch.count == 4 else { return }
+        let times = batch.map(\.receivedAtUptime)
+        XCTAssertEqual(times[1] - times[0], 0.25, accuracy: 0.000_001)
+        XCTAssertLessThan(times[1], times[2])
+        XCTAssertLessThan(times[2], times[3])
+        XCTAssertLessThanOrEqual(times[3], WorkoutClock.monotonicTime)
+    }
+
+    func testPitchSixFrame0lbThen22lbRetainsBothAndLatestLoaded() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+
+        // Connect with PitchSix profile as specified
+        service.connect(profile: .pitchSix)
+        transport.emit(.powerChanged(.poweredOn))
+        transport.emit(.discovered(MotherboardDiscoveredDevice(
+            id: UUID(),
+            name: "Force Board",
+            profile: .pitchSix
+        )))
+        transport.emit(.connected)
+        transport.emit(.characteristicsReady)
+        transport.emit(.notificationsReady)
+
+        XCTAssertEqual(service.state, .streaming)
+        var batch: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { batch.append($0) }
+        defer { observation.cancel() }
+        // First notification: 0lb PitchSix frame (Data([0, 2, 0, 0, 0, 0, 0, 22]))
+        transport.emit(.notification(Data([0, 2, 0, 0, 0, 0, 0, 22]), Date(timeIntervalSince1970: 100)))
+
+        XCTAssertEqual(batch.count, 2)
+        let first = try XCTUnwrap(batch.first)
+        let last = try XCTUnwrap(batch.last)
+        XCTAssertEqual(first.measurement.sampleNumber, 1)
+        XCTAssertEqual(last.measurement.sampleNumber, 2)
+        XCTAssertGreaterThan(last.measurement.aggregateLoadKGF, first.measurement.aggregateLoadKGF)
+        XCTAssertEqual(last.measurement.timestamp, Date(timeIntervalSince1970: 100))
+        // Verify latest is 22 / 2.20462262185 kgf
+        let expectedKGF = 22.0 / 2.20462262185
+        XCTAssertEqual(last.measurement.aggregateLoadKGF, expectedKGF, accuracy: 0.000_001)
+        XCTAssertEqual(service.latestMeasurement, last.measurement)
+        var state = WorkoutSessionState(activeStartUptime: 199_999, pausedElapsed: 0, routineStartedAt: Date(timeIntervalSinceReferenceDate: 0))
+        for reading in [first, last] {
+            let projected = WorkoutSessionPolicy.projectedContinuousSampleTime(
+                continuousNow: 200_000,
+                monotonicNow: 100_000,
+                sampleUptime: 100_000 + (reading.receivedAtUptime - last.receivedAtUptime)
+            )
+            XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: projected))
+            state.markMeasurementAccepted(at: projected)
+        }
+        XCTAssertEqual(state.lastAcceptedMeasurementUptime, 200_000)
+    }
+
+    func testRawPacketSequenceAcceptsWrapAndRejectsDuplicateAndReplay() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectAndStartStreaming(service, with: transport)
+        var samples: [UInt16] = []
+        let observation = service.timedMeasurementUpdates.sink { samples.append($0.measurement.sampleNumber) }
+        emitRawPacket(on: transport, sampleNumber: UInt16.max - 1, adc: 100)
+        emitRawPacket(on: transport, sampleNumber: UInt16.max, adc: 100)
+        emitRawPacket(on: transport, sampleNumber: 0, adc: 100)
+        emitRawPacket(on: transport, sampleNumber: 0, adc: 200)
+        emitRawPacket(on: transport, sampleNumber: UInt16.max, adc: 300)
+        observation.cancel()
+        XCTAssertEqual(samples, [UInt16.max - 1, UInt16.max, 0])
+        XCTAssertEqual(service.latestMeasurement?.sampleNumber, 0)
+    }
+
+    func testBatchedRawPacketNotificationPreservesDistinctReadingsAndRejectsReplay() throws {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        connectAndStartStreaming(service, with: transport)
+        var samples: [MotherboardBluetoothService.TimedMeasurement] = []
+        let observation = service.timedMeasurementUpdates.sink { samples.append($0) }
+        defer { observation.cancel() }
+
+        var data = Data()
+        data.append(contentsOf: rawPacketLine(sampleNumber: 1, adcValues: [200, 100, 100, 100]))
+        data.append(contentsOf: rawPacketLine(sampleNumber: 2, adcValues: [200, 100, 100, 100]))
+        data.append(contentsOf: rawPacketLine(sampleNumber: 1, adcValues: [200, 100, 100, 100]))
+        transport.emit(.notification(data, Date()))
+
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertEqual(samples.map(\.measurement.sampleNumber), [1, 2])
+        let continuousNow = WorkoutClock.continuousTime
+        var state = WorkoutSessionState(activeStartUptime: 0, pausedElapsed: 0)
+        for sample in samples {
+            XCTAssertTrue(sample.sampleContinuous <= continuousNow)
+            XCTAssertTrue(WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: sample.sampleContinuous,
+                continuousNow: continuousNow,
+                activeStartUptime: 0
+            ))
+            XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: sample.sampleContinuous))
+            state.markMeasurementAccepted(at: sample.sampleContinuous)
+        }
+        let first = try XCTUnwrap(samples.first)
+        let last = try XCTUnwrap(samples.last)
+        XCTAssertGreaterThan(last.sampleContinuous, first.sampleContinuous)
+        XCTAssertGreaterThan(last.receivedAtUptime, first.receivedAtUptime)
+        XCTAssertGreaterThan(last.measurement.timestamp, first.measurement.timestamp)
+    }
+
+    func testBoundDeviceMustBeExplicitlyRetaredAfterReconnect() {
+        let transport = FakeMotherboardTransport()
+        let service = MotherboardBluetoothService(transport: transport)
+        let originalID = UUID()
+        connectProgressor(service, with: transport, deviceID: originalID)
+        service.bindSession(deviceID: originalID, profile: .progressor)
+        XCTAssertTrue(service.isMeasurementEligibleForBoundSession)
+
+        service.disconnect()
+        connectProgressor(service, with: transport)
+        service.tare()
+        XCTAssertTrue(service.requiresSoftwareTare)
+        XCTAssertFalse(service.isMeasurementEligibleForBoundSession)
+
+        service.disconnect()
+        connectProgressor(service, with: transport, deviceID: originalID)
+        XCTAssertFalse(service.isMeasurementEligibleForBoundSession)
+        service.tare()
+        XCTAssertFalse(service.requiresSoftwareTare)
+        XCTAssertTrue(service.isMeasurementEligibleForBoundSession)
     }
 
     func testWHC06AdvertisementStartsStreamingWithoutGATTAndRoutesEverySample() throws {
@@ -1426,18 +1605,29 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
 
     private func connectProgressor(
         _ service: MotherboardBluetoothService,
-        with transport: FakeMotherboardTransport
+        with transport: FakeMotherboardTransport,
+        deviceID: UUID = UUID()
     ) {
         service.connect(profile: .progressor)
         transport.emit(.powerChanged(.poweredOn))
         transport.emit(.discovered(MotherboardDiscoveredDevice(
-            id: UUID(),
+            id: deviceID,
             name: "Progressor 123",
             profile: .progressor
         )))
         transport.emit(.connected)
         transport.emit(.characteristicsReady)
         transport.emit(.notificationsReady)
+    }
+
+    private func progressorFrame(timestamps: [UInt32]) -> Data {
+        var bytes: [UInt8] = [0x01, UInt8(timestamps.count * 8)]
+        for timestamp in timestamps {
+            let forceBits = Float(12.5).bitPattern
+            bytes += (0..<4).map { UInt8(truncatingIfNeeded: forceBits >> ($0 * 8)) }
+            bytes += (0..<4).map { UInt8(truncatingIfNeeded: timestamp >> ($0 * 8)) }
+        }
+        return Data(bytes)
     }
 
     private func emitWHC06Advertisement(
@@ -1523,6 +1713,10 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
         sampleNumber: UInt16,
         adcValues: [Int32]
     ) {
+        transport.emit(.notification(rawPacketLine(sampleNumber: sampleNumber, adcValues: adcValues), Date()))
+    }
+
+    private func rawPacketLine(sampleNumber: UInt16, adcValues: [Int32]) -> Data {
         precondition(adcValues.count == 4)
         var bytes = [
             UInt8(sampleNumber & 0x00FF),
@@ -1536,7 +1730,7 @@ final class MotherboardBluetoothServiceTests: XCTestCase {
             bytes.append(UInt8(truncatingIfNeeded: adc >> 16))
         }
         let line = bytes.map { String(format: "%02X", $0) }.joined() + "\r\n"
-        transport.emit(.notification(Data(line.utf8), Date()))
+        return Data(line.utf8)
     }
 
     private func makeBodyweightService(
@@ -1666,26 +1860,27 @@ private final class FakeMotherboardPeripheral: NSObject, MotherboardPeripheralMa
 
 #if DEBUG
 private struct DeterministicSimulationFrame {
-    let data: Data
+    let adcValues: [Int32]
     let expectedAggregateLoadKGF: Double
     let expectedLeftShare: Double
 }
 
-private struct DeterministicSimulationFrames {
+private final class DeterministicSimulationFrames {
+    private var nextSampleNumber: UInt16 = 0
     let tareFrameCount = 15
     let bodyweightFrameCount = 40
     let tare = DeterministicSimulationFrame(
-        data: deterministicRawFrame(adcValues: [0, 0, 0, 0]),
+        adcValues: [0, 0, 0, 0],
         expectedAggregateLoadKGF: 0,
         expectedLeftShare: 0.5
     )
     let bodyweight = DeterministicSimulationFrame(
-        data: deterministicRawFrame(adcValues: [30_000, 20_000, 30_000, 20_000]),
+        adcValues: [30_000, 20_000, 30_000, 20_000],
         expectedAggregateLoadKGF: 80,
         expectedLeftShare: 0.5
     )
     let active = DeterministicSimulationFrame(
-        data: deterministicRawFrame(adcValues: [30_000, 20_000, 10_000, 20_000]),
+        adcValues: [30_000, 20_000, 10_000, 20_000],
         expectedAggregateLoadKGF: 60,
         expectedLeftShare: 2.0 / 3.0
     )
@@ -1697,8 +1892,10 @@ private struct DeterministicSimulationFrames {
         count: Int = 1
     ) {
         for index in 0..<count {
+            let data = deterministicRawFrame(adcValues: frame.adcValues, sampleNumber: nextSampleNumber)
+            nextSampleNumber &+= 1
             service.injectSimulationFrameForTesting(
-                frame.data,
+                data,
                 receivedAt: Date(timeIntervalSince1970: TimeInterval(index))
             )
         }
@@ -1706,8 +1903,8 @@ private struct DeterministicSimulationFrames {
 
 }
 
-private func deterministicRawFrame(adcValues: [Int32]) -> Data {
-    var bytes = [UInt8(0), UInt8(0), UInt8(88), UInt8(0)]
+private func deterministicRawFrame(adcValues: [Int32], sampleNumber: UInt16 = 0) -> Data {
+    var bytes = [UInt8(truncatingIfNeeded: sampleNumber), UInt8(sampleNumber >> 8), UInt8(88), UInt8(0)]
     for adc in adcValues {
         bytes.append(UInt8(truncatingIfNeeded: adc))
         bytes.append(UInt8(truncatingIfNeeded: adc >> 8))

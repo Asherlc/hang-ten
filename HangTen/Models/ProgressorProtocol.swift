@@ -90,7 +90,8 @@ struct ProgressorProtocolAdapter {
             guard let sample = ForceSensorSample(
                 value: force,
                 unit: .kilogramsForce,
-                receivedAt: receivedAt
+                receivedAt: receivedAt,
+                deviceTimestampMicroseconds: timestamp
             ) else {
                 return nil
             }

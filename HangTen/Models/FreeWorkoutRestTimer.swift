@@ -24,7 +24,7 @@ struct FreeWorkoutRestTimer: Equatable {
     /// Starts a countdown of `duration` seconds from `now`.
     /// Non-positive durations complete immediately.
     mutating func start(duration: TimeInterval, at now: Date = Date()) {
-        let clamped = max(0, duration)
+        let clamped = max(0, duration.isFinite ? min(duration, 86_400) : 0)
         if clamped == 0 {
             phase = .completed
             return

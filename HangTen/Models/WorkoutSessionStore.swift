@@ -56,6 +56,12 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
     private var didFinishLoading = false
     private var pendingMutations: [SessionMutation] = []
     private var loadResult: Result<Void, Error>?
+    private var mustPreserveUnreadFiles = false
+    private var unreadSessionIDs = Set<UUID>()
+    // After an incomplete directory read, only files we decoded or created
+    // are safe to delete. An optimistic in-memory append can still fail.
+    private var knownSessionIDs: Set<UUID>?
+
     private var loadCompletions: [(Result<Void, Error>) -> Void] = []
 
     var sessions: [WorkoutSessionRecord] {
@@ -118,6 +124,7 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
         }
         enqueueWrite(
             removing: removedIDs,
+            requestedSessionID: session.id,
             completion: completion
         )
     }
@@ -132,6 +139,7 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
 
         enqueueWrite(
             removing: [session.id],
+            requestedSessionID: nil,
             completion: completion
         )
     }
@@ -168,13 +176,21 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
         from directory: URL,
         decoder: JSONDecoder,
         fileManager: FileManager
-    ) -> (sessions: [WorkoutSessionRecord], errorDescription: String?) {
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDirectory) else {
-            return ([], nil)
+    ) -> (sessions: [WorkoutSessionRecord], errorDescription: String?, unreadIDs: Set<UUID>, unknownContents: Bool) {
+        let isDirectory: Bool
+        do {
+            let attributes = try fileManager.attributesOfItem(atPath: directory.path)
+            isDirectory = (attributes[.type] as? FileAttributeType) == .typeDirectory
+        } catch {
+            let nsError = error as NSError
+            if nsError.domain == NSCocoaErrorDomain &&
+                (nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError) {
+                return ([], nil, [], false)
+            }
+            return ([], "Could not inspect workout session storage: \(error.localizedDescription)", [], true)
         }
-        guard isDirectory.boolValue else {
-            return ([], "Workout session storage is not a directory.")
+        guard isDirectory else {
+            return ([], "Workout session storage is not a directory.", [], false)
         }
 
         do {
@@ -184,6 +200,8 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
             )
             var storedSessions: [WorkoutSessionRecord] = []
             var loadError: String?
+            var unreadIDs = Set<UUID>()
+            var unknownContents = false
             for file in files where file.pathExtension == "json" {
                 guard isCurrentSessionFile(file) else {
                     try? fileManager.removeItem(at: file)
@@ -193,12 +211,17 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
                     let data = try Data(contentsOf: file)
                     storedSessions.append(try decoder.decode(WorkoutSessionRecord.self, from: data))
                 } catch {
+                    if let id = sessionID(from: file) {
+                        unreadIDs.insert(id)
+                    } else {
+                        unknownContents = true
+                    }
                     loadError = loadError ?? "Could not load \(file.lastPathComponent): \(error.localizedDescription)"
                 }
             }
-            return (Array(storedSessions.sorted(by: isOrderedNewestFirst).prefix(maximumSessionCount)), loadError)
+            return (Array(storedSessions.sorted(by: isOrderedNewestFirst).prefix(maximumSessionCount)), loadError, unreadIDs, unknownContents)
         } catch {
-            return ([], "Could not load workout sessions: \(error.localizedDescription)")
+            return ([], "Could not load workout sessions: \(error.localizedDescription)", [], true)
         }
     }
 
@@ -229,35 +252,77 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
 
     private func enqueueWrite(
         removing idsToRemove: Set<UUID>,
+        requestedSessionID: UUID?,
         completion: @escaping (Result<Void, Error>) -> Void
     ) {
         persistenceQueue.async { [self] in
-            let result = write(removing: idsToRemove)
+            let result = write(removing: idsToRemove, requestedSessionID: requestedSessionID)
             DispatchQueue.main.async {
                 completion(result)
             }
         }
     }
 
-    private func write(removing idsToRemove: Set<UUID>) -> Result<Void, Error> {
+    private func write(removing idsToRemove: Set<UUID>, requestedSessionID: UUID?) -> Result<Void, Error> {
         do {
+            if let requestedSessionID, unreadSessionIDs.contains(requestedSessionID), let persistenceError {
+                return .failure(PersistenceFailure(message: persistenceError))
+            }
             let sessionsToWrite = sessions
             let retainedIDs = Set(sessionsToWrite.map(\.id))
+            if let requestedSessionID, !retainedIDs.contains(requestedSessionID) {
+                return .failure(PersistenceFailure(message: "Requested workout session is not retained."))
+            }
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
             for session in sessionsToWrite {
+                if unreadSessionIDs.contains(session.id) {
+                    if session.id == requestedSessionID, let persistenceError {
+                        return .failure(PersistenceFailure(message: persistenceError))
+                    }
+                    continue
+                }
                 let data = try encoder.encode(session)
-                try data.write(to: fileURL(for: session.id), options: .atomic)
+                let isVerifiedDestination = knownSessionIDs?.contains(session.id) ?? true
+                do {
+                    try data.write(to: fileURL(for: session.id),
+                                   options: isVerifiedDestination ? .atomic : .withoutOverwriting)
+                    knownSessionIDs?.insert(session.id)
+                } catch {
+                    let nsError = error as NSError
+                    if !isVerifiedDestination && session.id != requestedSessionID &&
+                        nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteFileExistsError {
+                        continue
+                    }
+                    throw error
+                }
             }
-            for id in idsToRemove.subtracting(retainedIDs) {
-                let fileURL = fileURL(for: id)
-                guard fileManager.fileExists(atPath: fileURL.path) else { continue }
-                try fileManager.removeItem(at: fileURL)
+            let candidates = requestedSessionID == nil
+                ? idsToRemove
+                : (knownSessionIDs ?? []).subtracting(unreadSessionIDs)
+            for id in candidates.subtracting(retainedIDs) {
+                let url = fileURL(for: id)
+                do {
+                    _ = try fileManager.attributesOfItem(atPath: url.path)
+                } catch {
+                    if Self.isMissingFile(error) { continue }
+                    throw error
+                }
+                guard !unreadSessionIDs.contains(id), knownSessionIDs?.contains(id) ?? true else {
+                    throw PersistenceFailure(message: "Could not safely delete an unread workout session.")
+                }
+                try fileManager.removeItem(at: url)
+                knownSessionIDs?.remove(id)
+            }
+            guard !mustPreserveUnreadFiles else {
+                return .success(())
             }
             try removeUnretainedSessionFiles(except: retainedIDs)
             setPersistenceError(nil)
             return .success(())
         } catch {
-            setPersistenceError("Could not save workout sessions: \(error.localizedDescription)")
+            if persistenceError == nil {
+                setPersistenceError("Could not save workout sessions: \(error.localizedDescription)")
+            }
             return .failure(error)
         }
     }
@@ -283,9 +348,24 @@ final class WorkoutSessionStore: WorkoutSessionStoring {
             && file.deletingPathExtension().lastPathComponent.hasPrefix(sessionFilePrefix)
     }
 
+    private static func sessionID(from file: URL) -> UUID? {
+        let name = file.deletingPathExtension().lastPathComponent
+        guard name.hasPrefix(sessionFilePrefix) else { return nil }
+        return UUID(uuidString: String(name.dropFirst(sessionFilePrefix.count)))
+    }
+
+    private static func isMissingFile(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == NSCocoaErrorDomain &&
+            (nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError)
+    }
+
     private func loadPersistedState() {
         let cleanupError = removeLegacyPersistence()
         let loaded = Self.load(from: directory, decoder: decoder, fileManager: fileManager)
+        mustPreserveUnreadFiles = loaded.unknownContents || !loaded.unreadIDs.isEmpty
+        unreadSessionIDs = loaded.unreadIDs
+        knownSessionIDs = mustPreserveUnreadFiles ? Set(loaded.sessions.map(\.id)) : nil
         setPersistenceError(cleanupError ?? loaded.errorDescription)
 
         var mergedSessions = loaded.sessions

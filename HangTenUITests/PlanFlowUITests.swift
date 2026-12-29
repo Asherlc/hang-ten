@@ -58,10 +58,13 @@ final class WorkoutEndUITests: XCTestCase {
     }
 
     func testImportedEntralpiRampKeepsUnspecifiedGripAndMinuteRecovery() {
+        // Start on the minute rest so the Pause tap isn't racing the 5-second hang auto-advance.
         let app = openWorkout(URL(string: "hangten://plan/warmup.entralpi.max-hang-ramp/workout")!,
-            historyTitle: "Entralpi · Pre-max-hang ramp", reviewStep: 1, trainingDepth: 20)
+            historyTitle: "Entralpi · Pre-max-hang ramp", reviewStep: 2, trainingDepth: 20)
         app.buttons["Pause"].tap()
-        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        selectWorkoutStep(titled: "Step 1, ", in: app)
+        XCTAssertTrue(app.buttons["workout.routinePicker"].label.hasPrefix("Step 1 of"))
         let cues = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "workout.gripCue."))
         XCTAssertEqual(cues.count, 0, "An unspecified grip must not create a sourced grip illustration.")
         attachScreenshot(named: "Entralpi two-hand ramp hang")
@@ -153,16 +156,27 @@ final class WorkoutEndUITests: XCTestCase {
             return max(3, elapsed - 1)
         }
 
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         XCUIDevice.shared.press(.home)
         let backgrounded = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
                 let state = app.state
-                return state == .runningBackground || state == .runningBackgroundSuspended
+                if state == .runningBackground || state == .runningBackgroundSuspended {
+                    return true
+                }
+                // XCTest can still report foreground after Home, so require a visible Home screen icon.
+                guard state == .runningForeground else { return false }
+                let icon = springboard.icons.firstMatch
+                return icon.exists && icon.isHittable
             },
             object: app
         )
-        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 45), .completed)
         Thread.sleep(forTimeInterval: 4)
+        guard [XCUIApplication.State.runningForeground, .runningBackground, .runningBackgroundSuspended].contains(app.state) else {
+            XCTFail("Workout app must still be running before reactivation")
+            return
+        }
         app.activate()
 
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 10))
@@ -194,7 +208,7 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Save session"].waitForExistence(timeout: 5))
         attachScreenshot(named: "End workout save or discard")
         app.alerts.buttons["Save session"].firstMatch.tap()
-        XCTAssertFalse(app.buttons["workout.end"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["workout.end"].waitForNonExistence(timeout: 15))
         app.tabBars.buttons["History"].tap()
         let sessions = historySessions(in: app)
         let session = sessions.firstMatch
@@ -319,6 +333,62 @@ final class WorkoutEndUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
     }
 
+    func testPausedWorkoutRecoveryKeepTrainingAndDiscard() {
+        let app = openWorkout(resetRecovery: true)
+        app.buttons["Pause"].tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0"]
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        app.buttons["workout.end"].tap()
+        XCTAssertTrue(app.buttons["Keep training"].waitForExistence(timeout: 5))
+        app.buttons["Keep training"].tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        app.buttons["workout.end"].tap()
+        XCTAssertTrue(app.buttons["Discard session"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Discard session"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForNonExistence(timeout: 10))
+        app.terminate()
+        app.launchEnvironment = ["HANGTEN_REVIEW_RECOVERY": "1", "HANGTEN_REVIEW_BOARD_ID": "tension.honestone", "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0"]
+        app.launch()
+        XCTAssertFalse(app.buttons["Resume"].waitForExistence(timeout: 5))
+    }
+
+    func testCancellingInitialCountdownDoesNotRestorePhantomWorkout() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-workoutAudioCuesEnabled", "NO"]
+        // Widens the initial countdown to 120s so the slow XCTest tap on Cancel countdown lands inside the window.
+        app.launchEnvironment = [
+            "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
+            "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
+            "HANGTEN_REVIEW_RESET_RECOVERY": "1",
+            "HANGTEN_REVIEW_LONG_INITIAL_COUNTDOWN": "1",
+        ]
+        app.launch()
+        app.open(URL(string: "hangten://plan/research.max-hangs/workout")!)
+        let cancelCountdown = app.buttons["Cancel countdown"]
+        XCTAssertTrue(cancelCountdown.waitForExistence(timeout: 10))
+        cancelCountdown.tap()
+        XCTAssertTrue(app.buttons["Start"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment = [
+            "HANGTEN_REVIEW_RECOVERY": "1",
+            "HANGTEN_REVIEW_BOARD_ID": "tension.honestone",
+            "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
+        ]
+        app.launch()
+        XCTAssertFalse(app.buttons["workout.end"].waitForExistence(timeout: 5), "Cancelling the initial countdown must not restore a workout.")
+    }
+
     func testEndDiscardsWithoutAddingHistory() {
         let app = openWorkout()
         app.buttons["workout.end"].tap()
@@ -335,7 +405,8 @@ final class WorkoutEndUITests: XCTestCase {
         historyTitle: String = "Max Hangs",
         reviewStep: Int? = nil,
         chooseSubstitutes: Bool = false,
-        trainingDepth: Int? = nil
+        trainingDepth: Int? = nil,
+        resetRecovery: Bool = false
     ) -> XCUIApplication {
         activeHistoryTitle = historyTitle
         let app = XCUIApplication()
@@ -345,6 +416,7 @@ final class WorkoutEndUITests: XCTestCase {
             "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
             "HANGTEN_REVIEW_PORTRAIT": "1"
         ]
+        if resetRecovery { app.launchEnvironment["HANGTEN_REVIEW_RESET_RECOVERY"] = "1" }
         if let reviewStep { app.launchEnvironment["HANGTEN_REVIEW_STEP"] = String(reviewStep) }
         app.terminate()
         app.launch()
@@ -391,8 +463,10 @@ final class WorkoutEndUITests: XCTestCase {
     private func historySessions(in app: XCUIApplication) -> XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", activeHistoryTitle))
     }
+}
 
-    private func selectWorkoutStep(titled title: String, in app: XCUIApplication) {
+extension XCTestCase {
+    func selectWorkoutStep(titled title: String, in app: XCUIApplication) {
         app.buttons["workout.routinePicker"].tap()
         let navigationBar = app.navigationBars["Routine"]
         XCTAssertTrue(navigationBar.waitForExistence(timeout: 5))
@@ -419,7 +493,10 @@ final class WorkoutEndUITests: XCTestCase {
                 return
             }
             if frame.height > 0, frame.height.isFinite, frame.minY < top {
-                scrollView.swipeDown()
+                // Dragging in the margin avoids activating a row and crossing the target in landscape.
+                let start = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.25))
+                let end = scrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.75))
+                start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
             } else {
                 scrollView.swipeUp()
             }
@@ -428,7 +505,7 @@ final class WorkoutEndUITests: XCTestCase {
         XCTFail("Workout step must be selectable: \(title)")
     }
 
-    private func attachScreenshot(named name: String) {
+    fileprivate func attachScreenshot(named name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

@@ -120,6 +120,235 @@ final class WorkoutSessionStoreTests: XCTestCase {
         XCTAssertTrue(fileManager.didAttemptStaleDeletion)
     }
 
+    func testAppendDoesNotOverwriteUnreadSessionWithSameIDAndKeepsReadError() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let unread = session(id: "00000000-0000-0000-0000-000000000009", recordedAt: 1)
+        let file = currentSessionFileURL(for: unread)
+        let original = Data("unread original bytes".utf8)
+        try original.write(to: file)
+
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory)
+        store.flush()
+        XCTAssertNotNil(store.persistenceError)
+        let write = expectation(description: "blocked unread overwrite")
+        store.append(session(id: unread.id.uuidString, recordedAt: 2)) { result in
+            if case .success = result {
+                XCTFail("Unread same-ID write must fail")
+                write.fulfill()
+            } else {
+                write.fulfill()
+            }
+        }
+        store.flush()
+        wait(for: [write], timeout: asynchronousTimeout)
+
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertNotNil(store.persistenceError)
+
+        let validAppend = expectation(description: "new ID append succeeds after protected collision")
+        let newIDSession = session(id: "00000000-0000-0000-0000-000000000010", recordedAt: 3)
+        store.append(newIDSession) { result in
+            if case .failure = result {
+                XCTFail("A distinct new ID should persist")
+                validAppend.fulfill()
+            } else {
+                validAppend.fulfill()
+            }
+        }
+        wait(for: [validAppend], timeout: asynchronousTimeout)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: newIDSession).path))
+        XCTAssertNotNil(store.persistenceError)
+    }
+
+    func testNewAppendDuringPartialReadSucceedsAndKeepsReadWarning() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let unread = session(id: "00000000-0000-0000-0000-000000000011", recordedAt: 1)
+        try Data("unread".utf8).write(to: currentSessionFileURL(for: unread))
+        let fileManager = BlockingHistoryFileManager()
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory, fileManager: fileManager)
+        XCTAssertEqual(fileManager.historyReadStarted.wait(timeout: .now() + asynchronousTimeout), .success)
+        let added = session(id: "00000000-0000-0000-0000-000000000012", recordedAt: 2)
+        let write = expectation(description: "new append succeeds")
+        store.append(added) { result in
+            if case .failure = result {
+                XCTFail("New unique append should persist")
+                write.fulfill()
+            } else {
+                write.fulfill()
+            }
+        }
+        fileManager.allowHistoryRead.signal()
+        wait(for: [write], timeout: asynchronousTimeout)
+        store.flush()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: added).path))
+        XCTAssertNotNil(store.persistenceError)
+    }
+
+    func testAppendAfterPartialReadPrunesOnlyVerifiedOldestRecord() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let malformed = session(id: "00000000-0000-0000-0000-000000000099", recordedAt: 0)
+        let malformedData = Data("not JSON".utf8)
+        try malformedData.write(to: currentSessionFileURL(for: malformed))
+        let readable = (1...20).map {
+            session(id: String(format: "00000000-0000-0000-0000-%012d", $0), recordedAt: TimeInterval($0))
+        }
+        for record in readable {
+            try JSONEncoder().encode(record).write(to: currentSessionFileURL(for: record))
+        }
+
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory)
+        store.flush()
+        XCTAssertEqual(store.sessions, readable.sorted(by: { $0.recordedAt > $1.recordedAt }))
+        XCTAssertNotNil(store.persistenceError)
+
+        let newest = session(id: "00000000-0000-0000-0000-000000000021", recordedAt: 21)
+        let append = expectation(description: "append newest during partial read")
+        store.append(newest) { result in
+            if case .failure = result {
+                XCTFail("New unique append should persist during partial read")
+            }
+            append.fulfill()
+        }
+        wait(for: [append], timeout: asynchronousTimeout)
+        store.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: readable[0]).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: newest).path))
+        for record in readable.dropFirst() {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: record).path))
+        }
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: malformed)), malformedData)
+        XCTAssertNotNil(store.persistenceError)
+
+        let reloaded = WorkoutSessionStore(defaults: defaults, directory: directory)
+        reloaded.flush()
+        let expected = ([newest] + Array(readable.dropFirst())).sorted(by: { $0.recordedAt > $1.recordedAt })
+        XCTAssertEqual(reloaded.sessions, expected)
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: malformed)), malformedData)
+        XCTAssertNotNil(reloaded.persistenceError)
+    }
+
+    func testExplicitRemoveDeletesReadableRecordDuringPartialRead() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let readable = session(id: "00000000-0000-0000-0000-000000000031", recordedAt: 2)
+        let corrupt = session(id: "00000000-0000-0000-0000-000000000032", recordedAt: 1)
+        try JSONEncoder().encode(readable).write(to: currentSessionFileURL(for: readable))
+        try Data("bad record".utf8).write(to: currentSessionFileURL(for: corrupt))
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory)
+        store.flush()
+        XCTAssertEqual(store.sessions, [readable])
+
+        store.remove(readable)
+        store.flush()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: readable).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: corrupt).path))
+        XCTAssertNotNil(store.persistenceError)
+        let reloaded = WorkoutSessionStore(defaults: defaults, directory: directory)
+        reloaded.flush()
+        XCTAssertTrue(reloaded.sessions.isEmpty)
+        XCTAssertNotNil(reloaded.persistenceError)
+    }
+
+    func testDirectoryListingFailureProtectsExistingFileButWritesNewID() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let prior = session(id: "00000000-0000-0000-0000-000000000021", recordedAt: 1)
+        let original = Data("unknown file bytes".utf8)
+        try original.write(to: currentSessionFileURL(for: prior))
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory, fileManager: ListingFailureFileManager())
+        store.flush()
+        let collision = expectation(description: "unknown destination collision is rejected")
+        store.append(prior) { result in
+            if case .success = result {
+                XCTFail("Unknown existing destination must not be overwritten")
+                collision.fulfill()
+            } else {
+                collision.fulfill()
+            }
+        }
+        wait(for: [collision], timeout: asynchronousTimeout)
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
+        let added = session(id: "00000000-0000-0000-0000-000000000022", recordedAt: 2)
+        store.append(added)
+        store.flush()
+
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: added).path))
+        XCTAssertNotNil(store.persistenceError)
+
+        let protected = expectation(description: "failed append never authorizes deletion")
+        store.remove(prior) { result in
+            if case .success = result { XCTFail("Cannot delete an unknown file") }
+            protected.fulfill()
+        }
+        wait(for: [protected], timeout: asynchronousTimeout)
+        let removed = expectation(description: "newly written session can be deleted")
+        store.remove(added) { result in
+            if case .failure(let error) = result { XCTFail("Delete failed: \(error)") }
+            removed.fulfill()
+        }
+        wait(for: [removed], timeout: asynchronousTimeout)
+
+        let reloaded = WorkoutSessionStore(defaults: defaults, directory: directory)
+        reloaded.flush()
+        XCTAssertTrue(reloaded.sessions.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: currentSessionFileURL(for: added).path))
+        XCTAssertEqual(try Data(contentsOf: currentSessionFileURL(for: prior)), original)
+    }
+
+    func testSuccessfulRetryOfCreatedIDAfterListingFailure() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fileManager = ListingFailureFileManager()
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory, fileManager: fileManager)
+        store.flush()
+        XCTAssertNotNil(store.persistenceError)
+
+        let first = session(id: "00000000-0000-0000-0000-000000000060", recordedAt: 1)
+        let firstWrite = expectation(description: "first append creates the file")
+        store.append(first) { result in
+            if case .failure = result { XCTFail("Created append must persist") }
+            firstWrite.fulfill()
+        }
+        wait(for: [firstWrite], timeout: asynchronousTimeout)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: first).path))
+
+        let second = session(id: first.id.uuidString, recordedAt: 2)
+        let retryWrite = expectation(description: "retry of created ID succeeds")
+        store.append(second) { result in
+            if case .failure = result { XCTFail("Retry of a created ID must succeed") }
+            retryWrite.fulfill()
+        }
+        wait(for: [retryWrite], timeout: asynchronousTimeout)
+
+        XCTAssertEqual(try sessionFiles().count, 1)
+        XCTAssertEqual(
+            try JSONDecoder().decode(WorkoutSessionRecord.self, from: Data(contentsOf: currentSessionFileURL(for: first))),
+            second
+        )
+    }
+
+    func testDirectoryAttributeFailureDoesNotTreatInaccessibleStoreAsEmpty() throws {
+        let defaults = UserDefaults(suiteName: suite)!
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let prior = session(id: "00000000-0000-0000-0000-000000000041", recordedAt: 1)
+        try JSONEncoder().encode(prior).write(to: currentSessionFileURL(for: prior))
+        let store = WorkoutSessionStore(defaults: defaults, directory: directory, fileManager: InaccessibleDirectoryFileManager(path: directory.path))
+        store.flush()
+        let added = session(id: "00000000-0000-0000-0000-000000000042", recordedAt: 2)
+        store.append(added)
+        store.flush()
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: currentSessionFileURL(for: prior).path))
+        XCTAssertNotNil(store.persistenceError)
+    }
+
     func testFormerMigrationMarkerIsRemoved() throws {
         let defaults = UserDefaults(suiteName: suite)!
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -367,8 +596,16 @@ final class WorkoutSessionStoreTests: XCTestCase {
         store.flush()
 
         let oldRecord = session(id: "00000000-0000-0000-0000-000000000000", recordedAt: 0)
-        store.append(oldRecord)
-        store.flush()
+        let trimmedAppend = expectation(description: "trimmed append fails")
+        store.append(oldRecord) { result in
+            if case .success = result {
+                XCTFail("Append of a trimmed record must fail")
+                trimmedAppend.fulfill()
+            } else {
+                trimmedAppend.fulfill()
+            }
+        }
+        wait(for: [trimmedAppend], timeout: asynchronousTimeout)
 
         XCTAssertFalse(try sessionFiles().contains {
             $0.lastPathComponent == "session-v2-\(oldRecord.id.uuidString).json"
@@ -518,6 +755,32 @@ private final class BlockingHistoryFileManager: FileManager {
             includingPropertiesForKeys: keys,
             options: mask
         )
+    }
+}
+
+private final class ListingFailureFileManager: FileManager {
+    override func contentsOfDirectory(
+        at url: URL,
+        includingPropertiesForKeys keys: [URLResourceKey]?,
+        options mask: FileManager.DirectoryEnumerationOptions = []
+    ) throws -> [URL] {
+        throw CocoaError(.fileReadNoPermission)
+    }
+}
+
+private final class InaccessibleDirectoryFileManager: FileManager {
+    private let inaccessiblePath: String
+
+    init(path: String) { inaccessiblePath = path; super.init() }
+
+    override func fileExists(atPath path: String, isDirectory: UnsafeMutablePointer<ObjCBool>?) -> Bool {
+        if path == inaccessiblePath { return false }
+        return super.fileExists(atPath: path, isDirectory: isDirectory)
+    }
+
+    override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
+        if path == inaccessiblePath { throw CocoaError(.fileReadNoPermission) }
+        return try super.attributesOfItem(atPath: path)
     }
 }
 

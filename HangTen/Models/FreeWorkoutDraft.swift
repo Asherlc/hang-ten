@@ -80,7 +80,7 @@ struct FreeWorkoutDraft: Codable, Hashable {
     var exercises: [FreeWorkoutExerciseDraft]
 
     static func durationLabel(_ duration: TimeInterval) -> String {
-        let seconds = Int(duration)
+        let seconds = Int(exactly: duration.rounded(.down)) ?? 0
         if seconds >= 60 && seconds % 60 == 0 {
             return "\(seconds / 60)m"
         }

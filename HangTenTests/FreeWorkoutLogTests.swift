@@ -61,7 +61,7 @@ final class FreeWorkoutLogTests: XCTestCase {
     }
 
     func testUncheckedCloneClearsCompletionAndUsesNewIDs() {
-        var log = FreeWorkoutLog(boardID: "board-1")
+        var log = FreeWorkoutLog(boardID: "board-1", restEndsAt: Date(timeIntervalSince1970: 9_999))
         let exerciseID = log.addExercise(
             type: .hang,
             title: "Edge hang",
@@ -104,6 +104,7 @@ final class FreeWorkoutLogTests: XCTestCase {
         XCTAssertEqual(clone.exercises[0].sets[0].tag, .failure)
         XCTAssertNil(clone.exercises[0].sets[0].completedAt)
         XCTAssertNil(clone.exercises[0].sets[0].mode)
+        XCTAssertNil(clone.restEndsAt)
     }
 
     func testTemplateCloneMatchesUncheckedCloneSemantics() {
@@ -252,6 +253,68 @@ final class FreeWorkoutLogStoreTests: XCTestCase {
 
         ActiveFreeWorkoutStore.clear(defaults: defaults)
         XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults))
+    }
+
+    func testSuccessfulHistorySaveClearsOnlyMatchingPendingActiveLog() throws {
+        let source = nontrivialLog()
+        ActiveFreeWorkoutStore.save(source, defaults: defaults)
+        let pending = try XCTUnwrap(source.pendingFinishSnapshot(boardID: "resolved-board", finishDate: Date(timeIntervalSince1970: 1_700_001_000)))
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        let finished = pending.finishedLog()
+        XCTAssertNotNil(FreeWorkoutFinish.persistFinishedToHistory(finished, defaults: defaults))
+        XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults))
+        XCTAssertNil(FreeWorkoutHistoryStore.latest(defaults: defaults)?.pendingFinishDate)
+    }
+
+    func testPendingFinishSnapshotSurvivesReloadAndRejectsChangedRetry() throws {
+        let source = nontrivialLog()
+        let finishDate = Date(timeIntervalSince1970: 1_700_001_000)
+        ActiveFreeWorkoutStore.save(source, defaults: defaults)
+        let pending = try XCTUnwrap(source.pendingFinishSnapshot(boardID: "resolved-board", finishDate: finishDate))
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults), pending)
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults)?.pendingFinishDate, finishDate)
+        XCTAssertEqual(pending.id, source.id)
+        XCTAssertEqual(pending.boardID, "resolved-board")
+        XCTAssertEqual(pending.exercises.flatMap(\.sets).filter(\.isCompleted).count, 1)
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        var changedRetry = pending
+        changedRetry.pendingFinishDate = finishDate.addingTimeInterval(1)
+        XCTAssertFalse(ActiveFreeWorkoutStore.savePendingFinishSnapshot(changedRetry, defaults: defaults))
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults), pending)
+    }
+
+    func testPendingSnapshotProtectsDifferentActiveAndFinishedCloneClearsDate() throws {
+        let pendingDate = Date(timeIntervalSince1970: 1_700_001_000)
+        let source = nontrivialLog()
+        ActiveFreeWorkoutStore.save(source, defaults: defaults)
+        let pending = try XCTUnwrap(source.pendingFinishSnapshot(boardID: "resolved-board", finishDate: pendingDate))
+        XCTAssertTrue(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        let different = FreeWorkoutLog(boardID: "new-board")
+        ActiveFreeWorkoutStore.save(different, defaults: defaults)
+        XCTAssertFalse(ActiveFreeWorkoutStore.savePendingFinishSnapshot(pending, defaults: defaults))
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults)?.id, different.id)
+        XCTAssertNil(pending.uncheckedClone().pendingFinishDate)
+        XCTAssertNil(pending.templateClone().pendingFinishDate)
+        XCTAssertNil(pending.finishedLog().pendingFinishDate)
+    }
+
+    func testLegacyActiveLogDecodesWithoutPendingFinishDate() throws {
+        let log = nontrivialLog()
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(log)) as? [String: Any])
+        object.removeValue(forKey: "pendingFinishDate")
+        defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: ActiveFreeWorkoutStore.key)
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults), log)
+        XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults)?.pendingFinishDate)
+    }
+
+    func testActiveLogRoundTripPreservesNonNilRestEndsAt() {
+        var log = nontrivialLog()
+        log.restEndsAt = Date(timeIntervalSince1970: 1_700_000_500)
+        ActiveFreeWorkoutStore.save(log, defaults: defaults)
+
+        let loaded = ActiveFreeWorkoutStore.load(defaults: defaults)
+        XCTAssertEqual(loaded, log)
     }
 
     func testHistoryAppendAndLatestOrdering() {
@@ -780,6 +843,21 @@ final class FreeWorkoutGuidedHangCountdownTests: XCTestCase {
         XCTAssertEqual(late?.schedule.cues.map(\.endsWork), [false, false, true])
     }
 
+    func testRestTimerAdjustmentKeepsAbsoluteDeadline() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        let originalEndsAt = start.addingTimeInterval(180)
+        // +30s adjustment creates a new absolute deadline from "now".
+        let adjustedEndsAt = start.addingTimeInterval(30).addingTimeInterval(
+            max(0, originalEndsAt.timeIntervalSince(start.addingTimeInterval(30)) + 30)
+        )
+        XCTAssertEqual(adjustedEndsAt.timeIntervalSince1970, 1_210)
+        // Dismiss/complete should not resurrect.
+        var timer = FreeWorkoutRestTimer()
+        timer.start(duration: 0, at: start)
+        XCTAssertTrue(timer.isCompleted)
+        XCTAssertFalse(timer.isActive)
+    }
+
     func testEndCountdownAudioWithSoundParameter() {
         let voiceMid = FreeWorkoutGuidedHangCountdown.endCountdownAudio(
             plannedDuration: 10,
@@ -813,6 +891,15 @@ final class FreeWorkoutGuidedHangCountdownTests: XCTestCase {
             sound: .voice
         )
         XCTAssertEqual(voiceEarly?.delay, 0)
+    }
+
+    func testGuidedHangTickCapturesScheduledEndsAt() {
+        var countdown = FreeWorkoutGuidedHangCountdown()
+        countdown.start(duration: 10, at: t0)
+        XCTAssertEqual(countdown.scheduledEndsAt, t0.addingTimeInterval(10))
+        let completedAt = countdown.tick(at: t0.addingTimeInterval(10))
+        XCTAssertEqual(completedAt, t0.addingTimeInterval(10))
+        XCTAssertTrue(countdown.isCompleted)
     }
 
     func testCancelDoesNotCompleteSetOnLog() {
@@ -930,6 +1017,171 @@ final class FreeWorkoutFinishTests: XCTestCase {
         XCTAssertNotEqual(saved.log.id, finished.id)
     }
 
+    func testResolvedBoardIsStrictForSavedIDsAndFallsBackOnlyForNil() throws {
+        let all = BoardCatalog.all
+        let selected = try XCTUnwrap(all.first)
+        let saved = try XCTUnwrap(all.dropFirst().first)
+        XCTAssertNil(FreeWorkoutLogSessionView.resolvedBoard(for: "missing-board", selectedBoard: selected))
+        XCTAssertNil(FreeWorkoutLogSessionView.resolvedBoard(for: "", selectedBoard: selected))
+        XCTAssertEqual(FreeWorkoutLogSessionView.resolvedBoard(for: saved.id, selectedBoard: selected)?.id, saved.id)
+        XCTAssertEqual(FreeWorkoutLogSessionView.resolvedBoard(for: nil, selectedBoard: selected)?.id, selected.id)
+    }
+
+    func testResolvedCloneKeepsExactHoldsOnOriginalBoardAcrossBoards() throws {
+        let all = BoardCatalog.all
+        let sourceBoard = try XCTUnwrap(all.first)
+        let selectedBoard = try XCTUnwrap(all.dropFirst().first)
+        let contact = try XCTUnwrap(sourceBoard.contacts.first)
+
+        var source = FreeWorkoutLog(boardID: sourceBoard.id)
+        let exerciseID = source.addExercise(
+            type: .hang,
+            holdSelection: .exact(FreeWorkoutHoldSelection.ExactContact(contact))
+        )
+        let setID = try XCTUnwrap(source.exercises.first?.sets.first?.id)
+        source.updateSet(exerciseID: exerciseID, setID: setID, weightKGF: 5, duration: 10, reps: nil, tag: nil)
+        source.completeSet(exerciseID: exerciseID, setID: setID, mode: .manual)
+
+        let clone = FreeWorkoutStartSheet.resolvedClone(from: source, selectedBoardID: selectedBoard.id)
+
+        XCTAssertEqual(clone.boardID, sourceBoard.id)
+        XCTAssertNotEqual(clone.id, source.id)
+        XCTAssertEqual(clone.exercises.count, 1)
+        guard case let .exact(exact) = try XCTUnwrap(clone.exercises.first?.holdSelection) else {
+            return XCTFail("Expected exact hold to be preserved")
+        }
+        XCTAssertEqual(exact.contactID, contact.id)
+        XCTAssertEqual(clone.exercises.first?.sets.first?.isCompleted, false)
+        XCTAssertNotEqual(clone.exercises.first?.id, source.exercises.first?.id)
+        XCTAssertNotEqual(clone.exercises.first?.sets.first?.id, setID)
+    }
+
+    func testResolvedCloneMovesGenericOnlyLogToSelectedBoard() throws {
+        let all = BoardCatalog.all
+        let sourceBoard = try XCTUnwrap(all.first)
+        let selectedBoard = try XCTUnwrap(all.dropFirst().first)
+        var source = FreeWorkoutLog(boardID: sourceBoard.id)
+        _ = source.addExercise(type: .pullUp, holdSelection: .generic(.jug))
+
+        let clone = FreeWorkoutStartSheet.resolvedClone(from: source, selectedBoardID: selectedBoard.id)
+
+        XCTAssertEqual(clone.boardID, selectedBoard.id)
+        guard case let .generic(kind) = try XCTUnwrap(clone.exercises.first?.holdSelection) else {
+            return XCTFail("Expected generic hold")
+        }
+        XCTAssertEqual(kind, .jug)
+    }
+
+    func testFreeWorkoutFinishPreflightRejectsExactHoldMissingFromResolvedBoard() throws {
+        let all = BoardCatalog.all
+        let sourceBoard = try XCTUnwrap(all.first)
+        let wrongBoard = try XCTUnwrap(all.dropFirst().first)
+        let contact = try XCTUnwrap(sourceBoard.contacts.first)
+
+        var log = FreeWorkoutLog(boardID: wrongBoard.id)
+        let exerciseID = log.addExercise(
+            type: .hang,
+            holdSelection: .exact(FreeWorkoutHoldSelection.ExactContact(contact))
+        )
+        let setID = try XCTUnwrap(log.exercises.first?.sets.first?.id)
+        log.updateSet(exerciseID: exerciseID, setID: setID, weightKGF: nil, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: exerciseID, setID: setID, mode: .manual)
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+        let health = FreeWorkoutFinish.healthRecordingInput(from: finished)
+
+        XCTAssertThrowsError(
+            try WorkoutActivityRecorder().metadata(
+                for: health.plan,
+                on: wrongBoard,
+                sessionSteps: health.sessionSteps,
+                stepMeasurements: health.session.steps
+            )
+        )
+    }
+
+    func testGenericHoldKindIsNotABoardRequirementForMetadata() throws {
+        let board = try XCTUnwrap(BoardCatalog.all.first { $0.id == "tension.honestone" })
+        var log = FreeWorkoutLog(boardID: board.id)
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSet = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSet, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSet, mode: .manual)
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+        let health = FreeWorkoutFinish.healthRecordingInput(from: finished)
+
+        // Generic holds are self-selected: no contact requirement on the board.
+        _ = try WorkoutActivityRecorder().metadata(
+            for: health.plan,
+            on: board,
+            sessionSteps: health.sessionSteps,
+            stepMeasurements: health.session.steps
+        )
+
+        for step in health.sessionSteps {
+            for segment in step.segments where segment.kind == .work {
+                XCTAssertTrue(segment.target?.isSelfSelected == true, "Expected selfSelected target")
+            }
+        }
+    }
+
+    func testPersistFinishedToHistoryIsIdempotentByLogIDAndClearsActiveOnlyOnSuccess() throws {
+        let defaults = UserDefaults(suiteName: #function)!
+        defaults.removePersistentDomain(forName: #function)
+        var log = FreeWorkoutLog(boardID: "board")
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSet = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSet, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSet, mode: .manual)
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+        ActiveFreeWorkoutStore.save(log, defaults: defaults)
+
+        let first = try XCTUnwrap(FreeWorkoutFinish.persistFinishedToHistory(finished, defaults: defaults))
+        XCTAssertNil(ActiveFreeWorkoutStore.load(defaults: defaults))
+        XCTAssertEqual(FreeWorkoutHistoryStore.load(defaults: defaults).map(\.id), [first.id])
+
+        // Simulate retry after active was already cleared: should not duplicate.
+        let second = try XCTUnwrap(FreeWorkoutFinish.persistFinishedToHistory(finished, defaults: defaults))
+        XCTAssertEqual(second.id, first.id)
+        XCTAssertEqual(FreeWorkoutHistoryStore.load(defaults: defaults).map(\.id), [first.id])
+    }
+
+    func testFinishValidationRejectsInvalidCompletedSetsButAcceptsExplicitZeroPullUpReps() {
+        var log = FreeWorkoutLog(boardID: "board")
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSet = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSet, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSet, mode: .manual)
+
+        let pullID = log.addExercise(type: .pullUp, holdSelection: .generic(.jug))
+        let pullSet = log.exercises[1].sets[0].id
+        log.updateSet(exerciseID: pullID, setID: pullSet, weightKGF: nil, duration: nil, reps: 0, tag: nil)
+        log.completeSet(exerciseID: pullID, setID: pullSet, mode: .manual)
+        guard case .success = FreeWorkoutFinish.validateForFinish(log) else { return XCTFail() }
+
+        log.updateSet(exerciseID: pullID, setID: pullSet, weightKGF: nil, duration: nil, reps: -1, tag: nil)
+        guard case .failure(.invalidCompletedSets) = FreeWorkoutFinish.validateForFinish(log) else { return XCTFail() }
+
+        log.updateSet(exerciseID: pullID, setID: pullSet, weightKGF: nil, duration: nil, reps: nil, tag: nil)
+        guard case .failure(.invalidCompletedSets) = FreeWorkoutFinish.validateForFinish(log) else { return XCTFail() }
+
+        log.updateSet(exerciseID: pullID, setID: pullSet, weightKGF: nil, duration: 0, reps: 3, tag: nil)
+        guard case .failure(.invalidCompletedSets) = FreeWorkoutFinish.validateForFinish(log) else { return XCTFail() }
+    }
+
+    func testHealthRecordingPullUpUsesDefaultFiveSecondMarkerAndPreservesZeroReps() {
+        var log = FreeWorkoutLog(startedAt: Date(timeIntervalSince1970: 100), boardID: "board")
+        let pullID = log.addExercise(type: .pullUp, title: "Pull-ups", holdSelection: .generic(.jug))
+        let setID = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: pullID, setID: setID, weightKGF: nil, duration: nil, reps: 0, tag: nil)
+        log.completeSet(exerciseID: pullID, setID: setID, mode: .manual)
+        let finished = log.finishedLog()
+        let input = FreeWorkoutFinish.healthRecordingInput(from: finished, endDate: Date(timeIntervalSince1970: 200))
+        XCTAssertEqual(input.sessionSteps.count, 1)
+        XCTAssertEqual(input.sessionSteps[0].duration, 5)
+        XCTAssertEqual(input.sessionSteps[0].repetitions, 0)
+        XCTAssertEqual(input.session.steps[0].completedRepetitions, 0)
+    }
+
     func testPersistToHistoryWithZeroCompletedDoesNotAppendOrClear() {
         var log = FreeWorkoutLog()
         _ = log.addExercise(type: .hang, holdSelection: .generic(.jug))
@@ -1038,5 +1290,88 @@ final class FreeWorkoutFinishTests: XCTestCase {
         let de = Locale(identifier: "de_DE")
         XCTAssertEqual(FreeWorkoutDecimalText.format(12.5, locale: de), "12,5")
         XCTAssertEqual(FreeWorkoutDecimalText.format(12, locale: de), "12")
+    }
+
+    func testDecimalTextCanonicalKGFPreservesUnroundedValue() {
+        let en = Locale(identifier: "en_US")
+        XCTAssertEqual(FreeWorkoutDecimalText.formatCanonicalKGF(70.123456, locale: en), "70.123456")
+        XCTAssertEqual(FreeWorkoutDecimalText.parseNonNegative("1000001", locale: en), nil)
+        XCTAssertEqual(FreeWorkoutDecimalText.parseNonNegative("-1", locale: en), nil)
+    }
+
+    func testFreeWorkoutInputValidationRejectsInvalidValues() {
+        XCTAssertTrue(FreeWorkoutInputValidation.isValidHangSet(weightKGF: 0, duration: 10))
+        XCTAssertFalse(FreeWorkoutInputValidation.isValidHangSet(weightKGF: nil, duration: 0))
+        XCTAssertFalse(FreeWorkoutInputValidation.isValidHangSet(weightKGF: Double.nan, duration: 10))
+        XCTAssertTrue(FreeWorkoutInputValidation.isValidPullUpSet(weightKGF: nil, reps: 0))
+        XCTAssertFalse(FreeWorkoutInputValidation.isValidPullUpSet(weightKGF: nil, reps: -1))
+        XCTAssertFalse(FreeWorkoutInputValidation.isValidPullUpSet(weightKGF: nil, reps: nil))
+        XCTAssertNil(FreeWorkoutDecimalText.parsePositiveReps("1e2"))
+    }
+
+    func testIsValidHangSetDurationBoundary() {
+        XCTAssertTrue(FreeWorkoutInputValidation.isValidHangSet(weightKGF: 0, duration: 86_400))
+        XCTAssertFalse(FreeWorkoutInputValidation.isValidHangSet(weightKGF: 0, duration: 86_401))
+    }
+
+    func testResolvedClonePinsLegacyExactNilBoardToSelectedBoard() throws {
+        let all = BoardCatalog.all
+        let selectedBoard = try XCTUnwrap(all.dropFirst().first)
+        let sourceBoard = try XCTUnwrap(all.first)
+        let contact = try XCTUnwrap(sourceBoard.contacts.first)
+        var source = FreeWorkoutLog(boardID: nil)
+        _ = source.addExercise(
+            type: .hang,
+            holdSelection: .exact(
+                FreeWorkoutHoldSelection.ExactContact(
+                    contactID: contact.id,
+                    kind: contact.kind,
+                    shape: contact.shape,
+                    depth: contact.depth,
+                    fingerCapacity: contact.fingerCapacity
+                )
+            )
+        )
+        let clone = FreeWorkoutStartSheet.resolvedClone(from: source, selectedBoardID: selectedBoard.id)
+        XCTAssertEqual(clone.boardID, selectedBoard.id)
+        guard case let .exact(exact) = try XCTUnwrap(clone.exercises.first?.holdSelection) else {
+            return XCTFail("Expected exact hold")
+        }
+        XCTAssertEqual(exact.contactID, contact.id)
+    }
+
+    func testFinishedLogForSaveOmitsIncompleteExactHold() throws {
+        let all = BoardCatalog.all
+        let board = try XCTUnwrap(all.first)
+        var log = FreeWorkoutLog(boardID: board.id)
+        // completed generic hang
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSetID = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSetID, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSetID, mode: .manual)
+        // unchecked exact hold with contact missing from board
+        let otherBoard = try XCTUnwrap(all.dropFirst().first)
+        let otherContact = try XCTUnwrap(otherBoard.contacts.first)
+        _ = log.addExercise(type: .pullUp, holdSelection: .exact(FreeWorkoutHoldSelection.ExactContact(otherContact)))
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+        XCTAssertEqual(finished.exercises.count, 1)
+    }
+
+    func testPersistFinishedPreservesDifferentActiveLog() throws {
+        let active = FreeWorkoutLog(boardID: "active")
+        ActiveFreeWorkoutStore.save(active, defaults: defaults)
+
+        var log = FreeWorkoutLog(boardID: "board")
+        let hangID = log.addExercise(type: .hang, holdSelection: .generic(.jug))
+        let hangSetID = log.exercises[0].sets[0].id
+        log.updateSet(exerciseID: hangID, setID: hangSetID, weightKGF: 0, duration: 10, reps: nil, tag: nil)
+        log.completeSet(exerciseID: hangID, setID: hangSetID, mode: .manual)
+        let finished = try XCTUnwrap(log.finishedLogForSave())
+
+        let persisted = try XCTUnwrap(FreeWorkoutFinish.persistFinishedToHistory(finished, defaults: defaults))
+
+        XCTAssertEqual(persisted.id, finished.id)
+        XCTAssertEqual(ActiveFreeWorkoutStore.load(defaults: defaults)?.id, active.id)
+        XCTAssertEqual(FreeWorkoutHistoryStore.load(defaults: defaults).map(\.id), [finished.id])
     }
 }

@@ -280,16 +280,14 @@ final class OwlClimbPokerBoardMapInteractionUITests: XCTestCase {
             "HANGTEN_REVIEW_BOARD_ID": "plateau.lifting-edge",
             "HANGTEN_REVIEW_BOARD_DIAGNOSTICS": "1",
             "HANGTEN_REVIEW_LANDSCAPE": "1",
-            "HANGTEN_REVIEW_STEP": "17",
+            "HANGTEN_REVIEW_STEP": "16",
             "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
         ]
         app.terminate()
         app.open(URL(string: "hangten://plan/research.abrahangs/workout")!)
         chooseSubstitutesAndStartWorkout(in: app)
+        pauseOnLongRestAndSelectStep17(in: app)
         let pause = app.buttons["Pause"]
-        XCTAssertTrue(pause.waitForExistence(timeout: 30))
-        pause.tap()
-        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
 
         let selector = app.segmentedControls["boardMap.presentationSelector"]
         XCTAssertTrue(selector.waitForExistence(timeout: 5))
@@ -323,16 +321,14 @@ final class OwlClimbPokerBoardMapInteractionUITests: XCTestCase {
             "HANGTEN_REVIEW_BOARD_ID": "nature.stone-hanger-mini",
             "HANGTEN_REVIEW_BOARD_DIAGNOSTICS": "1",
             "HANGTEN_REVIEW_PORTRAIT": "1",
-            "HANGTEN_REVIEW_STEP": "17",
+            "HANGTEN_REVIEW_STEP": "16",
             "HANGTEN_REVIEW_FREE_WORKOUTS_USED": "0",
         ]
         app.terminate()
         app.open(URL(string: "hangten://plan/research.abrahangs/workout")!)
         chooseSubstitutesAndStartWorkout(in: app)
+        pauseOnLongRestAndSelectStep17(in: app)
         let pause = app.buttons["Pause"]
-        XCTAssertTrue(pause.waitForExistence(timeout: 30))
-        pause.tap()
-        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 5))
         let board = app.otherElements["boardModel.3d"]
         XCTAssertTrue(board.waitForExistence(timeout: 5))
         board.swipeUp()
@@ -386,6 +382,17 @@ final class OwlClimbPokerBoardMapInteractionUITests: XCTestCase {
             start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(control.isHittable, "The plan control must be visible: \(control.identifier)")
+    }
+
+    private func pauseOnLongRestAndSelectStep17(in app: XCUIApplication) {
+        // Pause on the longer Step 16 rest so the tap cannot cross the 10s Step 17 Hang boundary.
+        let pause = app.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 30))
+        pause.tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 15))
+        selectWorkoutStep(titled: "Step 17, ", in: app)
+        XCTAssertTrue(app.buttons["workout.routinePicker"].label.hasPrefix("Step 17 of "))
+        XCTAssertTrue(app.buttons["Resume"].exists)
     }
 
     private func waitForNaturalRest(in app: XCUIApplication) {

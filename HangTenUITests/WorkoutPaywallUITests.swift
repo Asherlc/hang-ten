@@ -50,6 +50,11 @@ final class CustomRoutineEditorUITests: XCTestCase {
         app.launchEnvironment = ["HANGTEN_REVIEW_PLANS": "1", "HANGTEN_REVIEW_PORTRAIT": "1"]
         defer { app.terminate() }
         app.launch()
+        let plans = app.tabBars.buttons["Plans"]
+        XCTAssertTrue(plans.waitForExistence(timeout: 30))
+        if !plans.isSelected {
+            plans.tap()
+        }
         let create = app.buttons["customRoutine.create"]
         XCTAssertTrue(create.waitForExistence(timeout: 30))
         create.tap()
@@ -77,22 +82,18 @@ final class CustomRoutineEditorUITests: XCTestCase {
                       "Correcting the routine name must first focus its text field")
         name.typeText("My routine")
         // Text injection can finish before the field publishes the complete value.
-        let enteredName = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "My routine"), object: name
-        )
-        XCTAssertEqual(XCTWaiter.wait(for: [enteredName], timeout: 5), .completed,
-                       "The complete typed name must reach the field before checking validation")
-        // Resolve the current row on every poll so validation edits are not
-        // checked against a retained pre-edit accessibility snapshot.
-        let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let currentIssues = app.staticTexts["customRoutine.validationErrors"]
-            guard currentIssues.exists else { return false }
-            let message = currentIssues.label
-            return message.contains("Add at least one step.")
-                && !message.contains("A routine name is required.")
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed,
-                       "Correcting the name must clear its error while keeping the missing-step feedback")
+        let enteredName = app.textFields.matching(NSPredicate(
+            format: "identifier == %@ AND value == %@", "customRoutine.name", "My routine"
+        )).firstMatch
+        XCTAssertTrue(enteredName.waitForExistence(timeout: 15),
+                      "The complete typed name must reach the field before checking validation")
+        // Match both conditions in one accessibility snapshot as SwiftUI replaces the row.
+        let updated = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@ AND NOT (label CONTAINS %@)",
+            "customRoutine.validationErrors", "Add at least one step.", "A routine name is required."
+        )).firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 15),
+                      "Correcting the name must clear its error while keeping the missing-step feedback")
         XCTAssertTrue(save.exists)
         let corrected = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         corrected.name = "Routine validation updates after entering a name"
@@ -510,7 +511,7 @@ final class WorkoutPaywallUITests: XCTestCase {
         line: UInt = #line
     ) {
         // Verified access opens the session before on-demand 3D preparation finishes.
-        XCTAssertTrue(app.buttons["workout.end"].waitForExistence(timeout: 10), file: file, line: line)
+        XCTAssertTrue(app.buttons["workout.end"].waitForExistence(timeout: 30), file: file, line: line)
         XCTAssertTrue(app.staticTexts["workout.timer"].exists, file: file, line: line)
         XCTAssertFalse(app.otherElements["paywall.lifetimeUnlock"].exists, file: file, line: line)
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

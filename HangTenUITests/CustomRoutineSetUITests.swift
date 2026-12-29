@@ -298,7 +298,8 @@ final class CustomRoutineSetUITests: XCTestCase {
     /// Expands the default hang/rest set in order and retains its final recovery interval.
     func testSetPlaybackExpandsHangRestInOrderAndIncludesFinalRecovery() {
         let app = launchEditor(name: "Set playback review")
-        addStep(title: "Hang", rest: false, in: app)
+        // Keep step 1 active while XCTest delivers Pause on slow runners.
+        addStep(title: "Hang", rest: false, duration: 120, in: app)
         addStep(title: "Rest", rest: true, in: app)
         changeCount(by: 2, in: app)
         tap("customRoutine.save", in: app)

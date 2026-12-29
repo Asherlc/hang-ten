@@ -1,7 +1,7 @@
 import Foundation
 
 /// Lifecycle of an unstructured, scale-only Freeform session.
-enum FreeformSessionState: Equatable {
+enum FreeformSessionState: String, Codable, Equatable {
     case idle
     case active
     case paused
@@ -9,7 +9,7 @@ enum FreeformSessionState: Equatable {
 }
 
 /// One auto-detected effort, surfaced for live display and review.
-struct FreeformEffort: Equatable, Identifiable {
+struct FreeformEffort: Codable, Equatable, Identifiable {
     let id: String
     let duration: TimeInterval
     let peakLoadKGF: Double
@@ -22,7 +22,7 @@ struct FreeformEffort: Equatable, Identifiable {
 /// identity captured at start, statistics, and conversion into an ordinary
 /// measured workout history record. No board, hand, grip, or prescription facts
 /// are inferred or invented.
-struct FreeformWorkout {
+struct FreeformWorkout: Codable {
     static let planID = "freeform"
     static let planTitle = "Freeform"
     private static let recorderStepID = "effort"
@@ -32,6 +32,7 @@ struct FreeformWorkout {
     private let streamGapTimeout: TimeInterval
     private var recorder: MotherboardWorkoutRecorder
 
+    private(set) var sessionID: UUID = UUID()
     private(set) var state: FreeformSessionState = .idle
     private(set) var edgeDepthMM: Double?
     private(set) var elapsed: TimeInterval = 0
@@ -121,6 +122,7 @@ struct FreeformWorkout {
         latestSampleNumber: UInt16? = nil
     ) {
         guard state == .idle, depthMM.isFinite, depthMM > 0 else { return }
+        sessionID = UUID()
         edgeDepthMM = depthMM
         self.startDate = startDate
         self.sensorIdentifier = sensorIdentifier
@@ -282,7 +284,7 @@ struct FreeformWorkout {
         // A wall clock rollback can leave less wall time than we observed.
         let latestStartDate = endDate.addingTimeInterval(-self.elapsed)
         let session = WorkoutSessionRecord(
-            id: UUID(),
+            id: sessionID,
             planID: Self.planID,
             planTitle: Self.planTitle,
             recordedAt: endDate,

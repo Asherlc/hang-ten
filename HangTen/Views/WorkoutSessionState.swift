@@ -41,12 +41,12 @@ enum WorkoutAudioCueRouter {
 	}
 }
 
-enum WorkoutCountdownKind: Equatable {
+enum WorkoutCountdownKind: String, Codable, Equatable {
     case initial
     case skip
 }
 
-struct MotherboardWorkoutMeasurementCollector {
+struct MotherboardWorkoutMeasurementCollector: Codable {
     static let maximumMeasurementCount = 20_000
     private(set) var measurements: [MotherboardMeasurement] = []
     private(set) var didTruncate = false
@@ -239,7 +239,14 @@ enum WorkoutCountdownIntervalPolicy {
 }
 
 enum WorkoutSessionPolicy {
-    static let initialCountdownDuration: TimeInterval = 3
+    static let initialCountdownDuration: TimeInterval = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HANGTEN_REVIEW_LONG_INITIAL_COUNTDOWN"] == "1" {
+            return 120
+        }
+        #endif
+        return 3
+    }()
     static let skipCountdownDuration: TimeInterval = 3
 
     static func shouldPauseAfterCancellingPendingCountdown(
@@ -336,6 +343,25 @@ enum WorkoutSessionPolicy {
         return max(1, Int(ceil(startUptime - nowUptime)))
     }
 
+    /// Projects a sensor sample's monotonic receive uptime onto the guided
+    /// continuous clock. Uses the current monotonic/continuous delta so sleep
+    /// gaps don't shift the sample; algebra keeps sample uptime as the anchor.
+    static func projectedContinuousSampleTime(
+        continuousNow: TimeInterval,
+        monotonicNow: TimeInterval,
+        sampleUptime: TimeInterval
+    ) -> TimeInterval {
+        continuousNow - (monotonicNow - sampleUptime)
+    }
+
+    static func isProjectedSampleEligible(
+        sampleContinuous: TimeInterval,
+        continuousNow: TimeInterval,
+        activeStartUptime: TimeInterval
+    ) -> Bool {
+        sampleContinuous >= activeStartUptime && sampleContinuous <= continuousNow
+    }
+
     static func runStartDate(routineStartedAt: Date?, now: Date) -> Date {
         isFirstStart(routineStartedAt: routineStartedAt)
             ? startDate(for: .initial, now: now)
@@ -375,7 +401,7 @@ struct WorkoutLiveActivityWindow: Equatable {
     let following: [ClosedRange<TimeInterval>]
 }
 
-struct WorkoutSessionState: Equatable {
+struct WorkoutSessionState: Codable, Equatable {
     var activeStartUptime: TimeInterval?
     var countdownKind: WorkoutCountdownKind?
     var pausedElapsed: TimeInterval
@@ -384,6 +410,12 @@ struct WorkoutSessionState: Equatable {
     /// Rest windows for this pass through source cycles. The execution ledger
     /// captures their actual intersections before navigation rebases the clock.
     var cycleRestWindows: [String: Range<TimeInterval>] = [:]
+    /// Monotonic uptime of the last accepted sample boundary used to close
+    /// active efforts when a stream silently stops or is interrupted.
+    var lastAcceptedMeasurementUptime: TimeInterval?
+    /// Session-acceptance baseline: samples at/before this uptime are rejected
+    /// (pre-start, pre-resume, or duplicate boundary).
+    var measurementAcceptanceFloorUptime: TimeInterval?
 
     init(
         activeStartUptime: TimeInterval? = nil,
@@ -395,6 +427,28 @@ struct WorkoutSessionState: Equatable {
         self.countdownKind = countdownKind
         self.pausedElapsed = pausedElapsed
         self.routineStartedAt = routineStartedAt
+    }
+
+    mutating func markMeasurementAccepted(at uptime: TimeInterval) {
+        guard uptime.isFinite else { return }
+        lastAcceptedMeasurementUptime = max(lastAcceptedMeasurementUptime ?? uptime, uptime)
+        measurementAcceptanceFloorUptime = max(measurementAcceptanceFloorUptime ?? uptime, uptime)
+    }
+
+    mutating func resetMeasurementAcceptance(after uptime: TimeInterval) {
+        measurementAcceptanceFloorUptime = max(measurementAcceptanceFloorUptime ?? uptime, uptime)
+        lastAcceptedMeasurementUptime = nil
+    }
+
+    /// The acceptance floor is stored in the continuous uptime domain
+    /// (it is advanced with projected sample times), so eligibility is
+    /// checked against the sample's projected continuous time.
+    func isMeasurementEligible(sampleContinuous: TimeInterval) -> Bool {
+        guard sampleContinuous.isFinite else { return false }
+        if let floor = measurementAcceptanceFloorUptime {
+            return sampleContinuous > floor
+        }
+        return true
     }
 
     /// The first manual barrier at or after the current anchor, bounded by
@@ -483,16 +537,20 @@ struct WorkoutSessionState: Equatable {
             pausedElapsed = currentElapsed(planDuration: .greatestFiniteMagnitude, at: uptime)
             self.activeStartUptime = nil
             countdownKind = nil
+            resetMeasurementAcceptance(after: uptime)
         } else {
             let isFirstStart = WorkoutSessionPolicy.isFirstStart(routineStartedAt: routineStartedAt)
             if isFirstStart {
                 guard let now else { return }
                 routineStartedAt = WorkoutSessionPolicy.startDate(for: .initial, now: now)
-                activeStartUptime = WorkoutSessionPolicy.startUptime(for: .initial, at: uptime)
+                let start = WorkoutSessionPolicy.startUptime(for: .initial, at: uptime)
+                activeStartUptime = start
                 countdownKind = .initial
+                measurementAcceptanceFloorUptime = start
             } else {
                 activeStartUptime = uptime
                 countdownKind = nil
+                resetMeasurementAcceptance(after: uptime)
             }
         }
     }
@@ -523,6 +581,7 @@ struct WorkoutSessionState: Equatable {
         pausedElapsed = currentElapsed(planDuration: .greatestFiniteMagnitude, at: uptime)
         self.activeStartUptime = nil
         countdownKind = nil
+        resetMeasurementAcceptance(after: uptime)
     }
 
     mutating func seek(to targetElapsed: TimeInterval, planDuration: TimeInterval, at uptime: TimeInterval) {
@@ -532,6 +591,7 @@ struct WorkoutSessionState: Equatable {
         pausedElapsed = target
         if wasActive {
             activeStartUptime = uptime
+            resetMeasurementAcceptance(after: uptime)
         }
     }
 
@@ -566,6 +626,7 @@ struct WorkoutSessionState: Equatable {
         pausedElapsed = targetElapsed
         activeStartUptime = WorkoutSessionPolicy.startUptime(for: .skip, at: uptime)
         countdownKind = .skip
+        measurementAcceptanceFloorUptime = activeStartUptime
     }
 }
 
@@ -602,5 +663,22 @@ enum WorkoutStopwatchLifecycle {
             guard entry.value.hasStarted, let elapsed = entry.value.elapsed(at: monotonicTime) else { return }
             result[entry.key] = elapsed
         }
+    }
+}
+
+enum WorkoutSessionAutomaticOverrun {
+    static func correctedEndUptime(
+        at now: TimeInterval,
+        activeStartUptime: TimeInterval?,
+        pausedElapsed: TimeInterval,
+        elapsedLimit: TimeInterval,
+        planDuration: TimeInterval,
+        isAutomaticFinalize: Bool
+    ) -> TimeInterval {
+        guard isAutomaticFinalize, elapsedLimit == planDuration,
+              let activeStartUptime else {
+            return now
+        }
+        return min(now, activeStartUptime - pausedElapsed + planDuration)
     }
 }

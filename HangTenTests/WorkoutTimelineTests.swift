@@ -4891,6 +4891,34 @@ final class WorkoutAudioCuePolicyTests: XCTestCase {
 }
 
 final class WorkoutSessionStateTests: XCTestCase {
+    func testAutomaticOverrunCorrectionStopsAtNaturalEndOnlyForAutomaticFinalize() {
+        let corrected = WorkoutSessionAutomaticOverrun.correctedEndUptime(
+            at: 145, activeStartUptime: 100, pausedElapsed: 5,
+            elapsedLimit: 40, planDuration: 40, isAutomaticFinalize: true
+        )
+        XCTAssertEqual(corrected, 135, accuracy: 0.000_1)
+    }
+
+    func testAutomaticOverrunCorrectionPreservesManualEndsAndBarriers() {
+        let arguments: (TimeInterval, TimeInterval?, TimeInterval, TimeInterval, TimeInterval, Bool) =
+            (145, 100, 5, 40, 40, false)
+        XCTAssertEqual(
+            WorkoutSessionAutomaticOverrun.correctedEndUptime(
+                at: arguments.0, activeStartUptime: arguments.1, pausedElapsed: arguments.2,
+                elapsedLimit: arguments.3, planDuration: arguments.4,
+                isAutomaticFinalize: arguments.5
+            ),
+            145
+        )
+        XCTAssertEqual(
+            WorkoutSessionAutomaticOverrun.correctedEndUptime(
+                at: 145, activeStartUptime: 100, pausedElapsed: 5,
+                elapsedLimit: 35, planDuration: 40, isAutomaticFinalize: true
+            ),
+            145
+        )
+    }
+
     private let steps: [WorkoutStep] = [
         WorkoutStep(
             id: "first",
@@ -5585,6 +5613,71 @@ final class WorkoutRendererPreferenceTests: XCTestCase {
         await fulfillment(of: [ready], timeout: 20)
         XCTAssertTrue(received.contains { $0.renderers.values.contains { $0.kind == .board && $0.isReady } },
                       "Actual board readiness must survive the Surface wrapper")
+    }
+}
+
+final class WorkoutProjectedSampleGateTests: XCTestCase {
+    func testProjectedContinuousSampleTimeUsesSampleUptimeAsAnchor() {
+        XCTAssertEqual(
+            WorkoutSessionPolicy.projectedContinuousSampleTime(
+                continuousNow: 120,
+                monotonicNow: 100,
+                sampleUptime: 99
+            ),
+            119
+        )
+    }
+
+    func testProjectedSampleEligibilityRejectsProjectedPreStartAndFutureSamples() {
+        XCTAssertFalse(
+            WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: 117,
+                continuousNow: 120,
+                activeStartUptime: 118
+            )
+        )
+        XCTAssertFalse(
+            WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: 120.5,
+                continuousNow: 120,
+                activeStartUptime: 118
+            )
+        )
+        XCTAssertTrue(
+            WorkoutSessionPolicy.isProjectedSampleEligible(
+                sampleContinuous: 119,
+                continuousNow: 120,
+                activeStartUptime: 118
+            )
+        )
+    }
+
+    func testProjectedSampleElapsedAddsPausedElapsed() {
+        var state = WorkoutSessionState(
+            activeStartUptime: 118,
+            pausedElapsed: 6,
+            routineStartedAt: Date(timeIntervalSinceReferenceDate: 0)
+        )
+        XCTAssertEqual(state.currentElapsed(planDuration: 600, at: 119), 7)
+    }
+
+    func testMeasurementEligibilityFloorRejectsDuplicateAndPreStartProjectedTimes() {
+        var state = WorkoutSessionState(
+            activeStartUptime: 118,
+            pausedElapsed: 0,
+            routineStartedAt: Date(timeIntervalSinceReferenceDate: 0)
+        )
+        state.markMeasurementAccepted(at: 119)
+        XCTAssertFalse(state.isMeasurementEligible(sampleContinuous: 119))
+        XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: 119.5))
+    }
+
+    func testInitialStartSetsAcceptanceFloorAtActiveStart() {
+        var state = WorkoutSessionState()
+        state.toggleRunning(uptime: 100, now: Date(timeIntervalSinceReferenceDate: 0))
+        XCTAssertEqual(state.activeStartUptime, 103)
+        XCTAssertFalse(state.isMeasurementEligible(sampleContinuous: 103))
+        XCTAssertTrue(state.isMeasurementEligible(sampleContinuous: 103.5))
     }
 }
 

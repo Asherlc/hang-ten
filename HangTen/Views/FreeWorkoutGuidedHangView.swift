@@ -10,11 +10,12 @@ struct FreeWorkoutGuidedHangView: View {
     let weightKGF: Double?
     let duration: TimeInterval
     let highlightedHoldIDs: Set<String>
-    let onComplete: (_ elapsed: TimeInterval) -> Void
+    let onComplete: (_ elapsed: TimeInterval, _ completionDate: Date?) -> Void
     let onCancel: () -> Void
 
     @State private var countdown = FreeWorkoutGuidedHangCountdown()
     @State private var didFinish = false
+    @State private var scheduledEndsAt: Date?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.05)) { context in
@@ -55,12 +56,15 @@ struct FreeWorkoutGuidedHangView: View {
             .onChange(of: now) { _, date in
                 guard !didFinish else { return }
                 var next = countdown
-                next.tick(at: date)
+                let completedAt = next.tick(at: date)
+                if let completedAt {
+                    scheduledEndsAt = completedAt
+                }
                 if next != countdown {
                     countdown = next
                 }
                 if next.isCompleted {
-                    finish(elapsed: next.plannedDuration)
+                    finish(elapsed: next.plannedDuration, completionDate: completedAt ?? scheduledEndsAt)
                 }
             }
         }
@@ -108,7 +112,7 @@ struct FreeWorkoutGuidedHangView: View {
             .accessibilityIdentifier("freeWorkout.guidedHang.cancel")
 
             Button("Complete early") {
-                finish(elapsed: countdown.elapsed(at: now))
+                finish(elapsed: countdown.elapsed(at: now), completionDate: Date())
             }
             .buttonStyle(.borderedProminent)
             .tint(.hangGreenDark)
@@ -119,6 +123,7 @@ struct FreeWorkoutGuidedHangView: View {
 
     private func beginHang() {
         countdown.start(duration: duration)
+        scheduledEndsAt = countdown.scheduledEndsAt
         armEndCountdownAudio(remaining: duration, at: WorkoutClock.monotonicTime, sound: audioCoach.countdownSound)
     }
 
@@ -144,14 +149,14 @@ struct FreeWorkoutGuidedHangView: View {
         onCancel()
     }
 
-    private func finish(elapsed: TimeInterval) {
+    private func finish(elapsed: TimeInterval, completionDate: Date? = nil) {
         guard !didFinish else { return }
         didFinish = true
         if !countdown.isCompleted || audioCoach.countdownSound == .voice {
             audioCoach.stop()
         }
         countdown.complete()
-        onComplete(max(1, elapsed))
+        onComplete(max(1, elapsed), completionDate)
     }
 
     private func armEndCountdownAudio(remaining: TimeInterval, at monotonicNow: TimeInterval, sound: WorkoutCountdownSound) {

@@ -1,6 +1,6 @@
 import Foundation
 
-struct WorkoutStopwatch: Equatable {
+struct WorkoutStopwatch: Equatable, Codable {
     private var accumulatedElapsed: TimeInterval = 0
     private var anchor: TimeInterval?
     private var started = false
@@ -47,5 +47,11 @@ struct WorkoutStopwatch: Equatable {
             self.anchor = nil
         }
         finalized = true
+    }
+
+    func paused(at monotonicTime: TimeInterval) -> WorkoutStopwatch {
+        var copy = self
+        copy.pause(at: monotonicTime)
+        return copy
     }
 }

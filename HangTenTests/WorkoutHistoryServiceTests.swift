@@ -99,6 +99,129 @@ final class WorkoutHistoryServiceTests: XCTestCase {
         XCTAssertTrue(persistence.load()[0].healthUploadAttempted)
     }
 
+    func testLocalSaveCallbackRunsOnMainBeforeRefreshCompletionAndDeduplicatesStableID() {
+        let persistence = FakeWorkoutHistoryPersistence()
+        let service = WorkoutHistoryService(healthStore: FakeWorkoutHealthStore(), persistence: persistence)
+        let id = UUID()
+        let localSave = expectation(description: "local persistence callback")
+        let completion = expectation(description: "refresh completion")
+
+        service.recordCompletion(
+            planTitle: "Replay Plan", startDate: startDate, endDate: endDate, id: id,
+            onLocalSave: { success in
+                XCTAssertTrue(Thread.isMainThread)
+                XCTAssertTrue(success)
+                XCTAssertEqual(persistence.load().map(\.id), [id])
+                localSave.fulfill()
+            }
+        ) {
+            completion.fulfill()
+        }
+        wait(for: [localSave, completion], timeout: 1, enforceOrder: true)
+        let replay = expectation(description: "same ID replay")
+        service.recordCompletion(
+            planTitle: "Replay Plan", startDate: startDate, endDate: endDate, id: id,
+            onLocalSave: { success in XCTAssertTrue(success); replay.fulfill() }
+        ) { }
+        wait(for: [replay], timeout: 1)
+
+        XCTAssertEqual(persistence.load().count, 1)
+    }
+
+    func testLocalSaveFailureCallbackIsFalseAndExposesError() {
+        let persistence = FakeWorkoutHistoryPersistence()
+        persistence.replaceSucceeds = false
+        let service = WorkoutHistoryService(healthStore: FakeWorkoutHealthStore(), persistence: persistence)
+        let saved = expectation(description: "failed local save callback")
+        service.recordCompletion(
+            planTitle: "Plan", startDate: startDate, endDate: endDate,
+            onLocalSave: { success in
+                XCTAssertFalse(success)
+                saved.fulfill()
+            }
+        ) { }
+        wait(for: [saved], timeout: 1)
+        XCTAssertNotNil(service.lastError)
+    }
+
+    func testStableIDReplayPreservesContextAcrossEmptyRefetchAndRetry() {
+        let id = UUID()
+        let originalContext = workoutActivityContext()
+        let original = PendingWorkoutRecord(
+            id: id, planTitle: "Original", startDate: startDate, endDate: endDate,
+            healthUploadAttempted: false, healthWorkoutUUID: nil,
+            activityContext: originalContext
+        )
+        let persistence = FakeWorkoutHistoryPersistence(records: [original])
+        let healthStore = FakeWorkoutHealthStore(saveResult: .failure(TestError.failed))
+        let service = WorkoutHistoryService(healthStore: healthStore, persistence: persistence)
+        let replayed = expectation(description: "same-ID replay")
+        service.recordCompletion(
+            planTitle: "Changed title", startDate: startDate, endDate: endDate,
+            activityContext: nil, id: id
+        ) { replayed.fulfill() }
+        wait(for: [replayed], timeout: 1)
+
+        XCTAssertEqual(persistence.load().count, 1)
+        XCTAssertEqual(persistence.load()[0].planTitle, "Original")
+        XCTAssertEqual(persistence.load()[0].activityContext, originalContext)
+        healthStore.saveResult = .success(UUID())
+        refresh(service)
+
+        XCTAssertEqual(persistence.load().count, 1)
+        XCTAssertEqual(persistence.load()[0].activityContext, originalContext)
+        XCTAssertNotNil(persistence.load()[0].healthWorkoutUUID)
+        XCTAssertEqual(healthStore.saveCallCount, 2)
+        XCTAssertEqual(healthStore.savedActivityContexts, [originalContext, originalContext])
+    }
+
+    func testLostSaveCallbackReconcilesCommittedStableIDAfterRelaunch() {
+        let id = UUID()
+        let persistence = FakeWorkoutHistoryPersistence()
+        let healthStore = FakeWorkoutHealthStore(deferSave: true)
+        var committedSyncIdentifiers = Set<String>()
+        let firstSaveStarted = expectation(description: "first save committed before callback loss")
+        healthStore.onSave = { sessionID, title, _, _ in
+            let metadata = HealthKitService.basicWorkoutMetadata(title: title, sessionID: sessionID)
+            let syncID = metadata[HKMetadataKeySyncIdentifier] as! String
+            let syncVersion = metadata[HKMetadataKeySyncVersion] as! Int
+            XCTAssertEqual(sessionID, id)
+            XCTAssertEqual(syncID, "com.hangten.workout.session.\(id.uuidString)")
+            if committedSyncIdentifiers.insert("\(syncID)#\(syncVersion)").inserted {
+                firstSaveStarted.fulfill()
+            }
+        }
+        var firstService: WorkoutHistoryService? = WorkoutHistoryService(healthStore: healthStore, persistence: persistence)
+        firstService?.recordCompletion(planTitle: "Lost Callback", startDate: startDate, endDate: endDate, id: id) { }
+        wait(for: [firstSaveStarted], timeout: 1)
+        waitUntil({ healthStore.pendingSaveCount == 1 })
+        firstService = nil
+
+        XCTAssertEqual(healthStore.saveCallCount, 1)
+        XCTAssertEqual(persistence.load().count, 1)
+        healthStore.deferSave = false
+        let relaunchedService = WorkoutHistoryService(healthStore: healthStore, persistence: persistence)
+        refresh(relaunchedService)
+        XCTAssertEqual(healthStore.saveCallCount, 2)
+        XCTAssertEqual(committedSyncIdentifiers.count, 1)
+        XCTAssertNotNil(persistence.load().first?.healthWorkoutUUID)
+    }
+
+    func testPersistenceReplacementFailureStopsEachSyncStage() {
+        for failureCall in 1...4 {
+            let record = pendingRecord(title: "Failure \(failureCall)")
+            let persistence = FakeWorkoutHistoryPersistence(records: [record])
+            persistence.failOnReplaceCall = failureCall
+            let healthStore = FakeWorkoutHealthStore()
+            let service = WorkoutHistoryService(healthStore: healthStore, persistence: persistence)
+            refresh(service)
+
+            XCTAssertNotNil(service.lastError)
+            XCTAssertEqual(healthStore.saveCallCount, failureCall >= 3 ? 1 : 0)
+            XCTAssertEqual(healthStore.fetchCallCount, failureCall == 4 ? 2 : 1)
+        }
+    }
+
     func testFailedHealthKitSaveRetainsLocalRecordAndError() {
         let local = pendingRecord(title: "Retry Plan")
         let persistence = FakeWorkoutHistoryPersistence(records: [local])
@@ -418,11 +541,12 @@ final class WorkoutHistoryServiceTests: XCTestCase {
     private func recordCompletion(
         _ service: WorkoutHistoryService,
         title: String,
+        id: UUID = UUID(),
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let completion = expectation(description: "record completion")
-        service.recordCompletion(planTitle: title, startDate: startDate, endDate: endDate) {
+        service.recordCompletion(planTitle: title, startDate: startDate, endDate: endDate, id: id) {
             XCTAssertTrue(Thread.isMainThread, file: file, line: line)
             completion.fulfill()
         }
@@ -523,6 +647,9 @@ private enum TestError: Error {
 private final class FakeWorkoutHistoryPersistence: WorkoutHistoryPersistence {
     private let lock = NSLock()
     private var recordsValue: [PendingWorkoutRecord]
+    var replaceSucceeds = true
+    var failOnReplaceCall: Int?
+    private var replaceCallCount = 0
 
     init(records: [PendingWorkoutRecord] = []) {
         recordsValue = records
@@ -534,8 +661,13 @@ private final class FakeWorkoutHistoryPersistence: WorkoutHistoryPersistence {
         withLock { recordsValue }
     }
 
-    func replace(_ records: [PendingWorkoutRecord]) {
-        withLock { recordsValue = records }
+    @discardableResult func replace(_ records: [PendingWorkoutRecord]) -> Bool {
+        withLock {
+            replaceCallCount += 1
+            guard replaceSucceeds, replaceCallCount != failOnReplaceCall else { return false }
+            recordsValue = records
+            return true
+        }
     }
 
     private func withLock<T>(_ body: () -> T) -> T {
@@ -607,6 +739,10 @@ private final class FakeWorkoutHealthStore: WorkoutHealthStore {
 
     var fetchCallCount: Int {
         withLock { fetchCallCountValue }
+    }
+
+    var pendingSaveCount: Int {
+        withLock { saveCompletions.count }
     }
 
     var pendingFetchCount: Int {

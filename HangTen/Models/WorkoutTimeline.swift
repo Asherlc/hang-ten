@@ -642,7 +642,7 @@ struct WorkoutTimeline {
     }
 }
 
-struct WorkoutLiftCompletion: Equatable {
+struct WorkoutLiftCompletion: Codable, Equatable {
     private var repetitionsByStepID: [String: Int] = [:]
     private var externalLoadKGFByStepID: [String: Double] = [:]
 
@@ -670,8 +670,8 @@ struct WorkoutLiftCompletion: Equatable {
 
 /// Displaying a target is not evidence of activity. Only explicit edits or
 /// completing the step turn the prefilled value into an actual result.
-struct WorkoutRepProgress: Equatable {
-    private struct Entry: Equatable {
+struct WorkoutRepProgress: Codable, Equatable {
+    private struct Entry: Codable, Equatable {
         var value: Int?
         var isSelected: Bool
         var isRecorded: Bool
@@ -723,7 +723,7 @@ struct WorkoutRepProgress: Equatable {
     }
 }
 
-struct WorkoutCycleCompletion: Equatable {
+struct WorkoutCycleCompletion: Codable, Equatable {
     private(set) var workEndByStepID: [String: TimeInterval] = [:]
 
     static func restWindow(for step: WorkoutStep, in timeline: WorkoutTimeline,
@@ -824,7 +824,7 @@ enum WorkoutHighlightResolver {
 
 /// Manual position within a source-ordered work segment. Moving the cursor
 /// changes only the cue; the enclosing step's clock remains the source timer.
-struct WorkoutTaskCursor: Equatable {
+struct WorkoutTaskCursor: Codable, Equatable {
     private var indices: [String: Int] = [:]
     private(set) var performedTaskIndicesByStepID: [String: Set<Int>] = [:]
     private(set) var selectedTaskSidesByStepID: [String: [Int: WorkoutSide]] = [:]
