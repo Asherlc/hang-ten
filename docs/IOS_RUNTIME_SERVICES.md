@@ -40,9 +40,11 @@ Replace `<host>` with the registered callback host. `68LEL35DQ9` is the
 repository's `APPLE_TEAM_ID`; `com.hangten.training` is the effective simulator
 app target identifier (`PRODUCT_BUNDLE_IDENTIFIER`).
 The provisioning profile must enable HealthKit and Associated Domains and
-include both associated domains. Request only the `activity:write` scope; the
-client adds `offline_access` for background delivery. No registration values
-are included in this repository, so builds without the full setting set show
+include both associated domains. Select only `activity:write` in the Dofek
+developer portal. During authorization, the app requests `activity:write` and
+`offline_access` so it can refresh tokens without requiring another sign-in.
+Pending uploads resume when the app becomes active; delivery while it is
+suspended is not guaranteed. No registration values are included in this repository, so builds without the full setting set show
 the connection as unavailable. Authorization uses the system authentication
 session, authorization code with S256 PKCE, and validates the exact HTTPS
 callback, state, and issuer before exchanging the code.
